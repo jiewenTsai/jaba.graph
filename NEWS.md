@@ -4,6 +4,15 @@
   observed variable and one line for every statement as you wrote it; `print(operations = TRUE)` has one branch per
   operation. `as.data.frame()` gives one row per node: its values, how many are observed, the index columns it uses and
   the nodes it reads.
+- `integrate_out()`, `profile_out()`, `condition_out()` and `cut_from()` say how each variable of a graph is treated. A model
+  no longer has to carry marks such as `|> quadrature()`.
+- `fit(graph, method)` runs a graph. The methods come from the engines: `ecm()` and `gibbs()` in jaba, `direct_max()`,
+  `elgm()` and `nuts()` in jaba.rtmb. How to integrate is a setting of the method: `quadrature()`, `grid()` or `laplace()`.
+- `fit()` stops when a variable that has one value per person was forgotten, and prints the line that runs. `logLik()`,
+  `AIC()`, `BIC()`, `anova()`, `vcov()` and `confint()` first check that the result means what its name says for this graph.
+- A quantile outcome (`asymmetric_laplace()` at a quantile other than 0.5) with a latent variable that is measured by other
+  outcomes stops, because the slope would be biased.
+- `simulate(fit)` draws new data sets, in the same way for every engine.
 
 # jaba.ir 0.7.1
 

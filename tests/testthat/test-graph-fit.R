@@ -64,7 +64,7 @@ test_that("fit() stops when the graph does not say how to treat a variable, and 
 test_that("objective = \"ml\" stops when a maximised variable has no finite value", {
   g <- jaba_graph(rasch, gdata())
   expect_no_error(fit(g |> integrate_out(theta), ecm("ml")))
-  expect_no_error(fit(g |> profile_out(b, theta), ecm()))
+  expect_message(fit(g |> profile_out(b, theta), ecm()), "Maximised: `b` (index item) and `theta` (index person)", fixed = TRUE)
   msg <- says(fit(g |> profile_out(b, theta), ecm("ml")))
   expect_match(msg, "`b` loses its distribution", fixed = TRUE)
   expect_match(msg, "integrate_out(theta), ecm(objective = \"ml\")", fixed = TRUE)
@@ -80,6 +80,7 @@ test_that("each method says which actions it cannot use", {
   expect_match(says(fit(g |> cut_from(theta, y), ecm())), "only gibbs() can leave `y` out of the step for `theta`", fixed = TRUE)
   expect_match(says(fit(g |> condition_out(theta), graph_method("nuts"))), "cannot use the conditional likelihood", fixed = TRUE)
   expect_match(says(fit(g |> integrate_out(theta), graph_method("vi"))), "vi() is not open yet", fixed = TRUE)
+  expect_match(says(fit(g |> integrate_out(theta), graph_method("nuts"))), "nuts() must also draw `theta`", fixed = TRUE)
   expect_error(fit(g, ecm(), 3), "the settings go inside the method", fixed = TRUE)
   expect_error(fit(g), "give a method", fixed = TRUE)
 })
@@ -103,4 +104,14 @@ test_that("the integration methods reach the model", {
   expect_error(grid(5, nodes = 1:3), "not both", fixed = TRUE)
   expect_identical(format(quadrature(41)), "quadrature(41)")
   expect_identical(format(laplace()), "laplace()")
+})
+
+test_that("NUTS needs discrete variables to be summed", {
+  m <- jaba_model({
+    p ~ beta(1, 1, dim = c(J, 2))
+    z ~ categorical(c(.5, .5), dim = N)
+    y ~ bernoulli(p[item, z[person]], observed = TRUE)
+  })
+  g <- jaba_graph(m, gdata())
+  expect_match(says(fit(g, graph_method("nuts"))), "nuts() cannot draw `z`, because it is discrete.\n  Run: fit(g |> integrate_out(z), nuts())", fixed = TRUE)
 })

@@ -74,7 +74,8 @@ graph_check_fit <- function(g, method, name = "g") {
   bad <- setdiff(treated, graph_can[[method$name]] %||% names(graph_verbs))
   if ("profile_out" %in% bad) {
     v <- paste(names(treated)[treated == "profile_out"], collapse = ", ")
-    graph_stop(sprintf("%s cannot follow profile_out(%s): a fit cannot maximise `%s` and draw the rest.", self, v, v),
+    names_ <- names(treated)[treated == "profile_out"]
+    graph_stop(sprintf("%s cannot follow profile_out(%s): a fit cannot maximise %s and draw the rest.", self, v, paste0("`", names_, "`", collapse = " and ")),
       sprintf("fit(%s, %s)", without("profile_out"), self))
   }
   if ("condition_out" %in% bad) {
@@ -85,7 +86,9 @@ graph_check_fit <- function(g, method, name = "g") {
     a <- Filter(\(a) a$do == "cut_from", g$actions)[[1L]]
     graph_stop(sprintf("After cut_from(), only gibbs() can leave `%s` out of the step for `%s`.", a$from, a$vars), sprintf("fit(%s, gibbs())", name))
   }
+  if (method$name == "nuts") graph_check_nuts(g, treated)
   if (maximises || method$name == "elgm") graph_check_maximised(g, method, name)
+  if (maximises) graph_note_maximised(g, treated)
   invisible(TRUE)
 }
 
@@ -95,6 +98,32 @@ graph_check_predictions <- function(g) {
   for (x in g$nodes) if (x$op == "~" && !x$observed && !x$name %in% names(g$data) && !x$name %in% read) {
     graph_stop(sprintf("`%s` is a prediction: it is not observed and no data read it.", x$name), more = "Take it out of the model. After the fit, use predict() or simulate().")
   }
+}
+
+# NUTS 要抽所有連續的變數，離散的要先加總
+graph_check_nuts <- function(g, treated) {
+  discrete <- vapply(g$nodes, \(x) x$dist %in% dsl_discrete, NA)
+  out <- names(treated)[treated == "integrate_out"]
+  summed <- out[discrete[out]]
+  sum_out <- \(v) graph_code(if (length(v) > 0L) list(list(do = "integrate_out", vars = v)))
+  bad <- out[!discrete[out]]
+  if (length(bad) > 0L) {
+    graph_stop(sprintf("nuts() must also draw `%s`, but the graph has it integrated out.", bad[1L]), sprintf("fit(%s, nuts())", sum_out(summed)))
+  }
+  left <- Filter(\(v) discrete[[v]] && !v %in% out, graph_unknown(g))
+  if (length(left) > 0L) {
+    graph_stop(sprintf("nuts() cannot draw `%s`, because it is discrete.", left[1L]), sprintf("fit(%s, nuts())", sum_out(c(summed, left))))
+  }
+}
+
+# 取最大的變數有索引欄時說一聲：每人一個值的話，標準誤和 AIC 不能用
+graph_note_maximised <- function(g, treated) {
+  v <- names(treated)[treated == "profile_out"]
+  cols <- graph_columns(g)[v]
+  v <- v[lengths(cols) > 0L]
+  if (length(v) == 0L) return(invisible())
+  what <- paste(sprintf("`%s` (index %s)", v, vapply(cols[v], paste, "", collapse = ", ")), collapse = " and ")
+  message(sprintf("Maximised: %s. If a variable here has one value per person, the coefficients are biased, and AIC and standard errors are not valid.", what))
 }
 
 # 取最大的方法：每個需要決定的變數都要處理過，而且真的有最大值
@@ -122,7 +151,7 @@ graph_check_maximised <- function(g, method, name) {
     nothing <- length(removed) == 0L
     choose <- if (nothing && nrow(open) > 1L) open$node else list(open$node)
     graph_stop(sprintf("The graph does not say how to treat %s.%s", what,
-      if (nothing && nrow(open) > 1L) " Integrate out the variable that has one value per person." else ""),
+      if (nothing && nrow(open) > 1L) "\n  Integrate out the variable that has one value per person. Run one of these:" else ""),
       c(vapply(choose, \(v) sprintf("fit(%s, %s)", with_int(v), self), ""),
         if (can_max) sprintf("fit(%s, %s)", graph_code(c(g$actions, list(list(do = "profile_out", vars = open$node)))), max_self)),
       if (nothing && length(unique(open$index)) > 1L) "If all of them are fixed group effects, write them as X %*% beta in the model.")
@@ -259,3 +288,11 @@ format.jaba_integral <- function(x, ...) {
 }
 #' @export
 print.jaba_integral <- function(x, ...) cat(format(x), "\n", sep = "")
+
+#' @rdname graph_method
+#' @export
+graph_method_dots <- function(name, ...) {
+  extra <- names(list(...)) %||% rep("", ...length())
+  if ("objective" %in% extra) graph_stop(sprintf("%s() has no `objective`: it %s the posterior.", name, if (name == "elgm") "gives" else "draws from"), sprintf("fit(m, %s())", name))
+  if (...length() > 0L) stop(sprintf("%s(): unknown argument%s", name, if (any(nzchar(extra))) paste0(" `", extra[nzchar(extra)][1L], "`") else ""), call. = FALSE)
+}

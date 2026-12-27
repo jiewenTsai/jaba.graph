@@ -50,7 +50,12 @@ test_that("fits with different targets or data are not compared", {
   expect_identical(suppressMessages(AIC(f, res(m2, "ecm", "ml"))), "ran")
   expect_match(says(AIC(f, res(m2, "ecm", "map"))), "objective = \"ml\" and the other \"map\"", fixed = TRUE)
   expect_match(says(AIC(f, res(g |> integrate_out(b), "ecm", "ml"))), "was maximised in one fit and integrated out in the other", fixed = TRUE)
-  expect_match(says(AIC(f, res(g |> condition_out(theta), "ecm", "ml"))), "`theta` is conditioned out in only one", fixed = TRUE)
+  held <- jaba_graph(jaba_model({
+    b ~ normal(0, 3, dim = J) |> fix(b0)
+    theta ~ normal(0, 1, dim = N)
+    y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
+  }), c(rd, list(b0 = c(0, NA, NA, NA))))
+  expect_match(says(AIC(f, res(held |> condition_out(theta), "ecm", "ml"))), "`theta` is conditioned out in only one", fixed = TRUE)
   expect_match(says(AIC(f, res(m2, "ecm", "ml", laplace()))), "The Laplace error changes AIC.", fixed = TRUE)
   d2 <- rd
   d2$y <- rev(rd$y)

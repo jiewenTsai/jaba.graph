@@ -56,7 +56,9 @@ test_that("each distribution has the right mean and SD", {
   check(jaba_model({y ~ lognormal(0, .5, observed = TRUE)}), exp(.125), sqrt((exp(.25) - 1) * exp(.25)))
   check(jaba_model({y ~ zero_inflated_poisson(3, .25, observed = TRUE)}), 2.25, sqrt(.75 * (3 + .25 * 9)))
   # 分位數 p 以下的比例是 p
-  f <- sim_fit(jaba_model({y ~ asymmetric_laplace(1, 2, .8, observed = TRUE)}), d, list())
+  al <- jaba_model({y ~ asymmetric_laplace(1, 2, .8, observed = TRUE)})
+  expect_error(simulate(sim_fit(al, d, list())), "is not available for asymmetric_laplace()", fixed = TRUE)
+  f <- sim_fit(al, d, list(list()), name = "gibbs")
   expect_equal(mean(suppressMessages(simulate(f, seed = 1))[[1L]]$y < 1), .8, tolerance = .02)
 })
 

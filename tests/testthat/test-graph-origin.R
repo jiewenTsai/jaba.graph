@@ -277,3 +277,59 @@ test_that("a check that cannot finish warns and does not stop the model", {
   expect_identical(graph_origin(g)$status, "not read")
   expect_warning(graph_check_origin(g, list(name = "ecm"), "g"), "Origin not checked: the line for `y`", fixed = TRUE)
 })
+
+test_that("group means, regressions, clusters, response times and loglik() give the answer worked out by hand", {
+  set.seed(9)
+  d <- c(as.list(expand.grid(person = 1:30, item = 1:5)), list(N = 30, J = 5, n = 150, x = rnorm(30), w = rnorm(5), grp = rep(1:2, 15), cl = rep(1:6, 5)))
+  d$y <- rbinom(150, 1, .5)
+  d$t <- rnorm(150)
+  says <- \(m, v) graph_origin(eval(bquote(integrate_out(jaba_graph(m, d), .(as.name(v))))))$status
+  irt <- \(mean) eval(bquote(jaba_model({
+    b0 ~ normal(0, 1)
+    be ~ normal(0, 1)
+    s ~ half_normal(1)
+    b ~ normal(0, 2, dim = J)
+    theta ~ normal(.(mean), s, dim = N)
+    y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
+  })))
+  expect_identical(says(irt(quote(b0 + be * x)), "theta"), "not fixed")
+  expect_identical(says(jaba_model({
+    m ~ normal(0, 1)
+    g1 ~ normal(0, 1)
+    b <- g1 * w
+    theta ~ normal(m, 1, dim = N)
+    y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
+  }), "theta"), "fixed")
+  expect_identical(says(jaba_model({
+    m ~ normal(0, 1)
+    sc ~ half_normal(1)
+    u ~ normal(m, sc, dim = 6)
+    b ~ normal(0, 2, dim = J)
+    y ~ bernoulli(logit = u[cl[person]] - b[item], observed = TRUE)
+  }), "u"), "not fixed")
+  speed <- \(sd) eval(bquote(jaba_model({
+    la ~ lognormal(0, .5)
+    be ~ normal(0, 2, dim = J)
+    s ~ half_normal(1)
+    st ~ half_normal(1)
+    st2 <- st + 0
+    tau ~ normal(0, .(sd), dim = N)
+    t ~ normal(be[item] - la * tau[person], s, observed = TRUE)
+  })))
+  expect_identical(says(speed(quote(st2)), "tau"), "not fixed")
+  expect_identical(says(jaba_model({
+    m ~ normal(0, 1)
+    b ~ normal(0, 2, dim = J)
+    theta ~ normal(m, 1, dim = N)
+    y ~ loglik(y * (theta[person] - b[item]) - log1p(exp(theta[person] - b[item])), observed = TRUE)
+  }), "theta"), "not read")
+  loops <- \(mean, prec, more) length(origin_free(origin_solve(ir_compile(bquote({
+    for (r in 1:n) { y[r] ~ dbern(ilogit(a[item[r]] * theta[person[r]] - b[item[r]])) }
+    for (p in 1:N) { theta[p] ~ dnorm(.(mean), .(prec)) }
+    for (j in 1:J) { a[j] ~ dlnorm(0, 4); b[j] ~ dnorm(0, 0.1) }
+    .(more)
+  }), d[c("n", "N", "J", "y", "item", "person", if ("grp" %in% all.vars(mean)) "grp")]), "theta")))
+  expect_identical(loops(quote(mu[grp[p]]), 1, quote({ mu[1] <- 0; mu[2] ~ dnorm(0, 1) })), 0L)
+  expect_identical(loops(quote(mu[grp[p]]), 1, quote(for (k in 1:2) { mu[k] ~ dnorm(0, 1) })), 1L)
+  expect_identical(loops(0, quote(tau), quote(tau ~ dgamma(2, 2))), 1L)
+})

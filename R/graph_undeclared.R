@@ -31,10 +31,11 @@ graph_undeclared <- function(g, handled = graph_handled(g), integrated = interse
 
 graph_handled <- function(g) graph_with(g, c("integrate_out", "profile_out", "condition_out"))
 
-# 沒有全部觀察到的隨機節點
+# 還不知道的隨機節點：沒有全部觀察到。作答缺了幾個值、又沒有別的節點讀它時，那幾列只是拿掉，不算未知
 graph_unknown <- function(g) {
   size <- graph_size(g)
-  names(g$nodes)[vapply(g$nodes, \(x) x$op == "~" && size[[x$name]]$observed < prod(size[[x$name]]$dim), NA)]
+  read <- unlist(lapply(g$nodes, \(x) vapply(x$reads, `[[`, "", "var")), use.names = FALSE)
+  names(g$nodes)[vapply(g$nodes, \(x) x$op == "~" && size[[x$name]]$observed < prod(size[[x$name]]$dim) && (!x$observed || x$name %in% read), NA)]
 }
 
 # 式子讀到的隨機節點，經過算出來的節點也算

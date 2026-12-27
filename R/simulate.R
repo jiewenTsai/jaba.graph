@@ -1,0 +1,234 @@
+# 順著圖抽一組資料，三個引擎共用。不經過引擎，照 IR 的計算順序抽。
+# 計畫：所有列依拓撲層級分組，同一層、同一個宣告的列彼此不相依。式子只用逐元素的運算時整組一次算
+# （x[a, b] 改成 x[cbind(a, b)]），其他逐列算
+
+# 每個分布怎麼抽：n 個，參數是已經求值的清單（長度 1 或 n）
+sim_dists <- list(
+  dnorm = \(n, a) stats::rnorm(n, a$mean, a$sd),
+  dlnorm = \(n, a) stats::rlnorm(n, a$meanlog, a$sdlog),
+  dbern = \(n, a) stats::rbinom(n, 1, a$prob),
+  dbern_3pl = \(n, a) stats::rbinom(n, 1, a$g + (1 - a$g) * stats::plogis(a$eta)),
+  dbin = \(n, a) stats::rbinom(n, a$size, a$prob),
+  dpois = \(n, a) stats::rpois(n, a$lambda),
+  dexp = \(n, a) stats::rexp(n, a$rate),
+  dgamma = \(n, a) stats::rgamma(n, a$shape, scale = a$scale),
+  dbeta = \(n, a) stats::rbeta(n, a$shape1, a$shape2),
+  dunif = \(n, a) stats::runif(n, a$min, a$max),
+  dlogis = \(n, a) stats::rlogis(n, a$location, a$scale),
+  dt = \(n, a) a$mu + a$sigma * stats::rt(n, a$df),
+  dweib = \(n, a) stats::rweibull(n, a$shape, a$scale),
+  dnegbin = \(n, a) stats::rnbinom(n, size = a$size, prob = a$prob),
+  dnegbin_log = \(n, a) stats::rnbinom(n, size = a$size, mu = exp(a$log_mu)),
+  # SHASHo：sinh(tau * asinh((x - mu) / sigma) - nu) ~ N(0, 1)
+  dshash = \(n, a) a$mu + a$sigma * sinh((asinh(stats::rnorm(n)) + a$nu) / a$tau),
+  # 非對稱 Laplace：(x - mu) / sigma 有 1 - tau 的機率是 Exp(tau)，其他是 -Exp(1 - tau)
+  dald = \(n, a) {
+    tau <- rep_len(a$tau, n)
+    a$mu + a$sigma * ifelse(stats::runif(n) > tau, stats::rexp(n, tau), -stats::rexp(n, 1 - tau))
+  },
+  # 1 / x ~ Gamma(shape, rate = 1 / rate)
+  dinvgamma = \(n, a) 1 / stats::rgamma(n, a$shape, rate = 1 / a$rate),
+  dzipois = \(n, a) ifelse(stats::runif(n) < a$zi, 0L, stats::rpois(n, a$lambda)),
+  dzipois_logit = \(n, a) ifelse(stats::runif(n) < stats::plogis(a$logit_zi), 0L, stats::rpois(n, exp(a$log_lambda))),
+  dzinb = \(n, a) ifelse(stats::runif(n) < a$zi, 0L, stats::rnbinom(n, size = a$size, prob = a$prob)),
+  # sd ~ Exp(rate)，精準度是 1 / sd^2
+  dpc_sd = \(n, a) stats::rexp(n, -log(a$alpha) / a$u),
+  dpc_prec = \(n, a) 1 / stats::rexp(n, -log(a$alpha) / a$u)^2
+)
+
+# 一列一個向量或矩陣：回傳這一列左邊的所有元素（行優先）
+sim_dists_row <- list(
+  dmnorm = \(a) as.vector(a$mean + t(chol(as.matrix(a$cov))) %*% stats::rnorm(length(a$mean))),
+  ddirch = \(a) {
+    x <- stats::rgamma(length(a$alpha), a$alpha)
+    x / sum(x)
+  },
+  dwish = \(a) as.vector(stats::rWishart(1, a$df, as.matrix(a$scale))[, , 1]),
+  dinvwish = \(a) as.vector(solve(stats::rWishart(1, a$df, solve(as.matrix(a$scale)))[, , 1])),
+  # 設限代碼：0 是 t <= c[1]，k 是 c[k] < t <= c[k + 1]
+  dinterval = \(a) findInterval(a$t, a$c, left.open = TRUE),
+  # 類別 1 到 K
+  dcat = \(a) sample.int(length(a$prob), 1L, prob = as.numeric(a$prob)),
+  dordlogit = \(a) 1L + sum(a$eta + stats::rlogis(1) > a$cut),
+  dordprobit = \(a) 1L + sum(a$eta + stats::rnorm(1) > a$cut),
+  dpcm = \(a) sim_category(c(0, cumsum(a$disc * (a$eta - a$cut)))),
+  dtppcm = \(a) sim_category(c(0, cumsum(a$disc * (a$eta - a$cut)))),
+  dcatlogit = \(a) sim_category(as.numeric(a$z))
+)
+
+sim_category <- function(z) sample.int(length(z), 1L, prob = exp(z - max(z)))
+
+sim_elementwise <- c("+", "-", "*", "/", "^", "(", "exp", "log", "sqrt", "expit", "ilogit", "logit", "icloglog", "cloglog", "phi",
+  "iprobit", "probit", "pow", "lgamma", "gamma", "abs", "pnorm", "tanh", "atanh", "step", "sign", "ifelse")
+
+# 整組一次算得出來：只有逐元素的函數，索引沒有整軸或範圍
+sim_vectorises <- function(e) {
+  if (!is.call(e)) return(TRUE)
+  if (identical(e[[1L]], as.name("["))) {
+    return(all(vapply(as.list(e)[-(1:2)], \(i) !identical(i, quote(expr = )) && !(is.call(i) && identical(i[[1L]], as.name(":"))) && sim_vectorises(i), NA)))
+  }
+  is.name(e[[1L]]) && as.character(e[[1L]]) %in% sim_elementwise && all(vapply(as.list(e)[-1L], sim_vectorises, NA))
+}
+
+# x[a, b] 改成 x[cbind(a, b)]，才是逐元素而不是子矩陣
+sim_by_element <- function(e) {
+  if (!is.call(e)) return(e)
+  args <- lapply(as.list(e)[-1L], sim_by_element)
+  if (identical(e[[1L]], as.name("[")) && length(args) > 2L) return(call("[", args[[1L]], as.call(c(list(as.name("cbind")), args[-1L]))))
+  as.call(c(list(e[[1L]]), args))
+}
+
+sim_plan <- function(ir) {
+  row <- seq_len(ir_n_rows(ir))
+  level <- ir_row_levels(ir, row)
+  o <- order(level, ir$row_decl)
+  key <- paste(level, ir$row_decl)[o]
+  elems <- vector("list", length(row))
+  for (d in ir$def) {
+    e <- which(!is.na(d))
+    parts <- split(e, d[e])
+    elems[as.integer(names(parts))] <- parts
+  }
+  list(groups = unname(split(o, factor(key, unique(key)))), elems = elems,
+    whole = vapply(ir$decls, \(d) all(vapply(if (d$type == "determ") list(d$rhs) else as.list(d$rhs)[-1L], sim_vectorises, NA)), NA))
+}
+
+# 超出界線的重抽
+sim_within <- function(draw, n, lower, upper, v) {
+  x <- draw(seq_len(n))
+  for (i in 1:10000) {
+    out <- which(x < lower | x > upper)
+    if (length(out) == 0L) return(x)
+    x[out] <- draw(out)
+  }
+  stop(sprintf("simulate(): no draw of `%s` falls inside its bounds", v), call. = FALSE)
+}
+
+# 抽一次。values 是各變數現在的值，given 是不抽也不重算的變數
+sim_once <- function(ir, plan, values, given, funs_env = baseenv()) {
+  custom <- getOption("jaba.ir.custom_rand", list())
+  # 模型裡用到的使用者函數在模型所在的環境找
+  funs <- ir_fun_env()
+  parent.env(funs) <- funs_env
+  env <- list2env(c(ir$inputs[setdiff(names(ir$inputs), names(values))], values), parent = funs)
+  for (rows in plan$groups) {
+    k <- ir$row_decl[rows[1L]]
+    d <- ir$decls[[k]]
+    v <- d$target
+    if (v %in% given) next
+    at <- plan$elems[rows]
+    whole <- plan$whole[k] && all(lengths(at) == 1L) && (d$type == "determ" || d$dist %in% names(sim_dists) || !is.null(custom[[sub("^d_", "", d$dist)]]))
+    grid <- as.data.frame(d$grid[rows - ir$gid0[k], , drop = FALSE])
+    x <- env[[v]]
+    for (i in if (whole) list(seq_along(rows)) else as.list(seq_along(rows))) {
+      index <- lapply(grid, `[`, i)
+      value <- \(e) if (whole) as.vector(eval(sim_by_element(e), index, env)) else eval(e, index, env)
+      cell <- unlist(at[i])
+      x[cell] <- if (d$type == "determ") rep_len(as.vector(value(d$rhs)), length(cell)) else {
+        a <- lapply(ir_dist_args(d), value)
+        limits <- lapply(as.list(d$rhs)[intersect(names(d$rhs), c("lower_", "upper_"))], value)
+        n <- length(cell)
+        part <- \(j) lapply(a, \(p) if (length(p) == n) p[j] else p)
+        own <- custom[[sub("^d_", "", d$dist)]]
+        draw <- if (!is.null(own)) \(j) own(length(j), part(j)) else if (!is.null(sim_dists[[d$dist]])) \(j) sim_dists[[d$dist]](length(j), part(j)) else
+          if (!is.null(sim_dists_row[[d$dist]])) \(j) sim_dists_row[[d$dist]](a) else
+            stop(sprintf("simulate() is not available for `%s`: there is no way to draw from its distribution.", v), call. = FALSE)
+        if (length(limits) == 0L) draw(seq_len(n)) else
+          sim_within(draw, n, rep_len(limits$lower_ %||% -Inf, n), rep_len(limits$upper_ %||% Inf, n), v)
+      }
+    }
+    assign(v, x, envir = env)
+  }
+  mget(names(values), envir = env)
+}
+
+#' Simulate data from a fit
+#'
+#' Draws new data sets from a fit of a graph. Variables that were integrated out are drawn again from their distribution, so
+#' the data have new persons. All other variables keep their estimates. After a sampler every data set uses one draw of
+#' them, so the data include the uncertainty of the parameters. The first line says which variables are drawn again.
+#'
+#' Elements that are missing in the data stay missing, and elements held by `fix()` keep their value.
+#'
+#' @param object A fit from `fit(graph, method)`.
+#' @param nsim Number of data sets.
+#' @param seed Seed for [set.seed()].
+#' @param ... Not used.
+#' @return A list of `nsim` data lists. Each one goes to [jaba_graph()] with the same model. The attribute `truth` has the
+#'   values that produced it.
+#' @examples
+#' \dontrun{
+#' f <- fit(g |> integrate_out(theta), ecm())
+#' new <- simulate(f, nsim = 100, seed = 1)
+#' refit <- lapply(new, \(d) fit(jaba_graph(model, d) |> integrate_out(theta), ecm()))
+#' }
+#' @exportS3Method stats::simulate
+simulate.jaba_graph_fit <- function(object, nsim = 1, seed = NULL, ...) {
+  if (...length() > 0L) stop("simulate(): only `nsim` and `seed` can be given", call. = FALSE)
+  g <- graph_of(object)
+  sim_check(object)
+  if (!is.null(seed)) set.seed(seed)
+  ir <- graph_ir(g)
+  new <- graph_with(g, "integrate_out")
+  kept <- setdiff(graph_unknown(g), new)
+  sim_says(g, new, kept)
+  observed <- unlist(lapply(Filter(\(x) isTRUE(x$observed), g$nodes), `[[`, "vars"), use.names = FALSE)
+  plan <- sim_plan(ir)
+  lapply(fit_values(object, nsim), \(at) {
+    lost <- setdiff(kept, names(at))
+    if (length(lost) > 0L) stop(sprintf("simulate(): the fit has no values of `%s`", lost[1L]), call. = FALSE)
+    values <- ir$values
+    for (v in kept) values[[v]][] <- as.numeric(at[[v]])
+    now <- sim_once(ir, plan, values, kept, g$model$env %||% baseenv())
+    data <- g$data
+    for (v in observed) {
+      old <- g$data[[v]]
+      data[[v]][!is.na(old)] <- now[[v]][!is.na(old)]
+    }
+    # 用 fix() 固定的元素放回原來的值
+    for (v in new) if (any(ir$observed[[v]])) now[[v]][ir$observed[[v]]] <- ir$values[[v]][ir$observed[[v]]]
+    structure(data, truth = now[graph_unknown(g)])
+  })
+}
+
+#' Values of a fit, for the packages of the engines
+#'
+#' @param f A fit.
+#' @param n Number of sets of values.
+#' @return A list of `n` named lists with the value of every variable that was not integrated out. After a maximum they are
+#'   all the same, after a sampler they are `n` draws.
+#' @keywords internal
+#' @export
+fit_values <- function(f, n = 1) UseMethod("fit_values")
+
+#' @exportS3Method
+fit_values.jaba_graph_fit <- function(f, n = 1) NextMethod()
+
+#' @exportS3Method
+fit_values.default <- function(f, n = 1) stop(sprintf("%s() does not give values for simulate() yet", method_of(f)$name), call. = FALSE)
+
+sim_check <- function(f) {
+  g <- graph_of(f)
+  out <- graph_with(g, "condition_out")
+  if (length(out) > 0L) {
+    graph_stop(sprintf("`%s` was conditioned out, so simulate() is not available: its distribution was not estimated.", out[1L]),
+      refit_lines(g, method_of(f), "map", drop = c("condition_out", "profile_out")))
+  }
+  for (x in g$nodes) if (isTRUE(x$observed) && x$dist %in% c("loglik", "mixture")) {
+    graph_stop(sprintf("simulate() is not available for `%s`: its rows are written with %s().", x$name, x$dist),
+      more = "Register the density with cond_distribution(), and use its name in the model.")
+  }
+  if (fit_maximises(f) && isTRUE(graph_overfit(g)$rule %in% c("unit", "discrete"))) check_overfit(f, "simulate()")
+}
+
+sim_says <- function(g, new, kept) {
+  cols <- graph_columns(g)
+  read <- \(v) unique(unlist(cols[v]))
+  unit <- if (length(new) > 0L) Reduce(intersect, Filter(length, cols[new])) else character()
+  if (length(new) > 0L) {
+    message(sprintf("New data: `%s` %s drawn again%s; the other variables keep their values from the fit.", paste(new, collapse = "`, `"),
+      if (length(new) > 1L) "are" else "is", if (length(unit) == 1L) sprintf(", so every %s is new", unit) else ""))
+  } else {
+    message("New data for the same units: every variable keeps its values from the fit.")
+  }
+}

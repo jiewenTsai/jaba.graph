@@ -92,6 +92,7 @@ graph_check_fit <- function(g, method, name = "g") {
   if (method$name == "nuts") graph_check_nuts(g, treated)
   if (maximises || method$name == "elgm") graph_check_maximised(g, method, name)
   graph_check_quantile(g)
+  graph_note_missing(g)
   if (maximises) graph_note_maximised(g)
   invisible(TRUE)
 }
@@ -117,6 +118,16 @@ graph_check_nuts <- function(g, treated) {
   left <- Filter(\(v) discrete[[v]] && !v %in% out, graph_unknown(g))
   if (length(left) > 0L) {
     graph_stop(sprintf("nuts() cannot draw `%s`, because it is discrete.", left[1L]), sprintf("fit(%s, nuts())", sum_out(c(summed, left))))
+  }
+}
+
+# 缺失的作答只是拿掉那幾列
+graph_note_missing <- function(g) {
+  size <- graph_size(g)
+  for (x in g$nodes) if (x$observed && !x$name %in% graph_unknown(g)) {
+    n <- prod(size[[x$name]]$dim)
+    lost <- n - size[[x$name]]$observed
+    if (lost > 0) message(sprintf("%d missing value%s of `%s` left out; %d stay.", lost, if (lost == 1) "" else "s", x$name, n - lost))
   }
 }
 

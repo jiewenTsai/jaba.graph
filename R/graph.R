@@ -70,7 +70,7 @@ graph_node <- function(s) {
   vars <- dsl_parse_lhs_vars(lhs)
   dist <- if (stoch) if (!is.null(parsed$mixture)) "mixture" else parsed$dist
   list(name = paste(vars, collapse = ", "), vars = vars, lhs = lhs, op = if (stoch) "~" else "<-",
-    rhs = if (stoch) strip(rhs) else rhs, dist = dist, observed = isTRUE(parsed$observed), mark = parsed$method$name)
+    rhs = if (stoch) strip(rhs) else rhs, dist = dist, args = if (stoch) parsed$args, observed = isTRUE(parsed$observed), mark = parsed$method$name)
 }
 
 # 式子讀到的節點，每個參考一筆：var、index（每一軸一個字串，整個變數是 character(0)）、cols（索引欄，名稱是第幾軸）。
@@ -129,7 +129,8 @@ graph_size <- function(g) {
 # 現在三個引擎讀的 IR
 graph_ir <- function(g) {
   if (is.null(g$cache$ir)) {
-    tr <- dsl_translate(g$model, g$data, coords = g$coords)
+    graph_check_predictions(g)
+    tr <- dsl_translate(graph_marked_model(g), g$data, coords = g$coords)
     data <- g$data
     data[names(tr$data)] <- tr$data
     data[names(tr$constants)] <- tr$constants
@@ -152,7 +153,15 @@ graph_tag <- function(g, x) {
   n <- prod(s$dim)
   shape <- if (length(s$dim) > 1L) sprintf("%s values", paste(s$dim, collapse = " x ")) else sprintf("%d value%s", n, if (n == 1) "" else "s")
   seen <- if (x$observed || s$observed > 0L) if (s$observed == n) "observed" else sprintf("%d observed", s$observed)
-  sprintf("  [%s]", paste(c(shape, seen, if (!is.null(x$mark)) "integrated out"), collapse = ", "))
+  sprintf("  [%s]", paste(c(shape, seen, graph_treatment(g, x$name)), collapse = ", "))
+}
+
+# 改圖的動作怎麼處理這個變數，印在樹上
+graph_treatment <- function(g, v) {
+  do <- graph_treated(g)[v]
+  if (is.na(do)) return()
+  if (do == "cut_from") return(paste("drawn without", Filter(\(a) a$do == do && v %in% a$vars, g$actions)[[1L]]$from))
+  graph_verbs[[do]]
 }
 
 #' @param x A graph from `jaba_graph()`.
@@ -235,7 +244,7 @@ as.data.frame.jaba_graph <- function(x, row.names = NULL, optional = FALSE, ...)
     distribution = cell(\(n) n$dist %||% NA_character_),
     values = vapply(size, \(s) as.integer(prod(s$dim)), 1L, USE.NAMES = FALSE),
     observed = vapply(size, \(s) as.integer(s$observed), 1L, USE.NAMES = FALSE),
-    integrated_out = vapply(x$nodes, \(n) !is.null(n$mark), NA, USE.NAMES = FALSE),
+    treatment = cell(\(n) graph_treatment(x, n$name) %||% ""),
     index = cell(\(n) paste(unique(unlist(lapply(n$reads, `[[`, "cols"), use.names = FALSE)), collapse = ", ")),
     reads = cell(\(n) paste(graph_kids(x, n), collapse = ", ")),
     formula = cell(\(n) paste(trimws(deparse(n$rhs, width.cutoff = 500L)), collapse = " ")))

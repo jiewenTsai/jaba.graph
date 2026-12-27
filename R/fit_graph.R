@@ -1,0 +1,261 @@
+# 三個引擎共同的算圖界面：fit(圖, 方法)。方法是一個物件，帶著引擎的名稱和引數。
+# 這裡只檢查圖和方法合不合，真正的計算由引擎的 fit_graph() 方法做
+
+#' @importFrom generics fit
+#' @export
+generics::fit
+
+#' Fit a graph
+#'
+#' `fit(g, method)` computes one target in one way. The method is a call such as `jaba::ecm()` or `jaba::gibbs()`, and says
+#' which engine does the work. The fit stops when the graph does not say how to treat a variable that has a value for every
+#' person or item, and prints the lines you can run instead.
+#'
+#' @param object A graph from [jaba_graph()], after [integrate_out()] and the other actions.
+#' @param method A method, for example `jaba::ecm()`.
+#' @param ... Not used.
+#' @return The fit of the engine.
+#' @export
+fit.jaba_graph <- function(object, method, ...) {
+  if (missing(method) || !inherits(method, "jaba_method")) {
+    stop("fit(): give a method, for example fit(g, jaba::ecm())", call. = FALSE)
+  }
+  if (...length() > 0L) stop(sprintf("fit(): the settings go inside the method: fit(g, %s(...))", method$name), call. = FALSE)
+  name <- substitute(object)
+  graph_check_fit(object, method, if (is.name(name) && !identical(name, quote(.))) as.character(name) else graph_code(object$actions))
+  fit_graph(method, object)
+}
+
+#' For packages that fit graphs
+#'
+#' An engine makes its methods with `graph_method()` and registers a `fit_graph()` method for the class
+#' `jaba_method_<name>`. `graph_marked_model()` gives the model with the integration method of every variable written in.
+#' @param name Name of the method, such as `"ecm"`.
+#' @param objective `"map"`, `"ml"`, or `NULL` for a method that gives the posterior.
+#' @param integral `NULL`, one integration method, or a named list of them.
+#' @param args Named list of the other settings.
+#' @param method A method from `graph_method()`.
+#' @param g A graph.
+#' @param default Named list: the integration method of each variable that `integral` does not mention.
+#' @return `graph_method()`: an object of class `jaba_method`. `fit_graph()`: a fit. `graph_marked_model()`: a model.
+#' @export
+#' @keywords internal
+graph_method <- function(name, objective = NULL, integral = NULL, args = list()) {
+  structure(list(name = name, objective = objective, integral = integral, args = args), class = c(paste0("jaba_method_", name), "jaba_method"))
+}
+
+#' @rdname graph_method
+#' @export
+fit_graph <- function(method, g) UseMethod("fit_graph")
+
+#' @export
+fit_graph.default <- function(method, g) stop(sprintf("fit(): no loaded package can run %s()", method$name), call. = FALSE)
+
+#' @export
+print.jaba_method <- function(x, ...) {
+  show <- Filter(Negate(is.null), c(list(objective = x$objective, integral = x$integral), x$args))
+  cat(sprintf("%s(%s)\n", x$name, paste(names(show), vapply(show, \(v) if (inherits(v, "jaba_integral")) format(v) else deparse1(v), ""), sep = " = ", collapse = ", ")))
+  invisible(x)
+}
+
+# 每個方法能接受哪些動作
+graph_can <- list(
+  ecm = c("integrate_out", "profile_out", "condition_out"), direct_max = c("integrate_out", "profile_out"),
+  gibbs = c("integrate_out", "condition_out", "cut_from"), nuts = "integrate_out", elgm = "integrate_out", vi = "integrate_out")
+
+# 圖和方法合不合。不合就停下，印出可以跑的那幾行
+graph_check_fit <- function(g, method, name = "g") {
+  treated <- graph_treated(g)
+  maximises <- method$name %in% c("ecm", "direct_max")
+  self <- sprintf("%s()", method$name)
+  without <- \(do) graph_code(Filter(\(a) !a$do %in% do, g$actions))
+  graph_check_predictions(g)
+  if (method$name == "vi") graph_stop("vi() is not open yet.", sprintf("fit(%s, ecm())", name))
+  bad <- setdiff(treated, graph_can[[method$name]] %||% names(graph_verbs))
+  if ("profile_out" %in% bad) {
+    v <- paste(names(treated)[treated == "profile_out"], collapse = ", ")
+    graph_stop(sprintf("%s cannot follow profile_out(%s): a fit cannot maximise `%s` and draw the rest.", self, v, v),
+      sprintf("fit(%s, %s)", without("profile_out"), self))
+  }
+  if ("condition_out" %in% bad) {
+    v <- names(treated)[treated == "condition_out"][1L]
+    graph_stop(sprintf("%s cannot use the conditional likelihood from condition_out(%s).", self, v), sprintf("fit(%s, %s)", name, c("gibbs()", "ecm()")))
+  }
+  if ("cut_from" %in% bad) {
+    a <- Filter(\(a) a$do == "cut_from", g$actions)[[1L]]
+    graph_stop(sprintf("After cut_from(), only gibbs() can leave `%s` out of the step for `%s`.", a$from, a$vars), sprintf("fit(%s, gibbs())", name))
+  }
+  if (maximises || method$name == "elgm") graph_check_maximised(g, method, name)
+  invisible(TRUE)
+}
+
+# 沒有資料讀到的未觀察節點是預測，不能擬合
+graph_check_predictions <- function(g) {
+  read <- unique(unlist(lapply(g$nodes, \(x) graph_kids(g, x))))
+  for (x in g$nodes) if (x$op == "~" && !x$observed && !x$name %in% names(g$data) && !x$name %in% read) {
+    graph_stop(sprintf("`%s` is a prediction: it is not observed and no data read it.", x$name), more = "Take it out of the model. After the fit, use predict() or simulate().")
+  }
+}
+
+# 取最大的方法：每個需要決定的變數都要處理過，而且真的有最大值
+graph_check_maximised <- function(g, method, name) {
+  treated <- graph_treated(g)
+  removed <- names(treated)[treated %in% c("integrate_out", "condition_out")]
+  profiled <- names(treated)[treated == "profile_out"]
+  self <- sprintf("%s(%s)", method$name, if (identical(method$objective, "ml")) "objective = \"ml\"" else "")
+  # 從還沒取最大的圖寫起，加上要積掉的
+  first <- Filter(\(a) a$do != "profile_out", g$actions)
+  with_int <- \(v) graph_code(c(first, list(list(do = "integrate_out", vars = v))))
+  # 標準差也取最大的變數沒有最大值
+  scales <- lapply(stats::setNames(nm = profiled), \(v) setdiff(graph_scale_of(g, v), removed))
+  for (v in profiled) if (length(scales[[v]]) > 0L) {
+    graph_stop(sprintf("`%s` cannot be maximised together with its SD `%s`: there is no maximum.", v, scales[[v]][1L]),
+      sprintf("fit(%s, %s)", with_int(v), self), "Or give the SD a number in the model.")
+  }
+  open <- graph_undeclared(g, names(treated), removed)
+  if (nrow(open) > 0L) {
+    what <- paste(sprintf("`%s`%s", open$node, ifelse(nzchar(open$index), sprintf(" (index %s)", open$index), "")), collapse = " and ")
+    can_max <- method$name != "elgm" && !any(vapply(open$node, \(v) length(setdiff(graph_scale_of(g, v), removed)) > 0L, NA)) &&
+      !any(vapply(open$node, \(v) g$nodes[[v]]$dist %in% dsl_discrete, NA))
+    ml_stops <- identical(method$objective, "ml") && length(graph_ml_loses(g, removed, union(profiled, open$node))) > 0L
+    max_self <- if (ml_stops) sprintf("%s(objective = \"map\")", method$name) else self
+    nothing <- length(removed) == 0L
+    choose <- if (nothing && nrow(open) > 1L) open$node else list(open$node)
+    graph_stop(sprintf("The graph does not say how to treat %s.%s", what,
+      if (nothing && nrow(open) > 1L) " Integrate out the variable that has one value per person." else ""),
+      c(vapply(choose, \(v) sprintf("fit(%s, %s)", with_int(v), self), ""),
+        if (can_max) sprintf("fit(%s, %s)", graph_code(c(g$actions, list(list(do = "profile_out", vars = open$node)))), max_self)),
+      if (nothing && length(unique(open$index)) > 1L) "If all of them are fixed group effects, write them as X %*% beta in the model.")
+  }
+  if (identical(method$objective, "ml")) {
+    lost <- graph_ml_loses(g, removed, setdiff(graph_unknown(g), removed))
+    if (length(lost) > 0L) {
+      nothing <- length(removed) == 0L
+      graph_stop(sprintf("With objective = \"ml\", `%s` loses its distribution, and some of its values may have no finite maximum.", lost[1L]),
+        c(vapply(if (nothing) lost else lost[1L], \(v) sprintf("fit(%s, %s)", with_int(v), self), ""), sprintf("fit(%s, %s(objective = \"map\"))", name, method$name)))
+    }
+    graph_check_left_out(g, method, name, removed)
+  }
+}
+
+# 取最大而在 "ml" 時不能取最大的變數（只看索引欄）：
+#   什麼都沒處理，而且有兩個以上不同索引欄的變數取最大；或含有所有積掉的變數共同的欄；
+#   或沒有共同的欄，而包含其中一個積掉的變數全部的欄，還有別的欄
+graph_ml_loses <- function(g, removed, maximised) {
+  cols <- graph_columns(g)
+  maximised <- Filter(\(v) length(cols[[v]]) > 0L && !g$nodes[[v]]$dist %in% dsl_discrete, maximised)
+  if (length(removed) == 0L) {
+    sets <- unique(lapply(cols[maximised], sort))
+    return(if (length(sets) > 1L) maximised else character())
+  }
+  held <- Filter(length, cols[removed])
+  if (length(held) == 0L) return(character())
+  unit <- Reduce(intersect, held)
+  Filter(\(v) if (length(unit) > 0L) all(unit %in% cols[[v]]) else any(vapply(held, \(h) all(h %in% cols[[v]]) && !all(cols[[v]] %in% h), NA)), maximised)
+}
+
+# "ml" 拿掉取最大的變數的先驗，只出現在那些先驗裡的參數就不在目標裡了
+graph_check_left_out <- function(g, method, name, removed) {
+  unknown <- setdiff(graph_unknown(g), removed)
+  size <- graph_size(g)
+  in_target <- unique(unlist(lapply(Filter(\(x) x$op == "~" && (size[[x$name]]$observed > 0L || x$name %in% removed), g$nodes), \(x) graph_roots(g, x$rhs))))
+  gone <- setdiff(unknown, in_target)
+  if (length(gone) == 0L) return(invisible())
+  readers <- Filter(\(x) x$op == "~" && gone[1L] %in% graph_roots(g, x$rhs), g$nodes)
+  if (length(readers) == 0L) return(invisible())
+  b <- readers[[1L]]$name
+  first <- Filter(\(a) a$do != "profile_out", g$actions)
+  graph_stop(sprintf("With objective = \"ml\", `%s` is no longer in the target, because `%s` was maximised and lost its distribution.", gone[1L], b),
+    c(sprintf("fit(%s, %s(objective = \"ml\"))", graph_code(c(first, list(list(do = "integrate_out", vars = b)))), method$name),
+      sprintf("fit(%s, %s(objective = \"map\"))", name, method$name)))
+}
+
+# v 的先驗裡，尺度那幾個引數讀到的未知數；寫在外面的 sb * z[item] 也算
+graph_scale_of <- function(g, v) {
+  x <- g$nodes[[v]]
+  inside <- unlist(lapply(x$args[names(x$args) %in% c("sigma", "sd", "cov", "prec", "s", "scale")], \(e) graph_roots(g, e)))
+  outside <- attr(graph_outer_scale(g, graph_columns(g), character()), "by")[[v]]
+  unique(c(inside, outside))
+}
+
+#' @rdname graph_method
+#' @export
+graph_integrals <- function(g, integral) graph_integral(integral, graph_with(g, "integrate_out"))
+
+#' @rdname graph_method
+#' @export
+graph_marked_model <- function(g, integral = NULL, default = list()) {
+  out <- graph_with(g, "integrate_out")
+  # 舊標記的變數保留它自己的方法
+  marked <- names(g$nodes)[vapply(g$nodes, \(x) !is.null(x$mark), NA)]
+  how <- graph_integral(integral, out)
+  spec <- lapply(stats::setNames(nm = out), \(v) {
+    if (!is.null(how[[v]])) return(graph_mark(how[[v]]))
+    if (v %in% marked) return(NULL)
+    default[[v]] %||% if (g$nodes[[v]]$dist %in% dsl_discrete) "enumerate" else "quadrature"
+  })
+  spec <- Filter(Negate(is.null), spec)
+  if (length(spec) == 0L) g$model else do.call(dsl_set_inference, c(list(g$model), spec))
+}
+
+# 積分方法寫成模型的標記
+graph_mark <- function(x) {
+  Filter(Negate(is.null), switch(x$name, quadrature = list("quadrature", points = x$n), grid = list("grid", nodes = x$nodes), list(x$name)))
+}
+
+# integral = 寫一個方法時給唯一的連續變數，寫清單時照名稱
+graph_integral <- function(integral, vars) {
+  if (is.null(integral)) return(list())
+  if (inherits(integral, "jaba_integral")) {
+    if (length(vars) != 1L) {
+      stop(sprintf("fit(): %d variables are integrated out; name each one: integral = list(%s = ...)", length(vars), if (length(vars) > 0L) vars[1L] else "theta"), call. = FALSE)
+    }
+    return(stats::setNames(list(integral), vars))
+  }
+  ok <- is.list(integral) && !is.null(names(integral)) && all(vapply(integral, inherits, NA, "jaba_integral"))
+  if (!ok) stop("fit(): `integral` is a method such as quadrature(21), or a list with names: list(theta = quadrature(21))", call. = FALSE)
+  bad <- setdiff(names(integral), vars)
+  if (length(bad) > 0L) stop(sprintf("fit(): `integral` names `%s`, which is not integrated out", bad[1L]), call. = FALSE)
+  integral
+}
+
+#' How to integrate a variable
+#'
+#' Used inside a method: `ecm(integral = quadrature(41))`, or `ecm(integral = list(theta = quadrature(41), u = laplace()))`.
+#' @param n Number of nodes.
+#' @param nodes Positions of the nodes, the same for all persons.
+#' @return An object of class `jaba_integral`.
+#' @name integrals
+NULL
+
+#' @rdname integrals
+#' @export
+quadrature <- function(n = NULL) graph_integral_of("quadrature", n = graph_count(n))
+
+#' @rdname integrals
+#' @export
+grid <- function(n = NULL, nodes = NULL) {
+  if (!is.null(n) && !is.null(nodes)) stop("grid(): give `n` or `nodes`, not both", call. = FALSE)
+  if (!is.null(nodes) && (!is.numeric(nodes) || length(nodes) < 2L || anyNA(nodes))) stop("grid(): `nodes` must be at least two numbers", call. = FALSE)
+  graph_integral_of("grid", n = graph_count(n), nodes = nodes)
+}
+
+#' @rdname integrals
+#' @export
+laplace <- function() graph_integral_of("laplace")
+
+graph_count <- function(n) {
+  if (is.null(n)) return()
+  if (!is.numeric(n) || length(n) != 1L || is.na(n) || n < 1 || n != round(n)) stop("the number of nodes must be one whole number", call. = FALSE)
+  as.integer(n)
+}
+
+graph_integral_of <- function(kind, ...) structure(c(list(name = kind), Filter(Negate(is.null), list(...))), class = "jaba_integral")
+
+#' @export
+format.jaba_integral <- function(x, ...) {
+  a <- unclass(x)[-1L]
+  sprintf("%s(%s)", x$name, paste(ifelse(names(a) == "n", "", paste(names(a), "= ")), vapply(a, \(v) deparse1(if (is.integer(v)) as.numeric(v) else v), ""), sep = "", collapse = ", "))
+}
+#' @export
+print.jaba_integral <- function(x, ...) cat(format(x), "\n", sep = "")

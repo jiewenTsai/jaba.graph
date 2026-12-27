@@ -6,7 +6,7 @@
 # 現在只列清單。fit() 要用它來停下（階段 5）
 
 # handled：已經處理的節點。預設是圖上寫的
-graph_undeclared <- function(g, handled = graph_handled(g), integrated = handled) {
+graph_undeclared <- function(g, handled = graph_handled(g), integrated = intersect(handled, setdiff(handled, graph_with(g, "profile_out")))) {
   size <- graph_size(g)
   open <- setdiff(graph_unknown(g), handled)
   many <- function(v) prod(size[[v]]$dim) > 1
@@ -29,7 +29,7 @@ graph_undeclared <- function(g, handled = graph_handled(g), integrated = handled
     why = vapply(why, paste, "", collapse = "; ", USE.NAMES = FALSE))
 }
 
-graph_handled <- function(g) names(g$nodes)[vapply(g$nodes, \(x) !is.null(x$mark), NA)]
+graph_handled <- function(g) graph_with(g, c("integrate_out", "profile_out", "condition_out"))
 
 # 沒有全部觀察到的隨機節點
 graph_unknown <- function(g) {
@@ -102,7 +102,10 @@ graph_outer_scale <- function(g, cols, handled) {
       }
     }
   }
-  unique(unlist(lapply(pairs, \(p) if (!any(p %in% with_handled)) p[1L])))
+  pairs <- unique(Filter(\(p) !any(p %in% with_handled), pairs))
+  v <- vapply(pairs, `[`, "", 1L)
+  # by：每個變數的尺度是哪一個
+  structure(unique(v), by = split(vapply(pairs, `[`, "", 2L), factor(v, unique(v))))
 }
 
 # 算出來的節點換成它的式子。帶索引讀的（rr[rater]）保留裡面節點的索引欄：把那個索引加到沒有索引的參考上

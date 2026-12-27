@@ -1,0 +1,109 @@
+# 改圖的動作：模型不變，決定每個未知數怎麼處理。圖記的是一串動作，順序照使用者寫的
+
+#' Decide how each unknown is treated
+#'
+#' These functions change what a fit computes, not the model. Each returns a new graph; the one you gave stays as it was.
+#' The graph keeps the actions in the order you wrote them, and `print()` shows them.
+#'
+#' * `integrate_out()` averages over all values of the variables. A discrete variable is summed over its categories.
+#' * `profile_out()` puts each variable at its best value, together with the other parameters. It must be the last action.
+#' * `condition_out()` conditions on the sufficient statistic of the variable (conditional maximum likelihood).
+#' * `cut_from()` draws a variable without the information of one outcome. Only a Gibbs sampler can do this, and its result
+#'   is not the posterior of the model.
+#'
+#' @param g A graph from [jaba_graph()].
+#' @param ... Names of variables, without quotes.
+#' @param v Name of a variable, without quotes.
+#' @param y Name of an observed variable, without quotes.
+#' @return A graph.
+#' @examples
+#' rasch <- jaba_model({
+#'   b ~ normal(0, 3, dim = J)
+#'   theta ~ normal(0, 1, dim = N)
+#'   y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
+#' })
+#' d <- list(y = c(1, 0, 1, 1), person = c(1, 1, 2, 2), item = c(1, 2, 1, 2), N = 2, J = 2)
+#' jaba_graph(rasch, d) |> integrate_out(theta)
+#' @name graph_actions
+NULL
+
+#' @rdname graph_actions
+#' @export
+integrate_out <- function(g, ...) graph_act(g, "integrate_out", graph_names(substitute(list(...))))
+
+#' @rdname graph_actions
+#' @export
+profile_out <- function(g, ...) graph_act(g, "profile_out", graph_names(substitute(list(...))))
+
+#' @rdname graph_actions
+#' @export
+condition_out <- function(g, v) graph_act(g, "condition_out", graph_names(substitute(list(v))))
+
+#' @rdname graph_actions
+#' @export
+cut_from <- function(g, v, y) graph_act(g, "cut_from", graph_names(substitute(list(v))), from = graph_names(substitute(list(y))))
+
+graph_verbs <- c(integrate_out = "integrated out", profile_out = "maximised", condition_out = "conditioned out", cut_from = "drawn without")
+
+graph_names <- function(call) {
+  out <- vapply(as.list(call)[-1L], \(e) if (is.name(e) && !identical(e, quote(expr = ))) as.character(e) else "", "", USE.NAMES = FALSE)
+  if (length(out) == 0L || !all(nzchar(out))) stop("jaba_graph: write the names of the variables without quotes, for example theta", call. = FALSE)
+  unique(out)
+}
+
+graph_act <- function(g, do, vars, from = NULL) {
+  if (!inherits(g, "jaba_graph")) stop(sprintf("%s(): the first argument must be a graph from jaba_graph()", do), call. = FALSE)
+  unknown <- graph_unknown(g)
+  for (v in vars) {
+    if (!v %in% names(g$nodes)) stop(sprintf("%s(): the model has no variable `%s`; it has %s", do, v, paste(unknown, collapse = ", ")), call. = FALSE)
+    if (!v %in% unknown) stop(sprintf("%s(): `%s` is %s, not an unknown of the model", do, v,
+      if (g$nodes[[v]]$op == "<-") "computed from others" else "observed"), call. = FALSE)
+    done <- graph_treated(g)[v]
+    # 積掉之前可以先 cut，其他不能重複
+    if (!is.na(done)) stop(sprintf("%s(): `%s` is already %s", do, v, graph_verbs[[done]]), call. = FALSE)
+  }
+  if (!is.null(from) && !isTRUE(g$nodes[[from]]$observed)) stop(sprintf("cut_from(): `%s` is not an observed variable of the model", from), call. = FALSE)
+  action <- list(do = do, vars = vars, from = from)
+  last <- Filter(\(a) a$do == "profile_out", g$actions)
+  if (length(last) > 0L && do != "profile_out") {
+    before <- Filter(\(a) a$do != "profile_out", g$actions)
+    graph_stop("profile_out() must be the last action.", graph_code(c(before, list(action), last)))
+  }
+  g$actions <- c(g$actions, list(action))
+  # 大小、盤和分組不受動作影響，留著。IR 要重新翻譯
+  keep <- intersect(c("size", "plates", "factors", "data", grep("^groups ", names(g$cache), value = TRUE)), names(g$cache))
+  g$cache <- list2env(mget(keep, envir = g$cache), parent = emptyenv())
+  g
+}
+
+# 每個處理過的變數用了哪個動作。模型文字裡的舊標記（|> quadrature()）等於 integrate_out()
+graph_treated <- function(g) {
+  marked <- names(g$nodes)[vapply(g$nodes, \(x) !is.null(x$mark), NA)]
+  out <- stats::setNames(rep("integrate_out", length(marked)), marked)
+  for (a in g$actions) out[a$vars] <- a$do
+  out
+}
+
+#' @rdname graph_method
+#' @param do Names of actions.
+#' @export
+graph_with <- function(g, do) {
+  t <- graph_treated(g)
+  names(t)[t %in% do]
+}
+
+# 動作寫成使用者會打的程式
+graph_code <- function(actions, start = "g") {
+  # 相鄰的同一種動作寫在一起
+  actions <- Reduce(\(out, a) {
+    n <- length(out)
+    if (n > 0L && out[[n]]$do == a$do && a$do %in% c("integrate_out", "profile_out")) out[[n]]$vars <- c(out[[n]]$vars, a$vars) else out[[n + 1L]] <- a
+    out
+  }, actions, list())
+  paste(c(start, vapply(actions, \(a) sprintf("%s(%s)", a$do, paste(c(a$vars, a$from), collapse = ", ")), "")), collapse = " |> ")
+}
+
+# 停下的訊息：原因，然後是可以跑的那幾行
+graph_stop <- function(why, run = character(), more = character()) {
+  stop(paste(c(why, if (length(run) > 0L) paste("Run:", run), more), collapse = "\n  "), call. = FALSE)
+}

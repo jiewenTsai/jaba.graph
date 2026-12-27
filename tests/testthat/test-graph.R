@@ -57,7 +57,7 @@ test_that("a variable used as an index is a branch, and long formulas are not cu
   expect_equal(d$index[d$node == "y"], "person, item")
   expect_equal(d$reads[d$node == "y"], "theta, b, z")
   expect_equal(d$values[d$node == "b"], 12L)
-  expect_equal(d$node[d$integrated_out], c("z", "theta"))
+  expect_equal(d$node[d$treatment == "integrated out"], c("z", "theta"))
 })
 
 test_that("missing answers are counted, mistakes stop", {

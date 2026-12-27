@@ -114,21 +114,23 @@ sim_draws <- function(dist, v) {
   stop(sprintf("simulate() is not available for `%s`: there is no way to draw from its distribution.", v), call. = FALSE)
 }
 
-sim_once <- function(ir, plan, values, given, funs_env = baseenv(), table = sim_draws) {
+# keep：觀察到的變數，算出來的另外交回，別的式子讀到的還是資料裡的值
+sim_once <- function(ir, plan, values, given, funs_env = baseenv(), table = sim_draws, keep = character()) {
   # 模型裡用到的使用者函數在模型所在的環境找
   funs <- ir_fun_env()
   parent.env(funs) <- funs_env
   env <- list2env(c(ir$inputs[setdiff(names(ir$inputs), names(values))], values), parent = funs)
+  made <- list()
   for (rows in plan$groups) {
     k <- ir$row_decl[rows[1L]]
     d <- ir$decls[[k]]
     v <- d$target
-    if (v %in% given) next
+    if (v %in% given && !v %in% keep) next
     at <- plan$elems[rows]
     put <- if (d$type != "determ") table(d$dist, v)
     whole <- plan$whole[k] && all(lengths(at) == 1L) && (is.null(put) || put$whole)
     grid <- as.data.frame(d$grid[rows - ir$gid0[k], , drop = FALSE])
-    x <- env[[v]]
+    x <- made[[v]] %||% env[[v]]
     for (i in if (whole) list(seq_along(rows)) else as.list(seq_along(rows))) {
       index <- lapply(grid, `[`, i)
       value <- \(e) if (whole) as.vector(eval(sim_by_element(e), index, env)) else eval(e, index, env)
@@ -138,13 +140,13 @@ sim_once <- function(ir, plan, values, given, funs_env = baseenv(), table = sim_
         limits <- lapply(as.list(d$rhs)[intersect(names(d$rhs), c("lower_", "upper_"))], value)
         n <- length(cell)
         draw <- \(j) put$run(length(j), if (put$whole) lapply(a, \(p) if (length(p) == n) p[j] else p) else a)
-        if (length(limits) == 0L) draw(seq_len(n)) else
+        if (length(limits) == 0L) draw(seq_len(n)) else if (!is.null(put$inside)) put$inside(n, a, limits$lower_ %||% -Inf, limits$upper_ %||% Inf) else
           sim_within(draw, n, rep_len(limits$lower_ %||% -Inf, n), rep_len(limits$upper_ %||% Inf, n), v)
       }
     }
-    assign(v, x, envir = env)
+    if (v %in% keep) made[[v]] <- x else assign(v, x, envir = env)
   }
-  mget(union(names(values), plan$targets), envir = env)
+  utils::modifyList(mget(union(names(values), plan$targets), envir = env), made)
 }
 
 #' Simulate data from a fit
@@ -153,7 +155,8 @@ sim_once <- function(ir, plan, values, given, funs_env = baseenv(), table = sim_
 #' the data have new persons. All other variables keep their estimates. After a sampler every data set uses one draw of
 #' them, so the data include the uncertainty of the parameters. The first line says which variables are drawn again.
 #'
-#' Elements that are missing in the data stay missing, and elements held by `fix()` keep their value.
+#' Elements that are missing in the data stay missing, and elements held by `fix()` keep their value. An observed variable with
+#' `censor()` gets the limit when the new value is beyond it. An observed variable that reads another one reads its new value.
 #'
 #' @param object A fit from `fit(graph, method)`.
 #' @param nsim Number of data sets.
@@ -175,9 +178,10 @@ simulate.jaba_graph_fit <- function(object, nsim = 1, seed = NULL, ...) {
   if (!is.null(seed)) set.seed(seed)
   ir <- graph_ir(g)
   new <- graph_with(g, "integrate_out")
-  kept <- setdiff(graph_unknown(g), new)
-  sim_says(g, new, kept)
   observed <- unlist(lapply(Filter(\(x) isTRUE(x$observed), g$nodes), `[[`, "vars"), use.names = FALSE)
+  # 觀察變數缺了幾個值、又被別的節點讀到時也是未知，還是要整個重抽
+  kept <- setdiff(graph_unknown(g), c(new, observed))
+  sim_says(g, new, kept)
   plan <- sim_plan(ir)
   lapply(fit_values(object, nsim), \(at) {
     lost <- setdiff(kept, names(at))
@@ -188,7 +192,11 @@ simulate.jaba_graph_fit <- function(object, nsim = 1, seed = NULL, ...) {
     data <- g$data
     for (v in observed) {
       old <- g$data[[v]]
-      data[[v]][!is.na(old)] <- now[[v]][!is.na(old)]
+      made <- now[[v]]
+      # 設限的變數：超出界限的記成界限，和資料的寫法一樣
+      limits <- graph_censor(g, v, length(made))
+      if (!is.null(limits)) made <- pmin(pmax(made, limits$lower), limits$upper)
+      data[[v]][!is.na(old)] <- made[!is.na(old)]
     }
     # 用 fix() 固定的元素放回原來的值
     for (v in new) if (any(ir$observed[[v]])) now[[v]][ir$observed[[v]]] <- ir$values[[v]][ir$observed[[v]]]
@@ -229,7 +237,15 @@ sim_check <- function(f, what, profiled = TRUE) {
     graph_stop(sprintf("%s is not available for `%s`: its rows are written with %s().", what, x$name, x$dist),
       more = "Register the density with cond_distribution(), and use its name in the model.")
   }
-  if (profiled && fit_maximises(f) && isTRUE(graph_overfit(g)$rule %in% c("unit", "discrete"))) check_overfit(f, what)
+  if (profiled && fit_maximises(f) && isTRUE(graph_overfit(g)$rule %in% c("unit", "discrete", "nothing"))) check_overfit(f, what)
+}
+
+# censor() 的界限，每個值一個。沒有設限時是 NULL
+graph_censor <- function(g, v, n) {
+  own <- g$nodes[[v]]$censor
+  if (is.null(own)) return(NULL)
+  at <- \(e, none) if (is.null(e)) rep(none, n) else rep_len(eval(e, g$data, g$model$env %||% baseenv()), n)
+  list(lower = at(own$lower, -Inf), upper = at(own$upper, Inf))
 }
 
 sim_says <- function(g, new, kept) {

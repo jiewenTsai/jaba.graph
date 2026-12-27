@@ -8,7 +8,8 @@
 #' least as unlike the model as the answers of the person. A small `p` says that the answers fit badly. It does not say why.
 #'
 #' With few answers per person a misfitting person is rarely found. The `p` values are not corrected for the number of persons.
-#' Every observed variable has its own rows, so answers and response times are tested apart. A normal outcome on the log
+#' Every observed variable has its own rows, so answers and response times are tested apart. The person of a row is read from the
+#' model, so the outcomes can have different index columns. A normal outcome on the log
 #' scale and a lognormal one give the same result.
 #'
 #' `p` is `NA`, with the reason in `note`, when a person has no answers or when nothing is left to test after the latent
@@ -52,12 +53,12 @@ person_fit.jaba_graph_fit <- function(object, by = NULL, draws = 1000, seed = NU
       sprintf("person_fit(fit(%s, gibbs()), by = \"%s\")", graph_code(Filter(\(a) !a$do %in% c("integrate_out", "profile_out"), g$actions)), by))
   }
   ir <- graph_ir(g)
-  who <- fit_rows(g, by)
+  who <- fit_rows(g, ir, by, own)
   if (!is.null(seed)) set.seed(seed)
   worlds <- fit_worlds(object)
   plan <- sim_plan(ir)
   if (length(who$rows) == 0L) stop(sprintf("person_fit(): no observed variable has one value of `%s` per row", by), call. = FALSE)
-  units <- sort(unique(as.vector(graph_data(g)[[by]])))
+  units <- who$units
   N <- length(units)
   message(sprintf("Persons: %s (%d)", by, N))
   # 每個人在每次抽樣用哪一組值
@@ -73,17 +74,29 @@ person_fit.jaba_graph_fit <- function(object, by = NULL, draws = 1000, seed = NU
     pick <- t(vapply(seq_len(N), \(i) sample.int(worlds$n, R, replace = TRUE, prob = worlds$weight[at[i], ]), integer(R)))
     use <- seq_len(worlds$n)
   }
+  lost <- setdiff(given, names(worlds$values(1L)))
+  if (length(lost) > 0L) {
+    graph_stop(sprintf("person_fit() needs draws of `%s`, and it was integrated out before the draws.", lost[1L]),
+      graph_without(object, lost, sprintf("person_fit(%%s, by = \"%s\")", by)))
+  }
   dirs <- fit_directions(g, ir, own, by)
   cut <- unlist(lapply(g$actions, \(a) if (a$do == "cut_from") a$from))
   table <- lapply(names(who$rows), \(y) {
     bad <- \(why) data.frame(unit = units, outcome = y, n = tabulate(match(who$rows[[y]]$unit, units), N), statistic = NA_real_, p = NA_real_, note = why)
     if (y %in% cut) return(bad("the latent variable was drawn without it"))
+    if (!is.null(graph_censor(g, y, 1L))) return(bad("only categorical, normal and lognormal outcomes without censoring"))
     tryCatch(fit_outcome(ir, plan, worlds, given, y, who$rows[[y]], units, dirs, use, pick, R, g$model$env %||% baseenv()),
       jaba_slope_unread = \(e) bad(conditionMessage(e)))
   })
   out <- do.call(rbind, table)
   if (all(is.na(out$p)) && length(unique(out$note)) >= 1L && !any(out$note %in% c("no answers", "nothing left to test"))) {
     graph_stop(sprintf("person_fit() is not available for `%s`: %s.", names(who$rows)[1L], out$note[1L]), more = "No method gives this for this model.")
+  }
+  # 編號換回資料裡的標籤
+  raw <- g$data[[by]]
+  if (is.factor(raw) || is.character(raw)) {
+    label <- as.character(raw)[match(out$unit, as.vector(graph_data(g)[[by]]))]
+    out$unit <- ifelse(is.na(label), as.character(out$unit), label)
   }
   names(out)[1L] <- by
   rownames(out) <- NULL
@@ -110,15 +123,26 @@ graph_unit <- function(g, by, what) {
   graph_stop(sprintf("%s() cannot tell which index is the person: %s.", what, why), sprintf("%s(f, by = \"%s\")", what, index))
 }
 
-# 每個觀察變數：有作答的元素和它們屬於誰
-fit_rows <- function(g, by) {
+# 每個觀察變數：有作答的元素和它們屬於誰。屬於誰從圖讀：這一筆往上讀到的潛在變數是第幾個人的，
+# 所以每個觀察變數可以有自己的索引欄。沒有讀到潛在變數的列才看 by 那一欄
+fit_rows <- function(g, ir, by, own) {
   data <- graph_data(g)
   seen <- unlist(lapply(Filter(\(x) isTRUE(x$observed), g$nodes), `[[`, "vars"), use.names = FALSE)
   person <- as.vector(data[[by]])
-  list(rows = lapply(stats::setNames(nm = Filter(\(y) length(data[[y]]) == length(person), seen)), \(y) {
-    e <- which(!is.na(data[[y]]))
-    list(elem = e, unit = person[e], y = as.vector(data[[y]])[e])
-  }))
+  unit <- lapply(stats::setNames(nm = own), \(v) {
+    d <- ir$vars[[v]]$dims
+    axis <- if (length(d) > 1L) graph_axis(g, v, by) else 1L
+    if (length(axis) != 1L) stop(sprintf("person_fit(): the person index of `%s` cannot be read", v), call. = FALSE)
+    arrayInd(seq_len(prod(d)), d)[, axis]
+  })
+  rows <- lapply(stats::setNames(nm = seen), \(y) {
+    who <- fit_who(ir, y, list(unit = unit))
+    if (length(person) == length(data[[y]])) who[is.na(who)] <- person[is.na(who)]
+    e <- which(!is.na(data[[y]]) & !is.na(who))
+    list(elem = e, unit = who[e], y = as.vector(data[[y]])[e])
+  })
+  rows <- Filter(\(r) length(r$elem) > 0L, rows)
+  list(rows = rows, units = sort(unique(c(person, unlist(lapply(rows, `[[`, "unit"))))))
 }
 
 # 每個人用權重的第幾列

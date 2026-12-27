@@ -45,7 +45,7 @@ fit.jaba_graph <- function(object, method, ...) {
 graph_method <- function(name, objective = NULL, integral = NULL, args = list()) {
   # 使用者寫的那一行，停下時照抄
   up <- sys.parent()
-  call <- if (up > 0L && identical(deparse1(sys.call(up)[[1L]]), name)) match.call(sys.function(up), sys.call(up))
+  call <- if (up > 0L && identical(deparse1(sys.call(up)[[1L]]), name)) match.call(sys.function(up), sys.call(up), envir = parent.frame(2L))
   structure(list(name = name, objective = objective, integral = integral, args = args, call = call), class = c(paste0("jaba_method_", name), "jaba_method"))
 }
 
@@ -75,6 +75,10 @@ graph_check_fit <- function(g, method, name = "g") {
   self <- sprintf("%s()", method$name)
   without <- \(do) graph_code(Filter(\(a) !a$do %in% do, g$actions))
   graph_check_predictions(g)
+  for (v in graph_with(g, "integrate_out")) if (isTRUE(g$nodes[[v]]$fixed)) {
+    graph_stop(sprintf("`%s` has elements held by fix(), and %s cannot integrate out the others alone.", v, self),
+      sprintf("fit(%s, gibbs())", graph_code(Filter(\(a) length(a$vars) > 0L, lapply(g$actions, \(a) utils::modifyList(a, list(vars = setdiff(a$vars, v))))))))
+  }
   if (method$name == "vi") graph_stop("vi() is not open yet.", sprintf("fit(%s, ecm())", name))
   bad <- setdiff(treated, graph_can[[method$name]] %||% names(graph_verbs))
   if ("profile_out" %in% bad) {
@@ -159,6 +163,13 @@ graph_check_maximised <- function(g, method, name) {
   }
   open <- graph_undeclared(g, names(treated), removed)
   if (nrow(open) > 0L) {
+    # 觀察變數缺了幾個值，又被別的節點讀到
+    gaps <- Filter(\(v) isTRUE(g$nodes[[v]]$observed), open$node)
+    if (length(gaps) > 0L) {
+      graph_stop(sprintf("`%s` has missing values and another variable reads it, so the missing values are unknowns.", gaps[1L]),
+        sprintf("fit(%s, gibbs())", graph_code(Filter(\(a) !a$do %in% c("integrate_out", "profile_out"), g$actions))),
+        sprintf("Or leave out the rows without `%s`.", gaps[1L]))
+    }
     what <- paste(sprintf("`%s`%s", open$node, ifelse(nzchar(open$index), sprintf(" (index %s)", open$index), "")), collapse = " and ")
     can_max <- method$name != "elgm" && !any(vapply(open$node, \(v) length(setdiff(graph_scale_of(g, v), removed)) > 0L, NA)) &&
       !any(vapply(open$node, \(v) g$nodes[[v]]$dist %in% dsl_discrete, NA))
@@ -169,6 +180,8 @@ graph_check_maximised <- function(g, method, name) {
     graph_stop(sprintf("The graph does not say how to treat %s.%s", what,
       if (nothing && nrow(open) > 1L) "\n  Integrate out the variable that has one value per person. Run one of these:" else ""),
       c(vapply(choose, \(v) sprintf("fit(%s, %s)", with_int(v), self), ""),
+        # 單位不同的變數（人在學校裡），ecm() 不一定能一起積掉
+        if (!nothing && !all(open$node %in% graph_same_unit(g, removed))) sprintf("fit(%s, gibbs())", graph_code(Filter(\(a) !a$do %in% c("integrate_out", "profile_out"), g$actions))),
         if (can_max) sprintf("fit(%s, %s)", graph_code(c(g$actions, list(list(do = "profile_out", vars = open$node)))), max_self)),
       if (nothing && length(unique(open$index)) > 1L) "If all of them are fixed group effects, write them as X %*% beta in the model.")
   }
@@ -204,7 +217,9 @@ graph_check_origin <- function(g, method, name) {
   what <- unique(c(x$latent, x$moves$node))
   if (x$kind == "centring") {
     graph_stop(sprintf("With objective = \"ml\", `%s` is not fixed: its values can change together and every line stays the same.", what),
-      more = sprintf("In the model, write the centring on its own line, for example %s <- %s0 - mean(%s0), then use %s.", what, what, what, what))
+      more = if (prod(graph_size(g)[[what]]$dim) == max(graph_size(g)[[what]]$dim)) {
+        sprintf("In the model, write the centring on its own line, for example %s <- %s0 - mean(%s0), then use %s.", what, what, what, what)
+      } else sprintf("In the model, give `%s` a fixed value in each row that moves, with fix(), or use objective = \"map\".", what))
   }
   graph_stop(c(switch(x$kind,
     level = sprintf("With objective = \"ml\", the level of %s is not fixed.", say(what)),

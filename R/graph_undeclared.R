@@ -12,9 +12,10 @@ graph_undeclared <- function(g, handled = graph_handled(g), integrated = interse
   many <- function(v) prod(size[[v]]$dim) > 1
   cols <- graph_columns(g)
   outside <- graph_outer_scale(g, cols, handled)
+  same <- graph_unit_of(g)
   unit <- if (length(integrated) > 0L) {
     held <- Filter(length, cols[integrated])
-    if (length(held) > 0L) Reduce(intersect, held)
+    if (length(held) > 0L) Reduce(intersect, lapply(held, same))
   }
   why <- lapply(stats::setNames(open, open), \(v) {
     x <- g$nodes[[v]]
@@ -22,7 +23,7 @@ graph_undeclared <- function(g, handled = graph_handled(g), integrated = interse
       if (many(v) && length(intersect(graph_roots(g, x$rhs), graph_unknown(g))) > 0L) "its prior has unknown parameters",
       if (v %in% outside) "it is multiplied by an unknown scale",
       if (length(handled) == 0L && length(cols[[v]]) > 0L) sprintf("it is read by %s", paste(cols[[v]], collapse = ", ")),
-      if (length(unit) > 0L && all(unit %in% cols[[v]])) sprintf("it belongs to the same %s", paste(unit, collapse = ", ")))
+      if (length(unit) > 0L && all(unit %in% same(cols[[v]]))) sprintf("it belongs to the same %s", paste(unit, collapse = ", ")))
   })
   why <- Filter(length, why)
   data.frame(node = names(why) %||% character(), index = vapply(names(why), \(v) paste(cols[[v]], collapse = ", "), "", USE.NAMES = FALSE),
@@ -76,6 +77,33 @@ graph_columns <- function(g) {
     }
     if (identical(old, cols)) return(lapply(cols, \(x) unique(unname(x))))
   }
+}
+
+# 讀同一個變數同一軸的欄是同一種單位（theta[person] 和 theta[p2]）。回傳一個函數，把欄名換成那一組的第一個
+graph_unit_of <- function(g) {
+  sets <- list()
+  for (v in names(g$nodes)) for (x in g$nodes) {
+    for (r in x$reads) if (r$var == v) for (a in names(r$cols)) {
+      key <- paste(v, a)
+      sets[[key]] <- union(sets[[key]], r$cols[[a]])
+    }
+  }
+  first <- character()
+  for (s in Filter(\(s) length(s) > 1L, sets)) {
+    to <- ifelse(s %in% names(first), first[s], s)
+    first[s] <- to[1L]
+    first[first %in% to] <- to[1L]
+  }
+  function(cols) unname(unique(ifelse(cols %in% names(first), first[cols], cols)))
+}
+
+# 和 vars 屬於同一個單位的變數
+graph_same_unit <- function(g, vars) {
+  cols <- lapply(graph_columns(g), graph_unit_of(g))
+  held <- Filter(length, cols[vars])
+  unit <- if (length(held) > 0L) Reduce(intersect, held)
+  if (length(unit) == 0L) return(names(cols))
+  names(Filter(\(x) all(unit %in% x), cols))
 }
 
 graph_same_size <- function(g, a, b) identical(prod(graph_size(g)[[a]]$dim), prod(graph_size(g)[[b]]$dim))

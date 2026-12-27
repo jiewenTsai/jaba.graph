@@ -70,7 +70,8 @@ graph_node <- function(s) {
   vars <- dsl_parse_lhs_vars(lhs)
   dist <- if (stoch) if (!is.null(parsed$mixture)) "mixture" else parsed$dist
   list(name = paste(vars, collapse = ", "), vars = vars, lhs = lhs, op = if (stoch) "~" else "<-",
-    rhs = if (stoch) strip(rhs) else rhs, dist = dist, args = if (stoch) parsed$args, observed = isTRUE(parsed$observed), mark = parsed$method$name)
+    rhs = if (stoch) strip(rhs) else rhs, dist = dist, args = if (stoch) parsed$args, observed = isTRUE(parsed$observed), mark = parsed$method$name,
+    censor = parsed$censor, fixed = !is.null(parsed$fix))
 }
 
 # 式子讀到的節點，每個參考一筆：var、index（每一軸一個字串，整個變數是 character(0)）、cols（索引欄，名稱是第幾軸）。

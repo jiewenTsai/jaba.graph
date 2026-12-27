@@ -28,7 +28,11 @@ After \code{\link[=fit]{fit()}} with a maximum the parameters are held at their 
 a sampler it does. A variable that was maximised has no SD. For an ordered or unordered answer the expected value is the
 mean of the category numbers. An answer that is missing in the data also gets a prediction.
 
-\code{newdata} holds the columns that the model reads, for the persons and items of the fit. For new persons use \code{\link[=simulate]{simulate()}}.
+An observed variable that reads another observed variable is predicted given the observed value of that one. After \code{censor()}
+the prediction is the mean without the limits. With \verb{lower =} or \verb{upper =} it is the mean inside the bounds.
+
+\code{newdata} holds the columns that the model reads, for the persons and items of the fit. When an observed variable is read
+by another one, \code{newdata} needs its values too. For new persons use \code{\link[=simulate]{simulate()}}.
 }
 \examples{
 \dontrun{

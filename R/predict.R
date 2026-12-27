@@ -25,8 +25,28 @@ mean_dists_row <- list(
 
 mean_softmax <- function(z) exp(z - max(z)) / sum(exp(z - max(z)))
 
+# 截斷在 (lo, hi) 裡的平均。用尾端比較小的那一邊算，界限離平均很遠時也準
+mean_log_diff <- function(a, b) a + log1p(-exp(pmin(b - a, 0)))
+mean_z_logp <- function(a, b) ifelse(a > 0, mean_log_diff(stats::pnorm(a, lower.tail = FALSE, log.p = TRUE), stats::pnorm(b, lower.tail = FALSE, log.p = TRUE)),
+  mean_log_diff(stats::pnorm(b, log.p = TRUE), stats::pnorm(a, log.p = TRUE)))
+mean_inside <- list(
+  dnorm = \(n, a, lo, hi) {
+    l <- rep_len((lo - a$mean) / a$sd, n)
+    h <- rep_len((hi - a$mean) / a$sd, n)
+    p <- mean_z_logp(l, h)
+    z <- exp(stats::dnorm(l, log = TRUE) - p) - exp(stats::dnorm(h, log = TRUE) - p)
+    pmin(pmax(rep_len(a$mean, n) + a$sd * z, lo), hi)
+  },
+  dlnorm = \(n, a, lo, hi) {
+    l <- rep_len((log(pmax(lo, 0)) - a$meanlog) / a$sdlog, n)
+    h <- rep_len((log(hi) - a$meanlog) / a$sdlog, n)
+    pmin(pmax(exp(a$meanlog + a$sdlog^2 / 2 + mean_z_logp(l - a$sdlog, h - a$sdlog) - mean_z_logp(l, h)), lo), hi)
+  }
+)
+
 sim_means <- function(dist, v) {
-  if (!is.null(mean_dists[[dist]])) return(list(run = \(n, a) rep_len(mean_dists[[dist]](n, a), n), whole = TRUE))
+  inside <- mean_inside[[dist]] %||% \(...) stop(sprintf("predict() is not available for `%s`: the mean of its truncated distribution is not known.", v), call. = FALSE)
+  if (!is.null(mean_dists[[dist]])) return(list(run = \(n, a) rep_len(mean_dists[[dist]](n, a), n), whole = TRUE, inside = inside))
   if (!is.null(mean_dists_row[[dist]])) return(list(run = \(n, a) sum(seq_along(p <- mean_dists_row[[dist]](a)) * p), whole = FALSE))
   if (dist == "dmnorm") return(list(run = \(n, a) as.vector(a$mean), whole = FALSE))
   stop(sprintf("predict() is not available for `%s`: the mean of its distribution is not known.", v), call. = FALSE)
@@ -41,7 +61,11 @@ sim_means <- function(dist, v) {
 #' a sampler it does. A variable that was maximised has no SD. For an ordered or unordered answer the expected value is the
 #' mean of the category numbers. An answer that is missing in the data also gets a prediction.
 #'
-#' `newdata` holds the columns that the model reads, for the persons and items of the fit. For new persons use [simulate()].
+#' An observed variable that reads another observed variable is predicted given the observed value of that one. After `censor()`
+#' the prediction is the mean without the limits. With `lower =` or `upper =` it is the mean inside the bounds.
+#'
+#' `newdata` holds the columns that the model reads, for the persons and items of the fit. When an observed variable is read
+#' by another one, `newdata` needs its values too. For new persons use [simulate()].
 #'
 #' @param object A fit from `fit(graph, method)`.
 #' @param newdata Named list or data frame with new rows, or `NULL` for the rows of the data.
@@ -71,8 +95,14 @@ predict.jaba_graph_fit <- function(object, newdata = NULL, type = "response", ..
   plan <- sim_plan(ir)
   given <- intersect(graph_unknown(graph_of(object)), names(g$nodes))
   out <- if (type == "response") unlist(lapply(Filter(\(x) isTRUE(x$observed), g$nodes), `[[`, "vars"), use.names = FALSE) else type
+  # 抽樣時先積掉的變數：引擎直接記下每個人的平均和標準差
+  scores <- if (type %in% given) fit_scores(object, type)
+  if (!is.null(scores)) return(data.frame(scores, row.names = predict_names(ir, type, nrow(scores))))
   lost <- setdiff(given, names(worlds$values(1L)))
-  if (length(lost) > 0L) stop(sprintf("predict(): the fit has no values of `%s`", lost[1L]), call. = FALSE)
+  if (length(lost) > 0L) {
+    graph_stop(sprintf("predict() needs draws of `%s`, and it was integrated out before the draws.", lost[1L]), graph_without(object, lost, "predict(%s)"))
+  }
+  seen <- unlist(lapply(Filter(\(x) isTRUE(x$observed), g$nodes), `[[`, "vars"), use.names = FALSE)
   # 值直接從擬合來，不用順著圖算
   direct <- type %in% given
   table <- if (type == "response") sim_means else \(dist, v) list(run = \(n, a) rep(NA_real_, n), whole = FALSE)
@@ -81,7 +111,7 @@ predict.jaba_graph_fit <- function(object, newdata = NULL, type = "response", ..
     if (direct) return(now[out])
     values <- ir$values
     for (v in given) values[[v]][] <- as.numeric(now[[v]])
-    sim_once(ir, plan, values, given, g$model$env %||% baseenv(), table)[out]
+    sim_once(ir, plan, values, given, g$model$env %||% baseenv(), table, keep = seen)[out]
   }
   first <- at(1L)
   if (direct && g$nodes[[type]]$dist %in% c("categorical", "categorical_logit", "markov")) return(predict_classes(g, type, worlds))
@@ -151,7 +181,7 @@ fit_who <- function(ir, v, worlds) {
   if (any(both)) {
     # 只在意 v 自己和它上游的列
     up <- c(own, ir_ancestors(ir, own))
-    if (any(link$to[both] %in% up)) stop(sprintf("predict(): a value of `%s` depends on several units that were integrated out one by one. Use gibbs()", v), call. = FALSE)
+    if (any(link$to[both] %in% up)) stop(sprintf("a value of `%s` reads several persons or groups at once, and this result needs one for each row", v), call. = FALSE)
   }
   who[own]
 }
@@ -171,8 +201,21 @@ predict_graph <- function(g, newdata) {
     stop("predict(): `newdata` needs a model in which all observed variables have the same rows", call. = FALSE)
   }
   reads <- unique(unlist(lapply(g$nodes, \(x) c(all.vars(x$rhs), all.vars(x$lhs)))))
-  by_row <- setdiff(intersect(names(Filter(\(x) NROW(x) == n, g$data)), reads), seen)
-  # 每人一個值的欄（長度剛好等於列數）分不出來時，看有沒有拿來當索引或和觀察的那一行一起用
+  # 每列一個值的欄直接讀（x）。用索引讀的（x[person]）是每人或每題一個值，照擬合時的
+  cols <- unlist(lapply(g$nodes, \(x) lapply(c(x$lhs, x$rhs), graph_reads, names(g$data))), recursive = FALSE)
+  cols <- unlist(cols, recursive = FALSE)
+  bare <- unique(unlist(lapply(cols, \(r) if (length(r$index) == 0L) r$var)))
+  by_row <- setdiff(intersect(names(Filter(\(x) NROW(x) == n, g$data)), intersect(reads, bare)), seen)
+  for (r in cols) if (!r$var %in% c(by_row, seen) && length(r$cols) > 0L && !is.null(newdata[[r$var]]) &&
+    !isTRUE(all.equal(as.vector(newdata[[r$var]]), as.vector(g$data[[r$var]])))) {
+    stop(sprintf("predict(): the model reads `%s` with the index %s, so it has the values of the fit. Leave it out of `newdata`", r$var, r$cols[1L]), call. = FALSE)
+  }
+  # 被別的節點讀到的觀察變數，要用新的值
+  read <- intersect(seen, unlist(lapply(g$nodes, \(x) vapply(x$reads, `[[`, "", "var"))))
+  for (v in read) if (is.null(newdata[[v]]) || anyNA(newdata[[v]])) {
+    stop(sprintf("predict(): `newdata` needs the values of `%s`, because another variable of the model reads it", v), call. = FALSE)
+  }
+  by_row <- c(by_row, read)
   lost <- setdiff(by_row, names(newdata))
   if (length(lost) > 0L) stop(sprintf("predict(): `newdata` has no column `%s`, which the model reads for every row", lost[1L]), call. = FALSE)
   m <- unique(vapply(newdata[by_row], NROW, 1L))
@@ -183,21 +226,51 @@ predict_graph <- function(g, newdata) {
     if (v %in% index) {
       new <- setdiff(unique(as.vector(newdata[[v]])), unique(as.vector(g$data[[v]])))
       if (length(new) > 0L) {
-        if (any(seen %in% names(newdata)) && any(!is.na(unlist(newdata[intersect(seen, names(newdata))])))) {
+        if (any(seen %in% names(newdata)) && any(!is.na(unlist(as.list(newdata)[intersect(seen, names(newdata))])))) {
           graph_stop(sprintf("`newdata` has answers of new units (%s = %s), and predict() would ignore them.", v, new[1L]),
             more = sprintf("Fit the model to data that include %s %s.", v, new[1L]))
         }
         graph_stop(sprintf("`newdata` has %s = %s, which is not in the fit.", v, new[1L]), more = "For new units use simulate().")
       }
     }
-    data[[v]] <- newdata[[v]]
+    data[[v]] <- predict_coded(newdata[[v]], g$data[[v]], v)
   }
   # 作答不會用到，只是要有合法的值才能建圖
-  for (y in seen) data[[y]] <- rep_len(g$data[[y]][!is.na(g$data[[y]])], m)
+  for (y in setdiff(seen, read)) data[[y]] <- rep_len(g$data[[y]][!is.na(g$data[[y]])], m)
   out <- jaba_graph(g$model, data, g$coords)
   out$actions <- g$actions
   out
 }
+
+# 新的欄照原來的編碼。factor 和文字用標籤對，不用它自己的編號
+predict_coded <- function(new, old, v) {
+  if (is.character(old)) return(as.character(new))
+  text <- is.factor(new) || is.character(new)
+  if (!is.factor(old) && !text) return(new)
+  out <- if (is.factor(old)) factor(as.character(new), levels = levels(old)) else suppressWarnings(as.numeric(as.character(new)))
+  bad <- is.na(out) & !is.na(new)
+  if (any(bad)) stop(sprintf("predict(): `newdata$%s` has the value %s, which is not in the data of the fit", v, as.character(new)[which(bad)[1L]]), call. = FALSE)
+  out
+}
+
+# 同一個擬合，但不先積掉 v
+graph_without <- function(f, v, wrap) {
+  a <- lapply(graph_of(f)$actions, \(a) utils::modifyList(a, list(vars = setdiff(a$vars, v))))
+  sprintf(wrap, sprintf("fit(%s, %s)", graph_code(Filter(\(a) length(a$vars) > 0L, a)), method_code(method_of(f))))
+}
+
+#' @rdname fit_values
+#' @param v Name of a variable.
+#' @details `fit_scores()` gives a data frame with `mean` and `sd` of every element of `v`, when the engine kept them without
+#'   draws of `v`, and `NULL` otherwise.
+#' @export
+fit_scores <- function(f, v) UseMethod("fit_scores")
+
+#' @exportS3Method
+fit_scores.jaba_graph_fit <- function(f, v) NextMethod()
+
+#' @exportS3Method
+fit_scores.default <- function(f, v) NULL
 
 #' @rdname fit_values
 #' @details `fit_worlds()` gives the fit as sets of values of all variables: a list with `n`, the function `values(s)` for

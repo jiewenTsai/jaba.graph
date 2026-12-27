@@ -83,12 +83,13 @@ graph_overfit <- function(g) {
     if (length(unique(lapply(cols[with_cols], sort))) > 1L) return(list(rule = "nothing", vars = with_cols, cols = cols[with_cols]))
     return(NULL)
   }
-  held <- Filter(length, cols[removed])
+  unit <- graph_unit_of(g)
+  held <- lapply(Filter(length, cols[removed]), unit)
   if (length(held) == 0L) return(NULL)
-  bad <- Filter(\(v) any(vapply(held, \(h) all(h %in% cols[[v]]), NA)), with_cols)
+  bad <- Filter(\(v) any(vapply(held, \(h) all(h %in% unit(cols[[v]])), NA)), with_cols)
   if (length(bad) == 0L) return(NULL)
-  same <- length(Reduce(intersect, held)) == 0L && any(vapply(held, setequal, NA, cols[[bad[1L]]]))
-  list(rule = if (same) "same" else "unit", vars = bad, cols = cols[bad], partner = if (same) names(held)[vapply(held, setequal, NA, cols[[bad[1L]]])][1L])
+  same <- length(Reduce(intersect, held)) == 0L && any(vapply(held, setequal, NA, unit(cols[[bad[1L]]])))
+  list(rule = if (same) "same" else "unit", vars = bad, cols = cols[bad], partner = if (same) names(held)[vapply(held, setequal, NA, unit(cols[[bad[1L]]]))][1L])
 }
 
 check_overfit <- function(f, what) {
@@ -226,9 +227,10 @@ check_comparison <- function(f0, f1, what) {
       more = "Fit both with the same objective.")
   }
   seen <- lapply(g, \(h) Filter(\(x) isTRUE(x$observed), h$nodes))
-  y <- lapply(1:2, \(i) lapply(stats::setNames(nm = names(seen[[i]])), \(v) as.vector(graph_data(g[[i]])[[v]])))
+  plain <- \(x) if (is.numeric(x) || is.logical(x)) as.numeric(x) else as.vector(x)
+  y <- lapply(1:2, \(i) lapply(stats::setNames(nm = names(seen[[i]])), \(v) plain(graph_data(g[[i]])[[v]])))
   if (!identical(y[[1L]][order(names(y[[1L]]))], y[[2L]][order(names(y[[2L]]))])) {
-    graph_stop("The two fits use different data.", more = "Fit both models to the same rows.")
+    graph_stop("The two fits use different data, or the same rows in a different order.", more = "Fit both models to the same rows in the same order.")
   }
   treated <- lapply(g, graph_treated)
   by <- \(i, do) names(treated[[i]])[treated[[i]] == do]

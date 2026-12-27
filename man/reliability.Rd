@@ -23,7 +23,7 @@ each of them.
 \description{
 For each latent variable \code{var(mean) / (var(mean) + mean(sd^2))}, where \code{mean} and \code{sd} are the posterior mean and SD of each
 person, as in \code{predict(f, type = "theta")}. Differences between persons that come from covariates or groups count as
-true variance.
+true variance. Persons without any answers are left out.
 }
 \examples{
 \dontrun{

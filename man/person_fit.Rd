@@ -32,7 +32,8 @@ least as unlike the model as the answers of the person. A small \code{p} says th
 }
 \details{
 With few answers per person a misfitting person is rarely found. The \code{p} values are not corrected for the number of persons.
-Every observed variable has its own rows, so answers and response times are tested apart. A normal outcome on the log
+Every observed variable has its own rows, so answers and response times are tested apart. The person of a row is read from the
+model, so the outcomes can have different index columns. A normal outcome on the log
 scale and a lognormal one give the same result.
 
 \code{p} is \code{NA}, with the reason in \code{note}, when a person has no answers or when nothing is left to test after the latent

@@ -25,7 +25,8 @@ the data have new persons. All other variables keep their estimates. After a sam
 them, so the data include the uncertainty of the parameters. The first line says which variables are drawn again.
 }
 \details{
-Elements that are missing in the data stay missing, and elements held by \code{fix()} keep their value.
+Elements that are missing in the data stay missing, and elements held by \code{fix()} keep their value. An observed variable with
+\code{censor()} gets the limit when the new value is beyond it. An observed variable that reads another one reads its new value.
 }
 \examples{
 \dontrun{

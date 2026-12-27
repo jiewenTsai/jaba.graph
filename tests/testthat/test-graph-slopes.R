@@ -59,3 +59,14 @@ test_that("the derivative of every category probability is the difference quotie
     y ~ normal(theta[person] * b[item], exp(.3 * u[person]), observed = TRUE)
   }), rnorm(N * J), list(b = rnorm(J), theta = values$theta, u = rnorm(N)))
 })
+
+test_that("the mean of a truncated normal and lognormal is the numerical integral, also far in the tail", {
+  for (at in list(c(-1, 2), c(0, Inf), c(-Inf, 1), c(3, 4), c(6, Inf), c(-8, -6.5))) {
+    num <- \(f) integrate(\(x) f(x) * dnorm(x), max(at[1], -12), min(at[2], 12), rel.tol = 1e-10, abs.tol = 0)$value
+    expect_equal(mean_inside$dnorm(1L, list(mean = 1, sd = 2), 1 + 2 * at[1], 1 + 2 * at[2]), 1 + 2 * num(identity) / num(\(x) 1), tolerance = 1e-7)
+  }
+  m <- mean_inside$dnorm(1L, list(mean = 0, sd = 1), 50, Inf)
+  expect_true(m > 50 && m < 50.03)
+  num <- \(f) integrate(\(x) f(x) * dlnorm(x, .2, .7), .5, 3, rel.tol = 1e-10)$value
+  expect_equal(mean_inside$dlnorm(1L, list(meanlog = .2, sdlog = .7), .5, 3), num(identity) / num(\(x) 1), tolerance = 1e-7)
+})

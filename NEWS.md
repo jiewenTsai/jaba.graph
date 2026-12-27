@@ -1,6 +1,6 @@
 # jaba.ir 0.7.1
 
-Building the graph of a large model is faster and takes less memory; the results are the same. For 1,000,000 responses the
+Building the graph of a large model is faster and takes less memory; the results are the same. With 1,000,000 responses
 `ir_compile()` takes about a third of the time.
 
 - The neighbours of the rows are two integer vectors, not a list with one vector per row. `ir_neighbours()` reads them;

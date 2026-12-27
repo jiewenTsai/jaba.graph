@@ -58,3 +58,14 @@ test_that("coefficients that differ by item are stopped", {
   m <- with_lines(z ~ normal(0, sz, dim = N), t ~ asymmetric_laplace(l[item] + z[person], s, .9, observed = TRUE))
   expect_match(q_says(m, theta, z), "is modelled at quantile 0.9", fixed = TRUE)
 })
+
+test_that("a density written by hand is said not to be checked", {
+  d <- c(list(N = 30, J = 4, y = rep(0:1, length.out = 120)), as.list(expand.grid(person = 1:30, item = 1:4)))
+  m <- jaba_model({
+    b ~ normal(0, 3, dim = J)
+    theta ~ normal(0, 1, dim = N)
+    y ~ loglik(y * (theta[person] - b[item]) - log(1 + exp(theta[person] - b[item])), observed = TRUE)
+  })
+  g <- jaba_graph(m, d)
+  expect_warning(graph_check_quantile(g |> integrate_out(theta)), "written by hand with loglik(). It was not checked.\n  If it is an asymmetric", fixed = TRUE)
+})

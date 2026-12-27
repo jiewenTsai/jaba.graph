@@ -6,10 +6,21 @@
 # 分位數相同的好幾行當成同一行
 
 graph_check_quantile <- function(g) {
+  graph_note_loglik(g)
   lines <- Filter(\(x) isTRUE(x$observed) && identical(x$dist, "asymmetric_laplace"), g$nodes)
   if (length(lines) == 0L) return(invisible())
   p <- vapply(lines, \(x) graph_number(g, x$args$p), 1)
   for (q in unique(p[is.na(p) | p != .5])) graph_check_quantile_at(g, names(lines)[p %in% q], q)
+}
+
+# 每列的機率是使用者自己寫的：說出沒有檢查什麼
+graph_note_loglik <- function(g) {
+  for (x in Filter(\(x) isTRUE(x$observed) && identical(x$dist, "loglik"), g$nodes)) {
+    y <- (x$vars %||% x$name)[1L]
+    held <- Filter(\(v) length(graph_columns(g)[[v]]) > 0L && !g$nodes[[v]]$dist %in% dsl_discrete, graph_with(g, c("integrate_out", "condition_out")))
+    warning(sprintf("Each row probability of `%s` is written by hand with loglik(). It was not checked.", y),
+      if (length(intersect(graph_roots(g, x$rhs), held)) > 0L) "\n  If it is an asymmetric Laplace density, the slopes can be biased, and this was not checked.", call. = FALSE)
+  }
 }
 
 # 式子的值。含未知數，或每列不同時是 NA

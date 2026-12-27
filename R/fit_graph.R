@@ -37,6 +37,8 @@ fit.jaba_graph <- function(object, method, ...) {
 #' @param method A method from `graph_method()`.
 #' @param g A graph.
 #' @param default Named list: the integration method of each variable that `integral` does not mention.
+#' @details `graph_default_grid()` gives `integral` with [grid()] for each variable in which the likelihood has a kink, when
+#'   the user did not name a method for it, and says so.
 #' @return `graph_method()`: an object of class `jaba_method`. `fit_graph()`: a fit. `graph_marked_model()`: a model.
 #' @export
 #' @keywords internal
@@ -239,6 +241,35 @@ graph_marked_model <- function(g, integral = NULL, default = list()) {
   })
   spec <- Filter(Negate(is.null), spec)
   if (length(spec) == 0L) g$model else do.call(dsl_set_inference, c(list(g$model), spec))
+}
+
+#' @rdname graph_method
+#' @export
+graph_default_grid <- function(g, integral = NULL) {
+  open <- setdiff(graph_with(g, "integrate_out"), names(graph_integrals(g, integral)))
+  for (v in graph_kinked(g, open)) {
+    message(sprintf("`%s` is integrated on one grid for everybody, because the likelihood has a kink in it: integral = grid().", v))
+    integral <- c(graph_integrals(g, integral), stats::setNames(list(grid()), v))
+  }
+  integral
+}
+
+# 積掉的連續變數裡，概似對它有轉折的。每人自己的節點在那裡放不準
+graph_kinked <- function(g, vars) {
+  bends <- c("abs", "max", "min", "pmax", "pmin", "step", "ifelse", "sign")
+  vars <- Filter(\(v) !g$nodes[[v]]$dist %in% dsl_discrete, vars)
+  hit <- character()
+  walk <- function(e, inside) {
+    if (missing(e) || !is.call(e)) return()
+    inside <- inside || (is.name(e[[1L]]) && as.character(e[[1L]]) %in% bends)
+    if (inside) hit <<- c(hit, graph_roots(g, e))
+    for (p in as.list(e)[-1L]) if (!missing(p)) walk(p, inside)
+  }
+  for (x in g$nodes) if (x$op == "~" && !x$name %in% vars) {
+    walk(graph_unfold(g, x$rhs), FALSE)
+    if (x$dist %in% c("asymmetric_laplace", "double_exponential")) hit <- c(hit, graph_roots(g, x$args$mu))
+  }
+  intersect(vars, hit)
 }
 
 # 積分方法寫成模型的標記

@@ -115,3 +115,27 @@ test_that("NUTS needs discrete variables to be summed", {
   g <- jaba_graph(m, gdata())
   expect_match(says(fit(g, graph_method("nuts"))), "nuts() cannot draw `z`, because it is discrete.\n  Run: fit(g |> integrate_out(z), nuts())", fixed = TRUE)
 })
+
+test_that("a likelihood with a kink gets one grid when no method is written", {
+  d <- c(list(N = 5, J = 3, y = rep(0:1, length.out = 15), t = seq(0, 1, length.out = 15)), as.list(expand.grid(person = 1:5, item = 1:3)))
+  g <- function(m) integrate_out(jaba_graph(m, d), theta)
+  plain <- g(jaba_model({
+    theta ~ normal(0, 1, dim = N)
+    y ~ bernoulli(logit = theta[person], observed = TRUE)
+  }))
+  expect_silent(expect_null(graph_default_grid(plain)))
+  bent <- g(jaba_model({
+    theta ~ normal(0, 1, dim = N)
+    up <- pmax(theta, 0)
+    y ~ bernoulli(logit = up[person], observed = TRUE)
+  }))
+  expect_message(how <- graph_default_grid(bent), "`theta` is integrated on one grid for everybody", fixed = TRUE)
+  expect_identical(how$theta$name, "grid")
+  expect_silent(expect_identical(graph_default_grid(bent, quadrature(21))$name, "quadrature"))
+  absolute <- g(jaba_model({
+    s ~ half_normal(1)
+    theta ~ normal(0, 1, dim = N)
+    t ~ asymmetric_laplace(theta[person], s, .5, observed = TRUE)
+  }))
+  expect_message(graph_default_grid(absolute), "has a kink", fixed = TRUE)
+})

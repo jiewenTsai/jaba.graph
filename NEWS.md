@@ -1,3 +1,10 @@
+# jaba.ir (development version)
+
+- `jaba_graph(model, data)`: the model and its data as one graph. `print()` shows it as a tree, one tree for every
+  observed variable and one line for every statement as you wrote it; `print(operations = TRUE)` has one branch per
+  operation. `as.data.frame()` gives one row per node: its values, how many are observed, the index columns it uses and
+  the nodes it reads.
+
 # jaba.ir 0.7.1
 
 Building the graph of a large model is faster and takes less memory; the results are the same. With 1,000,000 responses

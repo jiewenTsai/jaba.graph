@@ -12,28 +12,25 @@
 #   moves：會一起動的參數（node、element、change）。kind："level"、"scale"、"trade"（只有參數在動）、"centring"（置中寫在式子裡）
 #   latent：跟著動的積掉的變數。fix：定住的一種寫法（模型的行）。line：讀不懂的那一行。note：自己置中的變數
 graph_origin <- function(g) {
-  ir <- graph_ir(g)
-  node_dist <- vapply(g$nodes, \(x) x$dist %||% "", "")
-  corr <- unlist(lapply(g$nodes[node_dist == "lkj_corr"], `[[`, "vars"), use.names = FALSE)
-  integrated <- unlist(lapply(g$nodes[graph_with(g, "integrate_out")], `[[`, "vars"), use.names = FALSE)
-  held <- unlist(lapply(Filter(\(x) "cut" %in% all.names(x$rhs), g$nodes), `[[`, "vars"), use.names = FALSE)
-  o <- origin_solve(ir, integrated, corr, held)
-  free <- origin_free(o)
-  moved <- lapply(free, \(f) origin_describe(o, f))
-  # 自己寫的置中照跑
-  centred <- vapply(moved, \(m) origin_is_centring(g, o, m), NA)
-  if (all(centred)) {
-    # 讀不懂的行裡的參數都已經定住時，它改變不了什麼
-    unread <- Filter(\(x) length(setdiff(x$params, o$settled)) > 0L, o$unread)
-    status <- if (length(unread) > 0L) "not read" else "fixed"
-    return(list(status = status, line = if (length(unread) > 0L) unread[[1L]], latent = integrated,
-      note = unique(unlist(lapply(moved, \(m) m$moves$node)))))
-  }
-  if (length(o$unread) > 0L) return(list(status = "not read", line = o$unread[[1L]], latent = integrated))
-  moved <- moved[!centred]
+  o <- origin_of_graph(g)
+  moved <- lapply(origin_free(o), \(f) origin_describe(o, f))
+  centred <- lapply(moved, \(m) origin_centring(g, o, m))
+  note <- unlist(centred)
+  moved <- moved[lengths(centred) == 0L]
+  # 讀不懂的行裡的參數都已經定住時，它改變不了什麼
+  unread <- if (length(moved) > 0L) o$unread else Filter(\(x) length(setdiff(x$params, o$settled)) > 0L, o$unread)
+  if (length(unread) > 0L) return(list(status = "not read", latent = o$integrated, line = unread[[1L]]))
+  if (length(moved) == 0L) return(list(status = "fixed", latent = o$integrated, note = note))
   # 先說只有平移的
   m <- moved[[order(vapply(moved, \(m) m$kind == "scale", NA), vapply(moved, \(m) nrow(m$moves), 1L))[1L]]]
   c(list(status = "not fixed"), m[c("kind", "latent", "moves")], list(fix = if (m$kind != "centring") origin_fix(g, o, m)))
+}
+
+# integrated：積掉的變數，預設是圖上寫的
+origin_of_graph <- function(g, integrated = graph_with(g, "integrate_out")) {
+  vars <- \(keep) unlist(lapply(Filter(keep, g$nodes), `[[`, "vars"), use.names = FALSE)
+  origin_solve(graph_ir(g), integrated = vars(\(x) x$name %in% integrated), corr = vars(\(x) x$dist %in% "lkj_corr"),
+    held = vars(\(x) "cut" %in% all.names(x$rhs)), conditioned = vars(\(x) x$name %in% graph_with(g, "condition_out")))
 }
 
 # 參數 free 可以自己動時，誰跟著動、怎麼動
@@ -54,26 +51,28 @@ origin_describe <- function(o, free) {
   list(kind = kind, latent = latent, moves = moves, direction = d)
 }
 
-# 自己寫的置中（b <- b0 - mean(b0)）：會動的都屬於同一個變數，它只被一行 `<-` 讀到，那一行只有參數，算出來的值不動
-origin_is_centring <- function(g, o, m) {
+# 自己寫的置中（b <- b0 - mean(b0)）：會動的都屬於同一個變數，它只被一行 `<-` 讀到，那一行只有參數，算出來的值不動。
+# 是的話回傳 c(b = "b0")
+origin_centring <- function(g, o, m) {
   v <- unique(m$moves$node)
-  if (length(v) != 1L || length(m$latent) > 0L) return(FALSE)
-  readers <- Filter(\(x) v %in% vapply(x$reads, `[[`, "", "var"), g$nodes)
-  if (length(readers) != 1L || readers[[1L]]$op != "<-") return(FALSE)
+  if (length(v) != 1L || length(m$latent) > 0L) return()
+  reads <- \(x) unique(vapply(x$reads, `[[`, "", "var"))
+  readers <- Filter(\(x) v %in% reads(x), g$nodes)
+  if (length(readers) != 1L || readers[[1L]]$op != "<-") return()
   x <- readers[[1L]]
   params <- setdiff(graph_unknown(g), graph_with(g, "integrate_out"))
-  if (!all(vapply(x$reads, `[[`, "", "var") %in% params) || any(setdiff(all.vars(x$rhs), names(g$nodes)) %in% names(g$data))) return(FALSE)
+  if (!all(reads(x) %in% params) || any(setdiff(all.vars(x$rhs), names(g$nodes)) %in% names(g$data))) return()
   o$n <- 1L
   o$dat <- integer()
   o$z_at <- list()
-  all(vapply(seq_len(prod(o$ir$vars[[x$name]]$dims)), \(el) length(origin_move(o, origin_element(o, x$name, el), m$direction)) == 0L, NA))
+  still <- vapply(seq_len(prod(o$ir$vars[[x$name]]$dims)), \(el) length(origin_move(o, origin_element(o, x$name, el), m$direction)) == 0L, NA)
+  if (all(still)) stats::setNames(v, x$name)
 }
 
 # 定住的一種寫法。固定一個元素，再查一次，還有別的方向就再固定一個。回傳模型的行，名稱是節點
 origin_fix <- function(g, o, m) {
   ir <- o$ir
-  set <- numeric()
-  lines <- list()
+  put <- NULL
   for (round in 1:8) {
     dist <- vapply(m$moves$node, \(v) g$nodes[[v]]$dist %||% "", "")
     positive <- dist %in% c("half_normal", "lognormal", "gamma", "inv_gamma", "exponential", "weibull", "half_flat", "pc_sd", "pc_prec")
@@ -81,44 +80,40 @@ origin_fix <- function(g, o, m) {
     whole <- dist %in% c("lkj_corr", "dirichlet", "wishart", "inv_wishart", "multi_normal")
     scale <- m$moves$change == "scale"
     pick <- order(whole, if (m$kind == "level") scale else !scale, if (m$kind == "scale") !positive else positive, !scalar)[1L]
-    value <- if (scale[pick] || positive[pick]) 1 else 0
-    v <- m$moves$node[pick]
-    set[[m$moves$element[pick]]] <- value
-    lines[[v]] <- origin_fix_line(g, lines[[v]], v, ir$vars[[v]]$dims, m$moves$at[pick], value)
-    o <- origin_solve(ir, o$integrated, o$corr, o$held, set)
-    left <- Filter(\(m) !origin_is_centring(g, o, m), lapply(origin_free(o), \(f) origin_describe(o, f)))
+    put <- rbind(put, data.frame(m$moves[pick, ], value = if (scale[pick] || positive[pick]) 1 else 0))
+    o <- origin_solve(ir, o$integrated, o$corr, o$held, o$conditioned, set = stats::setNames(put$value, put$element))
+    left <- Filter(\(m) is.null(origin_centring(g, o, m)), lapply(origin_free(o), \(f) origin_describe(o, f)))
     if (length(left) == 0L) break
     m <- left[[1L]]
   }
-  vapply(lines, \(e) {
-    if (identical(e[[1L]], as.name("<-"))) return(deparse1(e))
-    # fix(normal(...), x) 印成使用者會寫的 normal(...) |> fix(x)
-    sprintf("%s ~ %s |> fix(%s)", deparse1(e[[2L]]), deparse1(e[[3L]][[2L]]), deparse1(e[[3L]][[3L]]))
-  }, "")
+  vapply(split(put, put$node), \(p) origin_fix_line(g, p$node[1L], ir$vars[[p$node[1L]]]$dims, p$at, p$value), "")
 }
 
-origin_fix_line <- function(g, line, v, dims, at, value) {
-  if (prod(dims) == 1) return(call("<-", as.name(v), value))
-  if (is.null(line)) line <- Filter(\(s) identical(s[[1L]], as.name("~")) && v %in% dsl_parse_lhs_vars(s[[2L]]), as.list(g$model$expr)[-1L])[[1L]]
+# mu <- 0，或 b ~ normal(0, 1, dim = J) |> fix(replace(rep(NA, 6), 1, 0))
+origin_fix_line <- function(g, v, dims, at, value) {
+  if (prod(dims) == 1) return(sprintf("%s <- %g", v, value))
+  line <- Filter(\(s) identical(s[[1L]], as.name("~")) && v %in% dsl_parse_lhs_vars(s[[2L]]), as.list(g$model$expr)[-1L])[[1L]]
   rhs <- line[[3L]]
   held <- is.call(rhs) && identical(rhs[[1L]], as.name("fix"))
-  empty <- if (length(dims) == 1L) call("rep", NA, as.numeric(dims)) else call("array", NA, as.call(c(list(as.name("c")), as.list(as.numeric(dims)))))
-  line[[3L]] <- call("fix", if (held) rhs[[2L]] else rhs, call("replace", if (held) rhs[[3L]] else empty, as.numeric(at), value))
-  line
+  old <- if (held) deparse1(rhs[[3L]]) else if (length(dims) == 1L) sprintf("rep(NA, %d)", dims) else sprintf("array(NA, c(%s))", paste(dims, collapse = ", "))
+  many <- \(x) if (length(x) == 1L) format(x) else sprintf("c(%s)", paste(x, collapse = ", "))
+  sprintf("%s ~ %s |> fix(replace(%s, %s, %s))", deparse1(line[[2L]]), deparse1(if (held) rhs[[2L]] else rhs), old, many(at), many(unique(value)))
 }
 
-# held：值由別的階段決定的變數（cut()），是固定的符號。set：另外當成數字的元素（具名數字，名稱是 origin_name()），看一種改法夠不夠時用
-origin_solve <- function(ir, integrated, corr = character(), held = character(), set = numeric()) {
+# 一次檢查。held：值由別的階段決定的變數（cut()），是固定的符號。conditioned：條件化的變數，見 R/graph_origin_condition.R。
+# set：另外當成數字的元素（具名數字，名稱是 origin_name()），看一種改法夠不夠時用
+origin_solve <- function(ir, integrated, corr = character(), held = character(), conditioned = character(), set = numeric()) {
   o <- origin_new()
   o$ir <- ir
   o$integrated <- integrated
   o$corr <- corr
   o$held <- held
+  o$conditioned <- conditioned
   o$set <- set
   o$pivot <- o$unread <- o$code <- o$form <- o$place <- list()
   o$known <- new.env(hash = TRUE)
   o$seen <- character()
-  o$groups <- 0L
+  o$reads <- 0L
   o$reached <- logical(ir_n_rows(ir))
   observed <- which(ir$row_obs)
   # 設限的值沒有觀察到，但是它自己的那一行要算
@@ -129,6 +124,7 @@ origin_solve <- function(ir, integrated, corr = character(), held = character(),
     observed <- union(observed[!interval], up[ir$row_stoch[up]])
   }
   o$all <- origin_params_of(o, observed)
+  o$block <- lapply(stats::setNames(nm = conditioned), \(v) origin_blocks(o, v, observed))
   origin_simplex(o)
   todo <- observed
   done <- logical(ir_n_rows(ir))
@@ -137,7 +133,8 @@ origin_solve <- function(ir, integrated, corr = character(), held = character(),
     done[todo] <- TRUE
     for (k in unique(ir$row_decl[todo])) {
       rows <- todo[ir$row_decl[todo] == k] - ir$gid0[k]
-      tryCatch(origin_line(o, k, rows), origin_unread = \(e) {
+      # 檢查自己出錯時也當成讀不懂，不擋使用者的模型
+      tryCatch(origin_line(o, k, rows), error = \(e) {
         o$unread[[length(o$unread) + 1L]] <- list(node = ir$decls[[k]]$target, why = conditionMessage(e), params = origin_params_of(o, ir$gid0[k] + rows))
       })
     }
@@ -164,7 +161,7 @@ origin_simplex <- function(o) {
 origin_free <- function(o) setdiff(o$seen, names(o$pivot))
 
 # 目標裡的參數全部定住了，剩下的列不會改變答案
-origin_settled <- function(o) length(o$pivot) >= length(o$all)
+origin_settled <- function(o) length(o$conditioned) == 0L && length(o$pivot) >= length(o$all)
 
 origin_name <- function(ir, v, el) ir_elem_names(ir, v, el)
 
@@ -186,7 +183,7 @@ origin_params_of <- function(o, rows) {
       g <- if (v %in% o$corr) rep(NA_integer_, length(el)) else (ir$def[[v]] %||% rep(NA_integer_, max(el)))[el]
       up <- !is.na(g) & (!ir$row_stoch[g] | v %in% o$integrated)
       rows <- c(rows, g[up])
-      if (any(!up) && !v %in% o$held) out <- c(out, origin_name(ir, v, origin_same(o, v, el[!up])))
+      if (any(!up) && !v %in% c(o$held, o$conditioned)) out <- c(out, origin_name(ir, v, origin_same(o, v, el[!up])))
     }
     rows <- unique(rows)
     rows <- rows[!seen[rows]]
@@ -216,10 +213,9 @@ origin_is_symmetric <- function(o, v) {
 # 先當成一組。讀到不同的參數就分開，讀到類別的潛在變數就每一類各算一次
 origin_line <- function(o, k, rows, classes = list()) {
   if (origin_settled(o)) return(invisible())
-  o$groups <- o$groups + 1L
-  if (o$groups > 20000L) origin_unread("the line has too many different rows")
   o$n <- length(rows)
   o$dat <- o$mixed <- integer()
+  o$touched <- FALSE
   o$bound <- list()
   o$z_at <- o$class_at <- list()
   o$class_order <- character()
@@ -227,6 +223,7 @@ origin_line <- function(o, k, rows, classes = list()) {
   o$depth <- 0L
   again <- tryCatch({
     eqs <- unlist(lapply(origin_held(o, k, rows), \(p) origin_equations(o, p)), recursive = FALSE)
+    if (length(o$conditioned) > 0L) origin_check_conditioned(o, eqs)
     # 簡單的先
     for (g in eqs[order(vapply(eqs, \(g) sum(lengths(g)), 1L))]) origin_push(o, g)
     if (length(o$mixed) > 0L) list(key = origin_value_key(o, o$mixed), bound = o$bound)
@@ -487,11 +484,14 @@ origin_reference <- function(o, e, k, rows) {
 # 變數 v 的元素 el（每列一個，或全部一樣）
 origin_element <- function(o, v, el) {
   ir <- o$ir
+  o$reads <- o$reads + 1L
+  if (o$reads > 50000L) origin_unread("the line is too large to check")
   el <- rep_len(as.integer(el), o$n)
   seen <- ir$observed[[v]][el]
   if (any(seen) && !all(seen)) origin_split(seen)
   if (all(seen)) return(as.numeric(ir$inputs[[v]][el]))
   if (v %in% o$corr) return(origin_corr(o, v, el))
+  if (v %in% o$conditioned) return(origin_block_of(o, v, el))
   g <- if (is.null(ir$def[[v]])) rep(NA_integer_, o$n) else ir$def[[v]][el]
   k <- ir$row_decl[g]
   if (any(is.na(k) != is.na(k[1L])) || (!is.na(k[1L]) && any(k != k[1L]))) origin_split(ifelse(is.na(k), 0L, k))
@@ -541,7 +541,8 @@ origin_which <- function(o, where, v, el) {
   for (i in seq_along(known)) {
     same <- known[[i]] == el
     if (all(same)) return(i)
-    if (any(same)) origin_split(same)
+    # 一個是固定的元素、另一個每列不同（theta[person] - mean(theta)）：照不同的那個分，不一個一個分
+    if (any(same)) origin_split(if (length(unique(el)) == 1L) known[[i]] else if (length(unique(known[[i]])) == 1L) el else same)
   }
   o[[where]][[v]] <- c(known, list(el))
   length(known) + 1L

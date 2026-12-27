@@ -164,7 +164,39 @@ graph_check_maximised <- function(g, method, name) {
         c(vapply(if (nothing) lost else lost[1L], \(v) sprintf("fit(%s, %s)", with_int(v), self), ""), sprintf("fit(%s, %s(objective = \"map\"))", name, method$name)))
     }
     graph_check_left_out(g, method, name, removed)
+    graph_check_origin(g, method, name)
   }
+}
+
+# mixture() 在 IR 裡換了名稱，用使用者寫的那一行
+graph_line_name <- function(g, node) {
+  if (node %in% names(g$nodes)) return(node)
+  setdiff(names(g$nodes)[vapply(g$nodes, \(x) isTRUE(x$observed), NA)], names(graph_ir(g)$def))[1L]
+}
+
+# "ml" 時原點和尺度要定住，見 R/graph_origin.R。讀不懂的行只警告，照跑
+graph_check_origin <- function(g, method, name) {
+  x <- graph_origin(g)
+  say <- \(v) paste0("`", v, "`", collapse = " and ")
+  if (x$status == "not read") {
+    of <- if (length(x$latent) > 0L) sprintf("the origin and scale of %s", say(x$latent)) else "its parameters"
+    warning(sprintf("Origin not checked: the line for `%s` cannot be read, so %s may not be fixed.", graph_line_name(g, x$line$node), of), call. = FALSE)
+    return(invisible())
+  }
+  for (b in names(x$note)) message(sprintf("`%s` is not fixed, only `%s` is. Read `%s`, not `%s`.", x$note[[b]], b, b, x$note[[b]]))
+  if (x$status == "fixed") return(invisible())
+  what <- unique(c(x$latent, x$moves$node))
+  if (x$kind == "centring") {
+    graph_stop(sprintf("With objective = \"ml\", `%s` is not fixed: its values can change together and every line stays the same.", what),
+      more = sprintf("In the model, write the centring on its own line, for example %s <- %s0 - mean(%s0), then use %s.", what, what, what, what))
+  }
+  graph_stop(c(switch(x$kind,
+    level = sprintf("With objective = \"ml\", the level of %s is not fixed.", say(what)),
+    scale = sprintf("With objective = \"ml\", the scale of %s is not fixed.", say(what)),
+    trade = sprintf("With objective = \"ml\", %s %s not fixed: %s and every line stays the same.", say(what), if (length(what) > 1L) "are" else "is",
+      if (length(what) > 1L) "they can change together" else "its values can change together")),
+    "Change the model, for example:", paste0("  ", x$fix), "Or keep the priors."),
+    sprintf("fit(%s, %s(objective = \"map\"))", name, method$name))
 }
 
 # 取最大而在 "ml" 時不能取最大的變數（只看索引欄）：

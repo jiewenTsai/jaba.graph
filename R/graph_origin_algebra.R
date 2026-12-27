@@ -182,9 +182,16 @@ origin_fun <- function(o, f, p, grad, poly = NULL) {
 
 # 提出共同的係數和單項式：p = c * key * rest
 origin_pull <- function(o, p, skip = character()) {
-  ids <- origin_ids(o, names(p))
-  ids <- ids[!o$type[ids] %in% skip]
-  low <- vapply(ids, \(i) min(origin_power_of(o, names(p), i)), 1)
+  q <- lapply(names(p), \(k) origin_parts(o, k))
+  i <- unlist(lapply(q, `[[`, "i"))
+  e <- unlist(lapply(q, `[[`, "e"))
+  ids <- unique(i)
+  at <- match(i, ids)
+  # 有些項沒有的符號，最低的次方是 0 或負的
+  low <- vapply(split(e, factor(at, seq_along(ids))), min, 1, USE.NAMES = FALSE)
+  some <- tabulate(at, length(ids)) < length(p)
+  low[some] <- pmin(low[some], 0)
+  low[o$type[ids] %in% skip] <- 0
   key <- origin_key(o, ids, low)
   rest <- if (key == "1") p else origin_product(o, p, stats::setNames(1, origin_key(o, ids, -low)))
   rest <- rest[order(names(rest))]
@@ -479,9 +486,9 @@ origin_push <- function(o, g) {
   o$seen <- union(o$seen, names(g))
   g <- origin_reduce(o, g)
   if (length(g) == 0L) return(invisible())
-  # 先消去係數最簡單的
+  # 先消去係數最簡單的。一樣簡單時消去最新的，不然每一題會接在前一題後面，愈接愈長
   constant <- vapply(g, \(p) identical(names(p), "1"), NA)
-  at <- order(!constant, lengths(g))[1L]
+  at <- order(!constant, lengths(g), -as.integer(names(g)))[1L]
   col <- names(g)[at]
   lead <- g[[at]]
   rest <- g[-at]
@@ -501,11 +508,12 @@ origin_direction <- function(o, free) {
     move <- numeric()
     for (v in intersect(names(p$rest), names(d))) move <- origin_sum(move, origin_product(o, p$rest[[v]], d[[v]]), -1)
     if (length(move) == 0L) next
-    if (!is.null(p$lead)) d <- lapply(d, \(x) origin_product(o, x, p$lead))
     d[[col]] <- move
+    if (is.null(p$lead)) next
+    d[names(d) != col] <- lapply(d[names(d) != col], \(x) origin_product(o, x, p$lead))
     d <- origin_tidy(o, origin_clear(o, d))
   }
-  d
+  origin_tidy(o, origin_clear(o, d))
 }
 
 # 多項式 p 照方向 d 動多少

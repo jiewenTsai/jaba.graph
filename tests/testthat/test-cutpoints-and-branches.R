@@ -105,3 +105,54 @@ test_that("default starting values lie inside the bounds of their own row", {
   b <- as.vector(ir$values$b)
   expect_true(all(b > d$lo & b < d$hi))
 })
+
+test_that("one number per row with one set of cutpoints, and a first cutpoint plus positive gaps, are accepted with the hand density", {
+  d <- list(y = rep(1:3, 4), x = seq(-1, 1, length.out = 12))
+  dens <- function(m, d, v) {
+    tr <- dsl_translate(m, d)
+    ir_logjoint(ir_compile(tr$code, utils::modifyList(d, tr$constants %||% list())), v)
+  }
+  hand <- function(y, eta, cut) {
+    p <- cbind(0, stats::plogis(cut - eta), 1)
+    sum(log(p[cbind(seq_along(y), y + 1)] - p[cbind(seq_along(y), y)]))
+  }
+  b <- c(-.5, .8)
+  prior <- stats::dnorm(.4, log = TRUE) + sum(stats::dnorm(b, 0, 5, log = TRUE))
+  scaled <- jaba_model({
+    p ~ normal(0, 1)
+    b ~ normal(0, 5, dim = 2) |> ordered()
+    y ~ ordered_logistic(x, exp(p * x) * b, observed = TRUE)
+  })
+  expect_equal(dens(scaled, d, list(p = .4, b = b)), hand(d$y, d$x, outer(exp(.4 * d$x), b)) + prior, tolerance = 1e-10)
+  shifted <- jaba_model({
+    p ~ normal(0, 1)
+    b ~ normal(0, 5, dim = 2) |> ordered()
+    y ~ ordered_logistic(x, b + p * x, observed = TRUE)
+  })
+  expect_equal(dens(shifted, d, list(p = .4, b = b)), hand(d$y, d$x, outer(.4 * d$x, b, "+")) + prior, tolerance = 1e-10)
+  # 每列的數可能是負的：還是要停
+  expect_error(dsl_translate(jaba_model({
+    p ~ normal(0, 1)
+    b ~ normal(0, 5, dim = 2) |> ordered()
+    y ~ ordered_logistic(x, p * x * b, observed = TRUE)
+  }), d), "cutpoints")
+  d <- list(y = rep(1:4, 3), x = d$x, u1 = c(0, 1, 1), u2 = c(0, 0, 1))
+  gaps <- jaba_model({
+    c1 ~ normal(0, 5)
+    gap ~ exponential(1, dim = 2)
+    y ~ ordered_logistic(x, c1 + gap[1] * u1 + gap[2] * u2, observed = TRUE)
+  })
+  expect_equal(dens(gaps, d, list(c1 = -1, gap = c(.7, 1.1))), hand(d$y, d$x, matrix(c(-1, -.3, .8), 12, 3, byrow = TRUE)) +
+    stats::dnorm(-1, 0, 5, log = TRUE) - 1.8, tolerance = 1e-10)
+  # 有一步沒有任何一項變大，或間距可能是負的
+  expect_error(dsl_translate(jaba_model({
+    c1 ~ normal(0, 5)
+    gap ~ exponential(1, dim = 2)
+    y ~ ordered_logistic(x, c1 + gap[1] * u1 + gap[2] * u1, observed = TRUE)
+  }), d), "values of `u1` in `data` do not increase", fixed = TRUE)
+  expect_error(dsl_translate(jaba_model({
+    c1 ~ normal(0, 5)
+    gap ~ normal(0, 1, dim = 2)
+    y ~ ordered_logistic(x, c1 + gap[1] * u1 + gap[2] * u2, observed = TRUE)
+  }), d), "cutpoints")
+})

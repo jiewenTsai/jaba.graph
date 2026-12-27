@@ -2008,9 +2008,36 @@ dsl_cut_dir <- function(e, info) {
   bad("other", e)
 }
 
+# 一項一項加起來的切點（c1 + gap[1] * c(0, 1, 1) + gap[2] * c(0, 0, 1)）：每一步有沒有變大。
+# 每一項都不能變小，看不出來時是 NULL
+dsl_cut_steps <- function(e, info) {
+  if (!dsl_cut_is_vec(e, info)) return(FALSE)
+  go <- \(x) dsl_cut_steps(x, info)
+  f <- if (is.call(e) && is.name(e[[1]])) as.character(e[[1]]) else ""
+  a <- if (is.call(e)) as.list(e)[-1]
+  if (f == "(") return(go(a[[1]]))
+  if (f == "+" && length(a) == 2L) {
+    x <- lapply(a, go)
+    n <- max(lengths(x))
+    return(if (any(lengths(x) == 0L) || !all(lengths(x) %in% c(1L, n))) NULL else rep_len(x[[1]], n) | rep_len(x[[2]], n))
+  }
+  if (f == "-" && length(a) == 2L && !dsl_cut_is_vec(a[[2]], info)) return(go(a[[1]]))
+  if (f == "*") {
+    vec <- vapply(a, dsl_cut_is_vec, logical(1), info = info)
+    return(if (sum(vec) == 1L && dsl_cut_sign(a[[which(!vec)]], info) == 1) go(a[[which(vec)]]))
+  }
+  x <- if (is.name(e)) info$data[[as.character(e)]] else if (f == "c" && length(all.vars(e)) == 0L) tryCatch(eval(e, baseenv()), error = \(err) NULL)
+  if (is.numeric(x) && is.null(dim(x)) && length(x) > 1L && !anyNA(x)) return(if (all(diff(x) >= 0)) diff(x) > 0)
+  if (identical(dsl_cut_dir(e, info), "inc")) TRUE
+}
+
 # 切點看不出來是遞增的就停，說明是哪一部分、要改成什麼
 dsl_check_cuts <- function(cp, dist, info) {
+  # 沒有切片、但另有一個長度不是列數的向量（單獨一組切點）時，長度等於列數的名字也是每列一個數
+  len <- vapply(all.vars(cp), \(v) prod(info$ctx$dims[[v]] %||% 1L), 1)
+  info$sliced <- info$sliced || any(len > 1L & len != info$n)
   d <- dsl_cut_dir(cp, info)
+  if (is.list(d) && isTRUE(all(dsl_cut_steps(cp, info) %||% FALSE))) return(invisible())
   # 一個切點（兩個類別）不必遞增；長度不對的在翻譯時檢查
   if (identical(d, "inc") || identical(d, "const")) return(invisible())
   txt <- deparse1(cp)

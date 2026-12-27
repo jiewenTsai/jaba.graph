@@ -57,23 +57,11 @@ ir_unit_labels <- function(ir, latent, marginalize = character(), idx = NULL) {
   labeled[ir_dependents(ir, seeds)] <- TRUE
   passes <- labeled & (!ir$row_stoch | seq_len(n_g) %in% seeds)
   e <- ir$edges[passes[ir$edges$from], , drop = FALSE]
-  parent <- seq_len(n_g)
-  find <- function(x) {
-    while (parent[x] != x) x <- parent[x]
-    x
-  }
-  for (j in seq_len(nrow(e))) {
-    ra <- find(e$from[j])
-    rb <- find(e$to[j])
-    if (ra != rb) parent[rb] <- ra
-  }
-  root <- rep(NA_real_, n_g)
-  lab_rows <- which(labeled)
-  root[lab_rows] <- vapply(lab_rows, \(g) as.numeric(find(g)), numeric(1))
+  root <- ifelse(labeled, ir_groups(n_g, e$from, e$to), NA_integer_)
   unit_root <- unique(root[c(elem_gid, z_gid)])
   unit_root <- unit_root[!is.na(unit_root)]
   unit_gid <- match(root, unit_root)
-  z_names <- if (length(marginalize) > 0L) vapply(z_gid, \(g) ir_row_name(ir, g), character(1)) else character(0)
+  z_names <- if (length(marginalize) > 0L) ir_row_names(ir, z_gid) else character(0)
   seed_name <- c(elem_name, z_names)
   seed_gid <- c(elem_gid, z_gid)
   list(unit_gid = unit_gid, n_unit = length(unit_root), elem_unit = unit_gid[elem_gid], elem_name = elem_name,
@@ -590,4 +578,32 @@ ir_expand_ranges <- function(e, env = emptyenv()) {
   if (fn == ".lse") return(as.call(c(list(as.name(".lse_n")), terms)))
   op <- if (fn == "sum") "+" else "*"
   if (length(terms) == 1L) terms[[1L]] else Reduce(\(acc, t) call(op, acc, t), terms[-1L], terms[[1L]])
+}
+
+# 1:n 用邊連起來的群組：每個點所在群組裡最小的編號
+ir_groups <- function(n, from, to) {
+  root <- seq_len(n)
+  repeat {
+    a <- root[from]
+    b <- root[to]
+    open <- a != b
+    if (!any(open)) return(root)
+    from <- from[open]
+    to <- to[open]
+    hi <- pmax(a, b)[open]
+    lo <- pmin(a, b)[open]
+    o <- order(hi, lo)
+    first <- o[!duplicated(hi[o])]
+    root[hi[first]] <- lo[first]
+    while (!identical(up <- root[root], root)) root <- up
+  }
+}
+
+ir_row_names <- function(ir, rows) {
+  out <- character(length(rows))
+  for (k in unique(ir$row_decl[rows])) {
+    at <- which(ir$row_decl[rows] == k)
+    out[at] <- ir_node_names(ir$decls[[k]])[rows[at] - ir$gid0[k]]
+  }
+  out
 }

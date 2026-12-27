@@ -73,6 +73,17 @@ graph_act <- function(g, do, vars, from = NULL) {
   # 大小、盤和分組不受動作影響，留著。IR 要重新翻譯
   keep <- intersect(c("size", "plates", "factors", "data", grep("^groups ", names(g$cache), value = TRUE)), names(g$cache))
   g$cache <- list2env(mget(keep, envir = g$cache), parent = emptyenv())
+  if (do == "condition_out") {
+    origin <- graph_origin_free_of(g, vars)
+    say <- \(v) paste0("`", v, "`", collapse = " and ")
+    if (length(origin$loose) > 0L) {
+      graph_stop(sprintf("condition_out(%s) leaves the origin of %s free.", vars, say(origin$loose)),
+        more = "Fix one item in the model, for example with fix() on its first element.")
+    }
+    if (!is.null(origin$line)) {
+      warning(sprintf("Origin not checked: the line for %s cannot be read, so condition_out(%s) may leave an origin free.", say(graph_line_name(g, origin$line$node)), vars), call. = FALSE)
+    }
+  }
   g
 }
 

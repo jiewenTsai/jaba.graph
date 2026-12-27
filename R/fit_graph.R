@@ -42,11 +42,45 @@ fit.jaba_graph <- function(object, method, ...) {
 #' @return `graph_method()`: an object of class `jaba_method`. `fit_graph()`: a fit. `graph_marked_model()`: a model.
 #' @export
 #' @keywords internal
-graph_method <- function(name, objective = NULL, integral = NULL, args = list()) {
+# Legacy default capabilities for callers that invoke the 4-argument graph_method()
+# (notably zero-edit frozen jaba.rtmb: direct_max, elgm, nuts).
+graph_legacy_capabilities <- function(name) {
+  base <- list(
+    mode = "point",
+    supports_actions = c("integrate_out", "profile_out", "condition_out"),
+    supports_crossed_mixed = FALSE,
+    requires_gllvam = FALSE,
+    max_d_theta = Inf,
+    max_C = Inf,
+    max_dim_h = Inf,
+    supports_fix_integrated = FALSE,
+    has_marginal_lik = FALSE
+  )
+  over <- switch(name,
+    ecm = list(mode = "point", supports_actions = c("integrate_out", "profile_out", "condition_out"), has_marginal_lik = TRUE),
+    direct_max = list(mode = "point", supports_actions = c("integrate_out", "profile_out"), has_marginal_lik = TRUE),
+    gibbs = list(mode = "mcmc", supports_actions = c("integrate_out", "condition_out", "cut_from"), supports_crossed_mixed = TRUE, supports_fix_integrated = TRUE, has_marginal_lik = FALSE),
+    nuts = list(mode = "mcmc", supports_actions = "integrate_out", supports_crossed_mixed = TRUE, has_marginal_lik = FALSE),
+    elgm = list(mode = "bayes", supports_actions = "integrate_out", has_marginal_lik = TRUE),
+    vi = list(mode = "vi", supports_actions = "integrate_out", has_marginal_lik = FALSE),
+    cvb = list(mode = "bayes", supports_actions = "integrate_out", supports_crossed_mixed = TRUE, requires_gllvam = TRUE, max_d_theta = 6L, max_C = 64L, max_dim_h = 15L, supports_fix_integrated = TRUE, has_marginal_lik = TRUE),
+    cvi = list(mode = "vi", supports_actions = "integrate_out", supports_crossed_mixed = TRUE, requires_gllvam = TRUE, max_d_theta = 6L, max_C = 64L, max_dim_h = 15L, supports_fix_integrated = TRUE, has_marginal_lik = FALSE),
+    gvaq = list(mode = "vi", supports_actions = "integrate_out", supports_crossed_mixed = TRUE, requires_gllvam = TRUE, max_d_theta = Inf, max_C = 64L, max_dim_h = 0L, supports_fix_integrated = TRUE, has_marginal_lik = FALSE),
+    gva = list(mode = "vi", supports_actions = "integrate_out", supports_crossed_mixed = TRUE, requires_gllvam = TRUE, max_d_theta = Inf, max_C = 64L, max_dim_h = 0L, supports_fix_integrated = TRUE, has_marginal_lik = FALSE),
+    iwvi = list(mode = "vi", supports_actions = "integrate_out", supports_crossed_mixed = TRUE, requires_gllvam = TRUE, max_d_theta = Inf, max_C = 64L, max_dim_h = 0L, supports_fix_integrated = TRUE, has_marginal_lik = FALSE),
+    list()
+  )
+  utils::modifyList(base, over)
+}
+
+graph_method <- function(name, objective = NULL, integral = NULL, args = list(), capabilities = NULL) {
   # 使用者寫的那一行，停下時照抄
   up <- sys.parent()
   call <- if (up > 0L && identical(deparse1(sys.call(up)[[1L]]), name)) match.call(sys.function(up), sys.call(up), envir = parent.frame(2L))
-  structure(list(name = name, objective = objective, integral = integral, args = args, call = call), class = c(paste0("jaba_method_", name), "jaba_method"))
+  caps <- graph_legacy_capabilities(name)
+  if (!is.null(capabilities)) caps <- utils::modifyList(caps, capabilities)
+  structure(list(name = name, objective = objective, integral = integral, args = args, capabilities = caps, call = call),
+    class = c(paste0("jaba_method_", name), "jaba_method"))
 }
 
 #' @rdname graph_method
@@ -71,16 +105,20 @@ graph_can <- list(
 # 圖和方法合不合。不合就停下，印出可以跑的那幾行
 graph_check_fit <- function(g, method, name = "g") {
   treated <- graph_treated(g)
-  maximises <- method$name %in% c("ecm", "direct_max")
+  caps <- method$capabilities %||% graph_legacy_capabilities(method$name)
+  maximises <- identical(caps$mode, "point")
   self <- sprintf("%s()", method$name)
   without <- \(do) graph_code(Filter(\(a) !a$do %in% do, g$actions))
   graph_check_predictions(g)
-  for (v in graph_with(g, "integrate_out")) if (isTRUE(g$nodes[[v]]$fixed)) {
-    graph_stop(sprintf("`%s` has elements held by fix(), and %s cannot integrate out the others alone.", v, self),
-      sprintf("fit(%s, gibbs())", graph_code(Filter(\(a) length(a$vars) > 0L, lapply(g$actions, \(a) utils::modifyList(a, list(vars = setdiff(a$vars, v))))))))
+  if (!isTRUE(caps$supports_fix_integrated)) {
+    for (v in graph_with(g, "integrate_out")) if (isTRUE(g$nodes[[v]]$fixed)) {
+      graph_stop(sprintf("`%s` has elements held by fix(), and %s cannot integrate out the others alone.", v, self),
+        sprintf("fit(%s, gibbs())", graph_code(Filter(\(a) length(a$vars) > 0L, lapply(g$actions, \(a) utils::modifyList(a, list(vars = setdiff(a$vars, v))))))))
+    }
   }
   if (method$name == "vi") graph_stop("vi() is not open yet.", sprintf("fit(%s, ecm())", name))
-  bad <- setdiff(treated, graph_can[[method$name]] %||% names(graph_verbs))
+  allowed_actions <- caps$supports_actions %||% graph_can[[method$name]] %||% names(graph_verbs)
+  bad <- setdiff(treated, allowed_actions)
   if ("profile_out" %in% bad) {
     v <- paste(names(treated)[treated == "profile_out"], collapse = ", ")
     names_ <- names(treated)[treated == "profile_out"]
@@ -96,7 +134,11 @@ graph_check_fit <- function(g, method, name = "g") {
     graph_stop(sprintf("After cut_from(), only gibbs() can leave `%s` out of the step for `%s`.", a$from, a$vars), sprintf("fit(%s, gibbs())", name))
   }
   if (method$name == "nuts") graph_check_nuts(g, treated)
-  if (maximises || method$name == "elgm") graph_check_maximised(g, method, name)
+  if (maximises || identical(caps$mode, "bayes") || identical(caps$mode, "vi")) graph_check_maximised(g, method, name)
+  if (isTRUE(caps$requires_gllvam)) {
+    view <- graph_gllvam_view(g)
+    graph_gllvam_validate(view, method)
+  }
   graph_check_quantile(g)
   graph_note_missing(g)
   if (maximises) graph_note_maximised(g)
@@ -171,7 +213,8 @@ graph_check_maximised <- function(g, method, name) {
         sprintf("Or leave out the rows without `%s`.", gaps[1L]))
     }
     what <- paste(sprintf("`%s`%s", open$node, ifelse(nzchar(open$index), sprintf(" (index %s)", open$index), "")), collapse = " and ")
-    can_max <- method$name != "elgm" && !any(vapply(open$node, \(v) length(setdiff(graph_scale_of(g, v), removed)) > 0L, NA)) &&
+    caps_m <- method$capabilities %||% graph_legacy_capabilities(method$name)
+    can_max <- identical(caps_m$mode, "point") && !any(vapply(open$node, \(v) length(setdiff(graph_scale_of(g, v), removed)) > 0L, NA)) &&
       !any(vapply(open$node, \(v) g$nodes[[v]]$dist %in% dsl_discrete, NA))
     ml_stops <- identical(method$objective, "ml") && length(graph_ml_loses(g, removed, union(profiled, open$node))) > 0L
     max_self <- if (ml_stops) sprintf("%s(objective = \"map\")", method$name) else self
@@ -310,9 +353,10 @@ graph_default_grid <- function(g, integral = NULL) {
   integral
 }
 
-# 交叉的隨機效果（人和題目都積掉）：每個人都和每一題相連，只有 laplace() 能一起積掉
+# 交叉的隨機效果（人和題目都積掉）：不支援混合交叉的方法才強制全用 laplace()
 graph_default_crossed <- function(g, method) {
-  if (!method$name %in% c("ecm", "direct_max", "elgm")) return(method)
+  caps <- method$capabilities %||% graph_legacy_capabilities(method$name)
+  if (isTRUE(caps$supports_crossed_mixed) || identical(caps$mode, "mcmc")) return(method)
   v <- graph_crossed(g)
   if (length(v) == 0L) return(method)
   how <- graph_integrals(g, method$integral)
@@ -331,10 +375,26 @@ graph_default_crossed <- function(g, method) {
   method
 }
 
-# 積掉的連續變數裡，互相交叉的：一個人對到好幾題，一題也對到好幾個人
+# 積掉的連續變數裡，互相交叉的：先用宣告層索引欄檢查，避免觸發列級 IR 展開
 graph_crossed <- function(g) {
   vars <- Filter(\(v) !g$nodes[[v]]$dist %in% dsl_discrete && is.null(g$nodes[[v]]$mark), graph_with(g, "integrate_out"))
   if (length(vars) < 2L) return(character())
+  cols <- graph_columns(g)
+  # Fast declaration-level check when every variable maps to a single aligned observation-length index column in g$data
+  n_obs_ref <- unique(vapply(Filter(\(x) isTRUE(x$observed), g$nodes), \(x) prod(graph_size(g)[[x$name]]$dim), numeric(1)))
+  if (length(n_obs_ref) == 1L &&
+      all(vapply(vars, \(v) length(cols[[v]]) == 1L && cols[[v]] %in% names(g$data) && length(g$data[[cols[[v]]]]) == n_obs_ref, logical(1)))) {
+    many <- \(a, b) {
+      ok <- !is.na(a) & !is.na(b)
+      a <- a[ok]; b <- b[ok]
+      if (length(a) < 2L) return(FALSE)
+      key <- paste0(a, "\r", b)
+      keep <- !duplicated(key)
+      anyDuplicated(a[keep]) > 0L && anyDuplicated(b[keep]) > 0L
+    }
+    hit <- vapply(vars, \(v) any(vapply(setdiff(vars, v), \(w) many(g$data[[cols[[v]]]], g$data[[cols[[w]]]]), NA)), NA)
+    return(if (any(hit)) vars else character())
+  }
   ir <- graph_ir(g)
   row <- which(ir$row_obs & ir$row_stoch)
   unit <- lapply(stats::setNames(nm = vars), \(v) ir_unit_labels(ir, v)$unit_gid[row])
@@ -347,10 +407,12 @@ graph_crossed <- function(g) {
   if (any(hit)) vars else character()
 }
 
-# 雙因子：一個每人一個值的變數，加上每人好幾個、每題只讀其中一個的變數。都要積掉才算
+# 雙因子：先用宣告層形狀檢查（至少一個多維特定因子），無多維變數時直接回傳空集合避免展開 IR
 graph_bifactor <- function(g) {
   vars <- Filter(\(v) !g$nodes[[v]]$dist %in% c(dsl_discrete, "multi_normal"), graph_with(g, "integrate_out"))
   if (length(vars) < 2L || length(vars) != length(graph_with(g, "integrate_out"))) return(character())
+  sz <- graph_size(g)
+  if (!any(vapply(vars, \(v) length(sz[[v]]$dim) >= 2L, logical(1)))) return(character())
   ir <- graph_ir(g)
   est <- ir_unknown_vars(ir)
   found <- if (length(vars) == 2L) ir_detect_bifactor(ir, vars, est) else ir_detect_bifactor_multi(ir, vars, est, ir_determ_templates(ir)$templates)
@@ -445,6 +507,7 @@ print.jaba_integral <- function(x, ...) cat(format(x), "\n", sep = "")
 #' @export
 graph_method_dots <- function(name, ...) {
   extra <- names(list(...)) %||% rep("", ...length())
-  if ("objective" %in% extra) graph_stop(sprintf("%s() has no `objective`: it %s the posterior.", name, if (name == "elgm") "gives" else "draws from"), sprintf("fit(m, %s())", name))
+  caps <- graph_legacy_capabilities(name)
+  if ("objective" %in% extra) graph_stop(sprintf("%s() has no `objective`: it %s the posterior.", name, if (identical(caps$mode, "bayes") || identical(caps$mode, "vi")) "approximates" else "draws from"), sprintf("fit(m, %s())", name))
   if (...length() > 0L) stop(sprintf("%s(): unknown argument%s", name, if (any(nzchar(extra))) paste0(" `", extra[nzchar(extra)][1L], "`") else ""), call. = FALSE)
 }

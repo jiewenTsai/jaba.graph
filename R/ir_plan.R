@@ -241,12 +241,20 @@ ir_auto_layers <- function(ir, data_names = names(ir$inputs), latent = character
             n_acc <- if (length(ii_l)) length(ii_l[[1L]]) else 0L
             for (gi in is3) {
               sub_p <- up[starts[gi]:ends[gi]]
-              sig <- paste(sub_p, collapse = ",")
-              if (exists(sig, envir = seen_s, inherits = FALSE)) next
-              assign(sig, TRUE, envir = seen_s)
               k <- length(sub_p)
-              n_acc <- n_acc + k * (k - 1L) / 2L
-              if (n_acc > 200000L) return(c(as.numeric(q_rest) * (q_rest + 1) / 2, as.numeric(q_rest) * (q_rest - 1) / 2))
+              n_add <- k * (k - 1L) / 2L
+              if (n_add > 200000L || n_acc + n_add > 200000L) {
+                return(c(as.numeric(q_rest) * (q_rest + 1) / 2, as.numeric(q_rest) * (q_rest - 1) / 2))
+              }
+              # Only hash short signatures (< 1000 bytes, matching ir_cse()) so large cliques never hit R's 10,000-byte symbol limit
+              if (k <= 120L) {
+                sig <- paste(sub_p, collapse = ",")
+                if (nchar(sig) <= 1000L) {
+                  if (exists(sig, envir = seen_s, inherits = FALSE)) next
+                  assign(sig, TRUE, envir = seen_s)
+                }
+              }
+              n_acc <- n_acc + n_add
               ii_l[[length(ii_l) + 1L]] <- rep(sub_p[-k], times = seq.int(k - 1L, 1L, by = -1L))
               jj_l[[length(jj_l) + 1L]] <- unlist(lapply(seq.int(2L, k), \(t) sub_p[t:k]), use.names = FALSE)
             }

@@ -20,6 +20,155 @@
 # 左邊的連結函數 → 反函數（vec_fun 的名稱）
 ir_link_inverse <- c(logit = "ilogit", log = "exp", probit = "iprobit", cloglog = "icloglog")
 
+#' Compile declaration-level metadata without row expansion
+#'
+#' Extracts declaration ASTs, resolved shapes, and topological structure in O(#decls) time without
+#' expanding O(N * J) row grids. Call [ir_expand_rows()] when row-level IR tables are required.
+#'
+#' @param code A `quote({ ... })` BUGS AST block, a `jaba_dsl` model, or a `jaba_graph`.
+#' @param data Named list of data and constants.
+#' @param inits Optional named list of starting values.
+#' @return A `jaba_decl_ir` object holding declaration-level metadata.
+#' @export
+ir_compile_decls <- function(code, data = list(), inits = list()) {
+  if (inherits(code, "jaba_graph")) {
+    g <- code
+    data <- if (length(data) == 0L) g$data else data
+    nodes <- g$nodes
+    env <- list2env(data, parent = g$model$env %||% baseenv())
+    dims <- list()
+    obs_n <- integer(length(nodes))
+    names(obs_n) <- names(nodes)
+    for (nm in names(nodes)) {
+      nd <- nodes[[nm]]
+      # Declaration-level check: every index column referenced in reads must exist in data or nodes
+      for (rd in nd$reads) {
+        for (cl in rd$cols) {
+          col_vars <- all.vars(parse(text = cl)[[1L]])
+          miss <- setdiff(col_vars, c(names(data), names(nodes)))
+          if (length(miss) > 0L) {
+            stop(sprintf("jaba_graph: `%s` (used to index `%s` in `%s`) is not in `data`", miss[1L], rd$var, nm), call. = FALSE)
+          }
+        }
+      }
+      v <- nd$vars[1L]
+      if (v %in% names(data)) {
+        val <- data[[v]]
+        dims[[nm]] <- as.integer(dim(val) %||% length(val))
+        obs_n[[nm]] <- as.integer(sum(!is.na(val)))
+      } else if (!is.null(nd$dim_expr)) {
+        dval <- tryCatch(eval(nd$dim_expr, envir = env), error = function(e) NULL)
+        if (is.character(dval) && !is.null(g$coords) && all(dval %in% names(g$coords))) {
+          dval <- vapply(dval, \(cn) as.integer(length(g$coords[[cn]])), integer(1), USE.NAMES = FALSE)
+        } else if (is.numeric(dval)) {
+          dval <- as.integer(dval)
+        } else {
+          dval <- NULL
+        }
+        dims[[nm]] <- if (!is.null(dval) && !anyNA(dval) && all(dval >= 1L)) dval else NA_integer_
+        obs_n[[nm]] <- 0L
+      } else {
+        dims[[nm]] <- NA_integer_
+        obs_n[[nm]] <- 0L
+      }
+    }
+    # Resolve remaining declaration shapes (scalars, ordered, multi_normal, lkj, smooth_basis, deterministic)
+    for (pass in 1:3) {
+      for (nm in names(nodes)) {
+        if (!anyNA(dims[[nm]])) next
+        nd <- nodes[[nm]]
+        if (nd$op == "~") {
+          dist <- nd$dist %||% ""
+          if (dist %in% c("multi_normal", "mvnorm")) {
+            mu_e <- nd$args$mean %||% nd$args$mu %||% nd$args[[1L]]
+            k <- tryCatch(length(eval(mu_e, envir = env)), error = function(e) NA_integer_)
+            if (!is.na(k) && k >= 1L) dims[[nm]] <- as.integer(k)
+          } else if (dist %in% c("lkj_corr_cholesky", "lkj")) {
+            k_e <- nd$args$K %||% nd$args$dim
+            k <- tryCatch(as.integer(eval(k_e, envir = env)), error = function(e) NA_integer_)
+            if (!is.na(k) && k >= 1L) dims[[nm]] <- c(k, k)
+          } else if (dist %in% c("dirichlet")) {
+            al_e <- nd$args$alpha %||% nd$args[[1L]]
+            k <- tryCatch(length(eval(al_e, envir = env)), error = function(e) NA_integer_)
+            if (!is.na(k) && k >= 1L) dims[[nm]] <- as.integer(k)
+          } else {
+            dims[[nm]] <- 1L
+          }
+        } else {
+          # Deterministic node: infer from RHS reads / matrix calls / smooth_basis
+          rhs_vars <- all.vars(nd$rhs)
+          dims_seen <- lapply(rhs_vars, function(v) {
+            if (v %in% names(dims) && !anyNA(dims[[v]])) dims[[v]]
+            else if (v %in% names(data)) as.integer(dim(data[[v]]) %||% length(data[[v]]))
+            else 1L
+          })
+          lens <- vapply(dims_seen, prod, numeric(1))
+          dims[[nm]] <- if (length(lens) > 0L) as.integer(dims_seen[[which.max(lens)]]) else 1L
+        }
+      }
+    }
+    return(structure(list(
+      kind = "graph",
+      nodes = nodes,
+      dims = dims,
+      observed = obs_n,
+      data = data,
+      inits = inits,
+      model = g$model,
+      coords = g$coords
+    ), class = "jaba_decl_ir"))
+  }
+  if (is.call(code) && identical(code[[1]], as.name("model"))) code <- code[[2]]
+  flat <- ir_standardize_mv(ir_flatten(code))
+  targets <- unique(vapply(flat, \(item) ir_lhs_var(item$stmt), character(1)))
+  structure(list(
+    kind = "code",
+    code = code,
+    flat = flat,
+    targets = targets,
+    data = data,
+    inits = inits
+  ), class = "jaba_decl_ir")
+}
+
+#' Expand declaration-level IR into row-level IR tables
+#'
+#' @param decl_ir A `jaba_decl_ir` object from [ir_compile_decls()].
+#' @param data Optional data override.
+#' @param inits Optional initial values override.
+#' @return A compiled row-level `jaba_ir` object identical to [ir_compile()].
+#' @export
+ir_expand_rows <- function(decl_ir, data = NULL, inits = NULL) {
+  if (!inherits(decl_ir, "jaba_decl_ir")) {
+    stop("ir_expand_rows: `decl_ir` must come from ir_compile_decls()", call. = FALSE)
+  }
+  data <- data %||% decl_ir$data
+  inits <- inits %||% decl_ir$inits
+  if (identical(decl_ir$kind, "graph")) {
+    tr <- dsl_translate(decl_ir$model, data, coords = decl_ir$coords)
+    d2 <- data
+    d2[names(tr$data)] <- tr$data
+    d2[names(tr$constants)] <- tr$constants
+    return(ir_compile(tr$code, d2, inits = inits))
+  }
+  env <- list2env(data, parent = baseenv())
+  flat <- decl_ir$flat
+  targets <- decl_ir$targets
+  decls <- lapply(seq_along(flat), \(k) ir_read_decl(flat[[k]], k, env, targets))
+  vars <- ir_var_table(decls, data, inits)
+  ir <- ir_assemble(decls, vars)
+  ir <- ir_set_values(ir, lapply(vars, ir_fill_value, data = data, inits = inits), data)
+  ir_check_scalar_rows(ir)
+  ir_check_cycles(ir)
+  ir_check_defined(ir, inits)
+  ir_check_graph(ir, reads = FALSE)
+  ir_check_data_cuts(ir, env, targets)
+  ir <- ir_fill_held(ir)
+  ir$held <- ir_find_held(ir)
+  ir_graph_checked(ir)
+  ir
+}
+
 #' Compile an AST block into the jaba IR
 #'
 #' @param code A `quote({ ... })` object (a `{` call).
@@ -29,24 +178,7 @@ ir_link_inverse <- c(logit = "ilogit", log = "exp", probit = "iprobit", cloglog 
 #' @return The IR (see the top of R/ir.R).
 #' @export
 ir_compile <- function(code, data = list(), inits = list()) {
-  if (is.call(code) && identical(code[[1]], as.name("model"))) code <- code[[2]]
-  env <- list2env(data, parent = baseenv())
-  flat <- ir_standardize_mv(ir_flatten(code))
-  targets <- unique(vapply(flat, \(item) ir_lhs_var(item$stmt), character(1)))
-  decls <- lapply(seq_along(flat), \(k) ir_read_decl(flat[[k]], k, env, targets))
-  vars <- ir_var_table(decls, data, inits)
-  ir <- ir_assemble(decls, vars)
-  ir <- ir_set_values(ir, lapply(vars, ir_fill_value, data = data, inits = inits), data)
-  ir_check_scalar_rows(ir)
-  ir_check_cycles(ir)
-  ir_check_defined(ir, inits)
-  # 讀取剛由同一個函數從宣告算出來，不必再算一次來比
-  ir_check_graph(ir, reads = FALSE)
-  ir_check_data_cuts(ir, env, targets)
-  ir <- ir_fill_held(ir)
-  ir$held <- ir_find_held(ir)
-  ir_graph_checked(ir)
-  ir
+  ir_expand_rows(ir_compile_decls(code, data = data, inits = inits), data = data, inits = inits)
 }
 
 # 內部舊名相容別名

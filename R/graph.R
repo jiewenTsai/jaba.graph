@@ -69,8 +69,16 @@ graph_node <- function(s) {
   stoch <- identical(s[[1L]], as.name("~"))
   vars <- dsl_parse_lhs_vars(lhs)
   dist <- if (stoch) if (!is.null(parsed$mixture)) "mixture" else parsed$dist
+  find_dim <- function(e) {
+    if (!is.call(e)) return(NULL)
+    nms <- names(e)
+    if (!is.null(nms) && "dim" %in% nms) return(e[["dim"]])
+    if (length(e) >= 2L) return(find_dim(e[[2L]]))
+    NULL
+  }
+  dim_expr <- if (stoch) find_dim(rhs) else NULL
   list(name = paste(vars, collapse = ", "), vars = vars, lhs = lhs, op = if (stoch) "~" else "<-",
-    rhs = if (stoch) strip(rhs) else rhs, dist = dist, args = if (stoch) parsed$args, observed = isTRUE(parsed$observed), mark = parsed$method$name,
+    rhs = if (stoch) strip(rhs) else rhs, dim_expr = dim_expr, dist = dist, args = if (stoch) parsed$args, observed = isTRUE(parsed$observed), mark = parsed$method$name,
     censor = parsed$censor, fixed = !is.null(parsed$fix))
 }
 
@@ -110,18 +118,27 @@ graph_reads <- function(e, nodes) {
 
 graph_kids <- function(g, x) setdiff(unique(vapply(x$reads, `[[`, "", "var")), x$name)
 
-# 每個節點有幾個值、幾個是觀察到的。要翻譯一次模型，所以只算一次
+# 每個節點有幾個值、幾個是觀察到的。先走 O(#decls) 宣告層求形狀，不急切展開列級 IR
 graph_size <- function(g) {
   if (is.null(g$cache$size)) {
-    ir <- graph_ir(g)
-    size <- lapply(g$nodes, \(x) {
-      v <- x$vars[1L]
-      if (v %in% names(g$data)) {
-        val <- g$data[[v]]
-        return(list(dim = as.integer(dim(val) %||% length(val)), observed = sum(!is.na(val))))
-      }
-      list(dim = ir$vars[[v]]$dims, observed = 0L)
+    decl <- ir_compile_decls(g)
+    g$cache$decl_ir <- decl
+    size <- lapply(names(g$nodes), \(nm) {
+      list(dim = as.integer(decl$dims[[nm]]), observed = as.integer(decl$observed[[nm]]))
     })
+    names(size) <- names(g$nodes)
+    # Only fall back to full row-expanded IR if any declaration shape could not be resolved statically
+    if (any(vapply(size, \(s) anyNA(s$dim) || length(s$dim) == 0L, logical(1)))) {
+      ir <- graph_ir(g)
+      size <- lapply(g$nodes, \(x) {
+        v <- x$vars[1L]
+        if (v %in% names(g$data)) {
+          val <- g$data[[v]]
+          return(list(dim = as.integer(dim(val) %||% length(val)), observed = sum(!is.na(val))))
+        }
+        list(dim = ir$vars[[v]]$dims, observed = 0L)
+      })
+    }
     g$cache$size <- size
   }
   g$cache$size

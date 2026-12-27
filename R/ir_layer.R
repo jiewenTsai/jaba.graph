@@ -18,7 +18,7 @@
 #   transform   每個 fixed 變數的值空間變換（kind："identity"、"log"、"simplex"、"pd"，與 info；見 transform.R）
 ir_layer <- function(ir, data, fixed = character(), random = character(), sr = character(),
                      marginalize = character(), log_par = character(), pd_par = character(),
-                     ordered_par = list(), bayes = FALSE) {
+                     ordered_par = list(), bayes = FALSE, allow_discrete_layer2 = FALSE) {
   ord_names <- if (is.character(ordered_par)) ordered_par else (names(ordered_par) %||% character())
   check_layers(ir, data, fixed, random, sr, marginalize, log_par, pd_par, ordered_par = ord_names)
   check_missing(ir, data, c(fixed, random, sr, marginalize))
@@ -41,18 +41,20 @@ ir_layer <- function(ir, data, fixed = character(), random = character(), sr = c
     if (length(bad_m) > 0L) stop("marginalize: ", paste(bad_m, collapse = ", "), " must not be in fixed/random/sr")
     mz_list <- stats::setNames(lapply(marginalize, \(zv) marg_setup(ir, zv)), marginalize)
     mz <- mz_list[[1L]]
-    # Laplace 變數碰到邊際化區塊時，被積函數是各類別的混合（多峰），Laplace 只抓一個峰，一律攔截
-    for (zv in marginalize) {
-      mz_i <- mz_list[[zv]]
-      lap_in_block <- Filter(\(v) {
-        deps <- ir_var_dependents(ir, v, self = FALSE)
-        any(!is.na(mz_i$label[deps]))
-      }, random)
-      if (length(lap_in_block) > 0) {
-        stop("marginalize: ", paste(lap_in_block, collapse = ", "), " (in `random`) enter the declarations summed over ",
-          zv, ". Given the data, the integrand of a Laplace variable is then a mixture over the classes ",
-          "and can have several modes, so the Laplace approximation can be badly wrong. Put it in `sr` instead, ",
-          "or integrate it analytically (for Gaussian outcomes, a dmnorm with the implied covariance).", call. = FALSE)
+    # Laplace 變數碰到邊際化區塊時，被積函數是各類別的混合（多峰），Laplace 只抓一個峰，預設一律攔截
+    if (!isTRUE(allow_discrete_layer2)) {
+      for (zv in marginalize) {
+        mz_i <- mz_list[[zv]]
+        lap_in_block <- Filter(\(v) {
+          deps <- ir_var_dependents(ir, v, self = FALSE)
+          any(!is.na(mz_i$label[deps]))
+        }, random)
+        if (length(lap_in_block) > 0) {
+          stop("marginalize: ", paste(lap_in_block, collapse = ", "), " (in `random`) enter the declarations summed over ",
+            zv, ". Given the data, the integrand of a Laplace variable is then a mixture over the classes ",
+            "and can have several modes, so the Laplace approximation can be badly wrong. Put it in `sr` instead, ",
+            "or integrate it analytically (for Gaussian outcomes, a dmnorm with the implied covariance).", call. = FALSE)
+        }
       }
     }
   }

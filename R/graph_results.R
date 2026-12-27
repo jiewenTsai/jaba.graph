@@ -24,7 +24,8 @@ NULL
 
 graph_of <- function(f) attr(f, "jaba_graph")
 method_of <- function(f) attr(f, "jaba_method")
-fit_maximises <- function(f) method_of(f)$name %in% c("ecm", "direct_max")
+method_caps <- function(m) m$capabilities %||% graph_legacy_capabilities(m$name)
+fit_maximises <- function(f) identical(method_caps(method_of(f))$mode, "point")
 
 # 方法寫成使用者會打的程式。換一項時其他引數照抄
 method_code <- function(method, ..., name = method$name) {
@@ -39,7 +40,7 @@ method_code <- function(method, ..., name = method$name) {
 
 # 重新擬合的寫法，每一行都先查過圖和方法合不合。從原本的動作拿掉 drop，補上忘了積掉的
 refit_lines <- function(g, method, objective = "ml", drop = c("profile_out", "cut_from"), name = "ecm") {
-  new <- if (method$name %in% c("ecm", "direct_max")) method$name else name
+  new <- if (identical(method_caps(method)$mode, "point")) method$name else name
   base <- Filter(\(a) !a$do %in% drop, g$actions)
   start <- g
   start$actions <- list()
@@ -128,19 +129,21 @@ quantile_outcome <- function(g) {
   length(hit) > 0L
 }
 
-check_likelihood <- function(f, what, ml_only = FALSE) {
+check_likelihood <- function(f, what, ml_only = FALSE, allow_marginal = FALSE) {
   g <- graph_of(f)
   method <- method_of(f)
+  caps <- method_caps(method)
   wrap <- sub("()", "(%s)", what, fixed = TRUE)
   if (quantile_outcome(g)) result_stop(sprintf("%s is not available for asymmetric_laplace(): it is a working likelihood.", what), NULL)
   cut <- Filter(\(a) a$do == "cut_from", g$actions)
   if (length(cut) > 0L) {
     result_stop(sprintf("%s is not the likelihood of the model here: `%s` was drawn without `%s`.\n  For the model without the cut:", what, cut[[1L]]$vars, cut[[1L]]$from), refit_lines(g, method), wrap)
   }
-  if (!fit_maximises(f)) result_stop(sprintf("%s needs a maximum, and %s() does not give one.", what, method$name), refit_lines(g, method), wrap)
-  check_overfit(f, what)
+  ok_lik <- if (isTRUE(allow_marginal)) isTRUE(caps$has_marginal_lik) || fit_maximises(f) else fit_maximises(f)
+  if (!ok_lik) result_stop(sprintf("%s needs a maximum, and %s() does not give one.", what, method$name), refit_lines(g, method), wrap)
+  if (fit_maximises(f)) check_overfit(f, what)
   check_converged(f, what)
-  if (ml_only && method$objective != "ml") {
+  if (ml_only && !identical(method$objective, "ml")) {
     runs <- grep("objective = \"ml\"", refit_lines(g, method, "ml", drop = character()), value = TRUE, fixed = TRUE)
     result_stop(sprintf("%s needs the maximum of the likelihood; the fit is a posterior mode.", what), runs, wrap)
   }
@@ -150,7 +153,7 @@ check_likelihood <- function(f, what, ml_only = FALSE) {
 #' @rdname graph_results
 #' @export
 logLik.jaba_graph_fit <- function(object, ...) {
-  check_likelihood(object, "logLik()")
+  check_likelihood(object, "logLik()", allow_marginal = TRUE)
   out <- NextMethod()
   attr(out, "nobs") <- stats::nobs(object)
   out
@@ -164,8 +167,30 @@ logLik.jaba_graph_fit <- function(object, ...) {
 #' @export
 nobs.jaba_graph_fit <- function(object, ...) graph_nobs(graph_of(object))$n
 
-# 有資料的獨立單位有幾個，和那是哪一欄
+# 有資料的獨立單位有幾個，和那是哪一欄。優先走宣告層計數，避免為 nobs() 急切展開列級 IR
 graph_nobs <- function(g) {
+  has_censor <- any(vapply(g$nodes, \(x) !is.null(x$censor), logical(1)))
+  out <- graph_with(g, c("integrate_out", "condition_out"))
+  if (!has_censor && is.null(g$coords)) {
+    obs_nodes <- Filter(\(x) isTRUE(x$observed), g$nodes)
+    if (length(out) == 0L && length(obs_nodes) > 0L) {
+      sz <- graph_size(g)
+      n_tot <- sum(vapply(names(obs_nodes), \(nm) as.integer(sz[[nm]]$observed), integer(1)))
+      return(list(n = as.integer(n_tot), what = "observed values"))
+    }
+    cols <- graph_columns(g)
+    if (length(out) > 0L && length(obs_nodes) == 1L &&
+        all(vapply(out, \(v) length(cols[[v]]) == 1L && cols[[v]] %in% names(g$data), logical(1)))) {
+      y_nm <- names(obs_nodes)[1L]
+      y_val <- g$data[[y_nm]]
+      ok <- !is.na(y_val)
+      counts <- vapply(out, \(v) length(unique(g$data[[cols[[v]]]][ok])), integer(1))
+      best <- which.max(counts)
+      if (counts[best] > 1L) {
+        return(list(n = as.integer(counts[best]), what = cols[[out[best]]]))
+      }
+    }
+  }
   ir <- graph_ir(g)
   dist <- vapply(ir$decls, `[[`, "", "dist")[ir$row_decl]
   row <- which(ir$row_obs & ir$row_stoch)
@@ -241,7 +266,7 @@ fit_labels <- function(call, n) {
 check_information <- function(object, ..., what) {
   fits <- Filter(\(f) inherits(f, "jaba_graph_fit"), list(object, ...))
   for (f in fits) check_likelihood(f, what)
-  if (method_of(object)$objective == "map") message(sprintf("%s at the posterior mode: the log-likelihood does not include the priors.", what))
+  if (identical(method_of(object)$objective, "map")) message(sprintf("%s at the posterior mode: the log-likelihood does not include the priors.", what))
   for (f in fits[-1L]) check_comparison(object, f, what)
   for (f in fits) graph_note_maximised(graph_of(f), what)
 }
@@ -361,20 +386,22 @@ need_ecm <- function(f, what) {
 check_comparison <- function(f0, f1, what) {
   g <- list(graph_of(f0), graph_of(f1))
   m <- list(method_of(f0), method_of(f1))
-  if (m[[1L]]$objective != m[[2L]]$objective) {
-    graph_stop(sprintf("One fit used objective = \"%s\" and the other \"%s\", so their %s cannot be compared.", m[[1L]]$objective, m[[2L]]$objective, sub("()", "", what, fixed = TRUE)),
+  if (!identical(m[[1L]]$objective, m[[2L]]$objective)) {
+    graph_stop(sprintf("One fit used objective = \"%s\" and the other \"%s\", so their %s cannot be compared.",
+      m[[1L]]$objective %||% "NULL", m[[2L]]$objective %||% "NULL", sub("()", "", what, fixed = TRUE)),
       more = "Fit both with the same objective.")
   }
+  get_dat <- \(h) if (is.null(h$coords)) h$data else graph_data(h)
   seen <- lapply(g, \(h) Filter(\(x) isTRUE(x$observed), h$nodes))
   plain <- \(x) if (is.numeric(x) || is.logical(x)) as.numeric(x) else as.vector(x)
-  y <- lapply(1:2, \(i) lapply(stats::setNames(nm = names(seen[[i]])), \(v) plain(graph_data(g[[i]])[[v]])))
+  y <- lapply(1:2, \(i) lapply(stats::setNames(nm = names(seen[[i]])), \(v) plain(get_dat(g[[i]])[[v]])))
   if (!identical(y[[1L]][order(names(y[[1L]]))], y[[2L]][order(names(y[[2L]]))])) {
     graph_stop("The two fits use different data, or the same rows in a different order.", more = "Fit both models to the same rows in the same order.")
   }
   # 同名的索引欄要把同樣的列分在一起。只換編號沒關係
   cols <- lapply(g, \(h) unique(unlist(graph_columns(h))))
   for (v in intersect(cols[[1L]], cols[[2L]])) {
-    x <- lapply(g, \(h) as.vector(graph_data(h)[[v]]))
+    x <- lapply(g, \(h) as.vector(get_dat(h)[[v]]))
     if (length(x[[1L]]) == 0L || length(x[[2L]]) == 0L) next
     if (!identical(match(x[[1L]], unique(x[[1L]])), match(x[[2L]], unique(x[[2L]])))) {
       graph_stop(sprintf("The two fits group the rows in different ways: `%s` is not the same in both.", v), more = "Fit both models to the same rows in the same order.")

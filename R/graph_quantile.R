@@ -55,12 +55,29 @@ graph_check_quantile_at <- function(g, lines, p) {
     lapply(k, \(i) terms[[i]][!vapply(reads[[i]], \(r) v %in% r, NA)])
   }
   indexed <- \(fs) any(vapply(unlist(fs, recursive = FALSE), \(e) any(vapply(graph_roots(g, e), \(w) length(cols[[w]]) > 0L, NA)), NA))
-  for (v in own) if (indexed(beside(v))) {
+  unit_of <- graph_unit_of(g)
+  same_unit <- \(v, a) length(cols[[v]]) > 0L && all(unit_of(cols[[a]]) %in% unit_of(cols[[v]]))
+  # 沒有積掉任何變數時，每題的係數看起來也像每人的變數。乘在能力前面的是斜率，不是個人變數
+  slope <- \(v) length(ability) > 0L && !any(vapply(ability, \(a) same_unit(v, a), NA))
+  loaded <- Filter(\(v) !slope(v) && indexed(beside(v)), own)
+  if (length(loaded) > 1L) {
+    # 兩個互乘的，標準差要估的那一個是個人變數
+    free <- Filter(\(v) length(graph_scale_of(g, v)) > 0L, loaded)
+    if (length(free) != 1L) {
+      graph_stop(sprintf("`%s` has a product of `%s` and `%s` at %s: their size and their ratios are biased.", y, loaded[1L], loaded[2L], at),
+        more = "Change the quantile to 0.5, or put a fixed number in front of the variable that has one value per person and estimate its SD.")
+    }
+    loaded <- free
+  }
+  for (v in loaded) {
     graph_stop(sprintf("The coefficients of `%s` in `%s` are biased at %s: their size and their ratios are wrong.", v, y, at),
       more = sprintf("Change the quantile to 0.5, or put a fixed number in front of `%s` and estimate its SD.", v))
   }
   if (length(ability) > 0L) {
-    a <- ability[1L]
+    # 能力是有個人變數同一個單位的那一個，沒有時是第一個
+    near <- lapply(stats::setNames(nm = ability), \(a) Filter(\(v) same_unit(v, a), own))
+    a <- ability[order(lengths(near) == 0L)[1L]]
+    own <- unique(unlist(near, use.names = FALSE))
     if (length(own) == 0L) {
       graph_stop(sprintf("The slope of `%s` in `%s` is biased at %s, because `%s` is measured by other outcomes.", a, y, at, a), more = sprintf(other_way, y))
     }

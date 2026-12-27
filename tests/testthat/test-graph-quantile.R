@@ -69,3 +69,38 @@ test_that("a density written by hand is said not to be checked", {
   g <- jaba_graph(m, d)
   expect_warning(graph_check_quantile(g |> integrate_out(theta)), "written by hand with loglik(). It was not checked.\n  If it is an asymmetric", fixed = TRUE)
 })
+
+test_that("the way out names the person effect, also when nothing was integrated out", {
+  d <- list(N = 20, I = 4, person = rep(1:20, 4), item = rep(1:4, each = 20), y = rep(0:1, 40), lt = sin(1:80))
+  try_ <- function(line, more = quote(sb <- 1), out = character()) {
+    # 沒有用到的變數會被當成預測，所以只留用到的
+    body <- bquote({
+      theta ~ normal(0, 1, dim = N)
+      sz ~ half_normal(1)
+      zeta ~ normal(0, sz, dim = N)
+      b ~ normal(0, 2, dim = I)
+      rho ~ normal(0, 1, dim = I)
+      la ~ normal(1, .5, dim = I)
+      r ~ normal(0, 1)
+      .(more)
+      be ~ normal(0, sb, dim = I)
+      s ~ half_normal(1)
+      y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
+      lt ~ asymmetric_laplace(.(line), s, p = .9, observed = TRUE)
+    })
+    unused <- setdiff(c("rho", "la", "r", "zeta", "sz"), c(all.vars(line), if ("zeta" %in% all.vars(line)) "sz"))
+    body <- Filter(\(e) !is.call(e) || !deparse1(e[[2]]) %in% unused, as.list(body))
+    g <- jaba_graph(eval(call("jaba_model", as.call(body))), d)
+    out <- setdiff(out, unused)
+    if (length(out) > 0L) g <- eval(as.call(c(quote(integrate_out), quote(g), lapply(out, as.name))))
+    graph_check_quantile(g)
+  }
+  for (out in list(character(), c("theta", "zeta"))) {
+    expect_error(try_(quote(be[item] + la[item] * zeta[person]), out = out), "The coefficients of `zeta` in `lt` are biased.*fixed number in front of `zeta` and estimate its SD")
+    expect_error(try_(quote(be[item] + rho[item] * theta[person] - zeta[person]), out = out),
+      "The slopes of `theta` in `lt` differ too much between items at quantile 0.9.*use one slope for all items")
+    expect_warning(try_(quote(be[item] + r * theta[person] - zeta[person]), out = out), "with the person effect `zeta`", fixed = TRUE)
+    # 題目效果的標準差要估，也不能代替個人變數
+    expect_error(try_(quote(be[item] + r * theta[person]), quote(sb ~ half_normal(1)), out), "because `theta` is measured by other outcomes", fixed = TRUE)
+  }
+})

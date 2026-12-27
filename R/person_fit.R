@@ -36,7 +36,6 @@ person_fit.jaba_graph_fit <- function(object, by = NULL, draws = 1000, seed = NU
   if (!is.numeric(draws) || length(draws) != 1L || !isTRUE(draws >= 100)) stop("person_fit(): `draws` must be one number, 100 or more", call. = FALSE)
   g <- graph_of(object)
   sim_check(object, "person_fit()")
-  if (isFALSE(object$converged)) stop("person_fit() needs a converged fit", call. = FALSE)
   by <- graph_unit(g, by, "person_fit")
   cols <- graph_columns(g)
   removed <- graph_with(g, "integrate_out")
@@ -46,6 +45,7 @@ person_fit.jaba_graph_fit <- function(object, by = NULL, draws = 1000, seed = NU
   if (any(vapply(own, \(v) g$nodes[[v]]$dist %in% c(dsl_discrete, "categorical_logit"), NA))) {
     stop("person_fit() is not available yet for latent classes", call. = FALSE)
   }
+  if (isFALSE(object$converged)) stop("person_fit() needs a converged fit", call. = FALSE)
   linked <- if (fit_maximises(object)) setdiff(removed, own)
   if (length(linked) > 0L) {
     graph_stop(sprintf("person_fit() needs joint draws of `%s` and `%s`, because `%s` links the persons.", own[1L], linked[1L], linked[1L]),

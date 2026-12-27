@@ -204,22 +204,33 @@ common_nobs <- function(fits) {
 #' @export
 AIC.jaba_graph_fit <- function(object, ..., k = 2) {
   check_information(object, ..., what = "AIC()")
-  NextMethod()
+  fits <- graph_fits(list(object, ...), "AIC()")
+  information_table(fits, k, "AIC", substitute(list(object, ...)))
+}
+
+graph_fits <- function(fits, what) {
+  if (!all(vapply(fits, inherits, NA, "jaba_graph_fit"))) stop(sprintf("%s: every fit must come from fit() of a graph", what), call. = FALSE)
+  fits
+}
+
+# 一個模型給一個數字，好幾個給一張表
+information_table <- function(fits, k, name, call) {
+  ll <- lapply(fits, stats::logLik)
+  df <- vapply(ll, \(l) as.numeric(attr(l, "df")), 1)
+  value <- -2 * vapply(ll, as.numeric, 1) + k * df
+  if (length(fits) == 1L) return(value)
+  out <- data.frame(df = df, value, row.names = fit_labels(call, length(fits)))
+  stats::setNames(out, c("df", name))
 }
 
 #' @rdname graph_results
 #' @export
 BIC.jaba_graph_fit <- function(object, ...) {
   check_information(object, ..., what = "BIC()")
-  fits <- list(object, ...)
-  if (!all(vapply(fits, inherits, NA, "jaba_graph_fit"))) stop("BIC(): every fit must come from fit() of a graph", call. = FALSE)
+  fits <- graph_fits(list(object, ...), "BIC()")
   n <- common_nobs(fits)
   message(sprintf("BIC uses n = %d (%s).", n$n, n$what))
-  ll <- lapply(fits, stats::logLik)
-  df <- vapply(ll, \(l) as.numeric(attr(l, "df")), 1)
-  value <- -2 * vapply(ll, as.numeric, 1) + log(n$n) * df
-  if (length(fits) == 1L) return(value)
-  data.frame(df = df, BIC = value, row.names = fit_labels(substitute(list(object, ...)), length(fits)))
+  information_table(fits, log(n$n), "BIC", substitute(list(object, ...)))
 }
 
 fit_labels <- function(call, n) {
@@ -239,9 +250,9 @@ check_information <- function(object, ..., what) {
 #' @export
 anova.jaba_graph_fit <- function(object, ...) {
   fits <- list(object, ...)
-  if (length(fits) < 2L) stop("anova(): give two or more fits, for example anova(f0, f1)", call. = FALSE)
-  if (!all(vapply(fits, inherits, NA, "jaba_graph_fit"))) stop("anova(): every fit must come from fit() of a graph", call. = FALSE)
+  graph_fits(fits, "anova()")
   for (f in fits) check_likelihood(f, "anova()", ml_only = TRUE)
+  if (length(fits) < 2L) stop("anova(): give two or more fits, for example anova(f0, f1)", call. = FALSE)
   for (f in fits[-1L]) check_comparison(object, f, "anova()")
   label <- fit_labels(substitute(list(object, ...)), length(fits))
   ll <- lapply(fits, stats::logLik)
@@ -352,6 +363,15 @@ check_comparison <- function(f0, f1, what) {
   y <- lapply(1:2, \(i) lapply(stats::setNames(nm = names(seen[[i]])), \(v) plain(graph_data(g[[i]])[[v]])))
   if (!identical(y[[1L]][order(names(y[[1L]]))], y[[2L]][order(names(y[[2L]]))])) {
     graph_stop("The two fits use different data, or the same rows in a different order.", more = "Fit both models to the same rows in the same order.")
+  }
+  # 同名的索引欄要把同樣的列分在一起。只換編號沒關係
+  cols <- lapply(g, \(h) unique(unlist(graph_columns(h))))
+  for (v in intersect(cols[[1L]], cols[[2L]])) {
+    x <- lapply(g, \(h) as.vector(graph_data(h)[[v]]))
+    if (length(x[[1L]]) == 0L || length(x[[2L]]) == 0L) next
+    if (!identical(match(x[[1L]], unique(x[[1L]])), match(x[[2L]], unique(x[[2L]])))) {
+      graph_stop(sprintf("The two fits group the rows in different ways: `%s` is not the same in both.", v), more = "Fit both models to the same rows in the same order.")
+    }
   }
   treated <- lapply(g, graph_treated)
   by <- \(i, do) names(treated[[i]])[treated[[i]] == do]

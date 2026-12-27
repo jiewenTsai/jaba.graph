@@ -304,7 +304,7 @@ graph_default_grid <- function(g, integral = NULL) {
   two <- graph_bifactor(g)
   open <- setdiff(two, names(graph_integrals(g, integral)))
   if (length(open) > 0L) {
-    message(sprintf("%s are integrated on one grid for everybody, because this is a bifactor model: integral = grid().", paste(sprintf("`%s`", two), collapse = " and ")))
+    message(sprintf("%s are integrated on one grid for everybody, because one is inside the other (a bifactor or two-level model): integral = grid().", paste(sprintf("`%s`", two), collapse = " and ")))
     integral <- c(graph_integrals(g, integral), stats::setNames(rep(list(grid()), length(open)), open))
   }
   integral

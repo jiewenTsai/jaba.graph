@@ -12,19 +12,22 @@ rm2 <- jaba_model({
   y ~ bernoulli(logit = a[item] * theta[person] - b[item], observed = TRUE)
 })
 res <- function(g, name, ...) graph_fit_result(structure(list(), class = "fake_fit"), g, graph_method(name, ...))
-for (f in c("logLik", "vcov", "anova", "AIC", "BIC")) registerS3method(f, "fake_fit", function(object, ...) "ran")
+registerS3method("vcov", "fake_fit", function(object, ...) diag(2))
+registerS3method("logLik", "fake_fit", function(object, ...) structure(-60, df = length(graph_with(attr(object, "jaba_graph"), "integrate_out")) + length(attr(object, "jaba_graph")$nodes), class = "logLik"))
 says <- function(e) tryCatch({ suppressMessages(e); "" }, error = conditionMessage)
 g <- jaba_graph(rm1, rd)
 m <- g |> integrate_out(theta)
 
 test_that("a fit with everything in place gives its results", {
   f <- res(m, "ecm", "ml")
-  expect_identical(logLik(f), "ran")
-  expect_identical(vcov(f), "ran")
-  expect_identical(suppressMessages(AIC(f)), "ran")
-  expect_identical(anova(f), "ran")
+  expect_identical(logLik(f), structure(-60, df = 4L, class = "logLik", nobs = 30L))
+  expect_identical(vcov(f), diag(2))
+  expect_identical(suppressMessages(AIC(f)), 128)
+  expect_message(b <- BIC(f), "BIC uses n = 30 (person)", fixed = TRUE)
+  expect_equal(b, 120 + 4 * log(30))
+  expect_error(anova(f), "two or more fits", fixed = TRUE)
   expect_message(AIC(res(m, "ecm", "map")), "does not include the priors")
-  expect_identical(vcov(res(g, "gibbs")), "ran")
+  expect_identical(vcov(res(g, "gibbs")), diag(2))
 })
 
 test_that("no likelihood without a maximum, or after a cut", {
@@ -47,7 +50,9 @@ test_that("no likelihood and no standard errors when values of single persons we
 test_that("fits with different targets or data are not compared", {
   f <- res(m, "ecm", "ml")
   m2 <- jaba_graph(rm2, rd) |> integrate_out(theta)
-  expect_identical(suppressMessages(AIC(f, res(m2, "ecm", "ml"))), "ran")
+  f2 <- res(m2, "ecm", "ml")
+  expect_identical(suppressMessages(AIC(f, f2)), data.frame(df = c(4, 5), AIC = c(128, 130), row.names = c("f", "f2")))
+  expect_equal(anova(f, f2)$Chisq, c(NA, 0))
   expect_match(says(AIC(f, res(m2, "ecm", "map"))), "objective = \"ml\" and the other \"map\"", fixed = TRUE)
   expect_match(says(AIC(f, res(g |> integrate_out(b), "ecm", "ml"))), "was maximised in one fit and integrated out in the other", fixed = TRUE)
   held <- jaba_graph(jaba_model({
@@ -60,4 +65,11 @@ test_that("fits with different targets or data are not compared", {
   d2 <- rd
   d2$y <- rev(rd$y)
   expect_match(says(AIC(f, res(jaba_graph(rm1, d2) |> integrate_out(theta), "ecm", "ml"))), "use different data", fixed = TRUE)
+  # 索引欄：換編號可以，換人不行
+  same <- \(d) says(check_comparison(f, res(jaba_graph(rm1, d) |> integrate_out(theta), "ecm", "ml"), "AIC()"))
+  d2 <- rd
+  d2$person <- max(rd$person) + 1 - rd$person
+  expect_no_error(check_comparison(f, res(jaba_graph(rm1, d2) |> integrate_out(theta), "ecm", "ml"), "AIC()"))
+  d2$person <- rev(sort(rd$person))
+  expect_match(same(d2), "`person` is not the same in both", fixed = TRUE)
 })

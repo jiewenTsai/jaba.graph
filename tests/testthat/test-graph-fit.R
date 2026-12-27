@@ -156,7 +156,7 @@ test_that("a bifactor model is integrated on one grid", {
     y ~ bernoulli(logit = theta[person] + .8 * u[person, block] - b[item], observed = TRUE)
   })
   g <- jaba_graph(m, d) |> integrate_out(theta, u)
-  expect_message(how <- graph_default_grid(g), "because this is a bifactor model: integral = grid()", fixed = TRUE)
+  expect_message(how <- graph_default_grid(g), "because one is inside the other (a bifactor or two-level model): integral = grid()", fixed = TRUE)
   expect_identical(vapply(how, `[[`, "", "name"), c(theta = "grid", u = "grid"))
   expect_silent(graph_default_grid(g, list(theta = quadrature(9), u = quadrature(9))))
   # 兩個每人一個值的變數不是雙因子

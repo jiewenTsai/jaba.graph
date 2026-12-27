@@ -49,7 +49,7 @@ An engine makes its methods with \code{graph_method()} and registers a \code{fit
 \verb{jaba_method_<name>}. \code{graph_marked_model()} gives the model with the integration method of every variable written in.
 }
 \details{
-\code{graph_default_grid()} gives \code{integral} with \code{\link[=grid]{grid()}} for each variable in which the likelihood has a kink, when
-the user did not name a method for it, and says so.
+\code{graph_default_grid()} gives \code{integral} with \code{\link[=grid]{grid()}} for each variable in which the likelihood has a kink, and
+for the variables of a bifactor model, when the user did not name a method for them. It says so.
 }
 \keyword{internal}

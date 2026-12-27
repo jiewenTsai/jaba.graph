@@ -37,8 +37,8 @@ fit.jaba_graph <- function(object, method, ...) {
 #' @param method A method from `graph_method()`.
 #' @param g A graph.
 #' @param default Named list: the integration method of each variable that `integral` does not mention.
-#' @details `graph_default_grid()` gives `integral` with [grid()] for each variable in which the likelihood has a kink, when
-#'   the user did not name a method for it, and says so.
+#' @details `graph_default_grid()` gives `integral` with [grid()] for each variable in which the likelihood has a kink, and
+#'   for the variables of a bifactor model, when the user did not name a method for them. It says so.
 #' @return `graph_method()`: an object of class `jaba_method`. `fit_graph()`: a fit. `graph_marked_model()`: a model.
 #' @export
 #' @keywords internal
@@ -283,7 +283,23 @@ graph_default_grid <- function(g, integral = NULL) {
     message(sprintf("`%s` is integrated on one grid for everybody, because the likelihood has a kink in it: integral = grid().", v))
     integral <- c(graph_integrals(g, integral), stats::setNames(list(grid()), v))
   }
+  two <- graph_bifactor(g)
+  open <- setdiff(two, names(graph_integrals(g, integral)))
+  if (length(open) > 0L) {
+    message(sprintf("%s are integrated on one grid for everybody, because this is a bifactor model: integral = grid().", paste(sprintf("`%s`", two), collapse = " and ")))
+    integral <- c(graph_integrals(g, integral), stats::setNames(rep(list(grid()), length(open)), open))
+  }
   integral
+}
+
+# 雙因子：一個每人一個值的變數，加上每人好幾個、每題只讀其中一個的變數。都要積掉才算
+graph_bifactor <- function(g) {
+  vars <- Filter(\(v) !g$nodes[[v]]$dist %in% c(dsl_discrete, "multi_normal"), graph_with(g, "integrate_out"))
+  if (length(vars) < 2L || length(vars) != length(graph_with(g, "integrate_out"))) return(character())
+  ir <- graph_ir(g)
+  est <- ir_unknown_vars(ir)
+  found <- if (length(vars) == 2L) ir_detect_bifactor(ir, vars, est) else ir_detect_bifactor_multi(ir, vars, est, ir_determ_templates(ir)$templates)
+  if (is.null(found)) character() else vars
 }
 
 # 積掉的連續變數裡，概似對它有轉折的。每人自己的節點在那裡放不準

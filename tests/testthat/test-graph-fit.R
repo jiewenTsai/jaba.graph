@@ -145,3 +145,26 @@ test_that("a likelihood with a kink gets one grid when no method is written", {
   }))
   expect_message(graph_default_grid(absolute), "has a kink", fixed = TRUE)
 })
+
+test_that("a bifactor model is integrated on one grid", {
+  d <- list(N = 20, J = 6, D = 2, person = rep(1:20, 6), item = rep(1:6, each = 20), y = rep(0:1, 60), x = seq(-1, 1, length.out = 20))
+  d$block <- rep(1:2, each = 3)[d$item]
+  m <- jaba_model({
+    b ~ normal(0, 3, dim = J)
+    theta ~ normal(0, 1, dim = N)
+    u ~ normal(0, 1, dim = c(N, D))
+    y ~ bernoulli(logit = theta[person] + .8 * u[person, block] - b[item], observed = TRUE)
+  })
+  g <- jaba_graph(m, d) |> integrate_out(theta, u)
+  expect_message(how <- graph_default_grid(g), "because this is a bifactor model: integral = grid()", fixed = TRUE)
+  expect_identical(vapply(how, `[[`, "", "name"), c(theta = "grid", u = "grid"))
+  expect_silent(graph_default_grid(g, list(theta = quadrature(9), u = quadrature(9))))
+  # 兩個每人一個值的變數不是雙因子
+  two <- jaba_model({
+    b ~ normal(0, 3, dim = J)
+    theta ~ normal(0, 1, dim = N)
+    z ~ normal(0, 1, dim = N)
+    y ~ bernoulli(logit = theta[person] + x[person] * z[person] - b[item], observed = TRUE)
+  })
+  expect_silent(expect_null(graph_default_grid(jaba_graph(two, d) |> integrate_out(theta, z))))
+})

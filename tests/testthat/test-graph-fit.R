@@ -168,3 +168,10 @@ test_that("a bifactor model is integrated on one grid", {
   })
   expect_silent(expect_null(graph_default_grid(jaba_graph(two, d) |> integrate_out(theta, z))))
 })
+
+test_that("a method without a number of nodes leaves it to the engine", {
+  expect_identical(unname(jaba.ir:::graph_mark(quadrature())), list("quadrature"))
+  expect_identical(unname(jaba.ir:::graph_mark(grid())), list("grid"))
+  expect_identical(jaba.ir:::graph_mark(quadrature(21)), list("quadrature", points = 21L))
+  expect_identical(jaba.ir:::graph_mark(grid(3)), list("grid", nodes = c(-7, 0, 7)))
+})

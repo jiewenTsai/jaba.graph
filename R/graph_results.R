@@ -314,8 +314,15 @@ check_converged <- function(f, what) {
   ok <- f$converged %||% if (!is.null(f$convergence)) f$convergence == 0
   if (!isFALSE(ok)) return(invisible())
   m <- method_of(f)
-  rounds <- f$iterations %||% f$iter
+  rounds <- f$iterations
   code <- graph_code(graph_of(f)$actions)
+  # 還沒到上限就停：多跑幾輪沒有用
+  if (m$name == "ecm" && length(rounds) == 1L && rounds < (m$args$max_iter %||% Inf) - 1) {
+    classes <- Filter(\(v) graph_of(f)$nodes[[v]]$dist %in% dsl_discrete, graph_with(graph_of(f), "integrate_out"))
+    graph_stop(sprintf("%s needs a converged fit; this one stopped after %d rounds, and more rounds do not help.", what, as.integer(rounds)),
+      more = if (length(classes) > 0L) "Give `start` with different values for each class: ecm(start = list(...)). The warning of fit() says why it stopped." else
+        "The warning of fit() says why it stopped. Often integral = quadrature(), or another `start`, helps.")
+  }
   graph_stop(sprintf("%s needs a converged fit%s.", what, if (length(rounds) == 1L) sprintf("; this one stopped after %d rounds", as.integer(rounds)) else ""),
     if (m$name == "ecm") sprintf("fit(%s, %s)", code, method_code(m, max_iter = max(5000, 10 * (m$args$max_iter %||% 0)), start = quote(f))) else
       if (m$name == "direct_max") sprintf("fit(%s, %s)", code, method_code(m, start = quote(f))) else

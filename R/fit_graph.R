@@ -375,9 +375,9 @@ graph_kinked <- function(g, vars) {
   intersect(vars, hit)
 }
 
-# 積分方法寫成模型的標記
+# 積分方法寫成模型的標記。x$n 會部分比對到 x$name，所以用 [["n"]]
 graph_mark <- function(x) {
-  Filter(Negate(is.null), switch(x$name, quadrature = list("quadrature", points = x$n), grid = list("grid", nodes = x$nodes %||% if (!is.null(x$n)) seq(-7, 7, length.out = x$n)), list(x$name)))
+  Filter(Negate(is.null), switch(x$name, quadrature = list("quadrature", points = x[["n"]]), grid = list("grid", nodes = x$nodes %||% if (!is.null(x[["n"]])) seq(-7, 7, length.out = x[["n"]])), list(x$name)))
 }
 
 # integral = 寫一個方法時給唯一的連續變數，寫清單時照名稱

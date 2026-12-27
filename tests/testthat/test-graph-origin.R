@@ -240,3 +240,40 @@ test_that("condition_out() stops when the difficulties can move together", {
   for (v in c("person", "item", "y", "score")) apart[[v]] <- apart[[v]][use]
   expect_match(condition(one, apart), "leaves the origin of `b` free", fixed = TRUE)
 })
+
+test_that("a check that cannot finish warns and does not stop the model", {
+  d <- list(N = 6, J = 4, person = rep(1:6, 4), item = rep(1:4, each = 6), y = rep(0:1, 12))
+  for (k in 1:3) {
+    d[[paste0("a", k)]] <- as.numeric(d$item == k)
+    d[[paste0("c", k)]] <- as.numeric(d$item == k + 1)
+  }
+  m <- jaba_model({
+    l1 ~ lognormal(-0.3, 0.4, dim = J)
+    l2 ~ lognormal(-0.3, 0.4, dim = J)
+    u12 ~ beta(2, 2)
+    u13 ~ beta(2, 2)
+    u23 ~ beta(2, 2)
+    z1 ~ normal(0, 1, dim = N)
+    z2 ~ normal(0, 1, dim = N)
+    z3 ~ normal(0, 1, dim = N)
+    r12 <- 2 * u12 - 1
+    r13 <- 2 * u13 - 1
+    p23 <- 2 * u23 - 1
+    y ~ bernoulli(probit = (l1[item] * a1 + l2[item] * c1) * z1[person] +
+      (l1[item] * a2 + l2[item] * c2) * (r12 * z1[person] + sqrt(1 - r12^2) * z2[person]) +
+      (l1[item] * a3 + l2[item] * c3) * (r13 * z1[person] + p23 * sqrt(1 - r13^2) * z2[person] + sqrt((1 - r13^2) * (1 - p23^2)) * z3[person]), observed = TRUE)
+  })
+  g <- jaba_graph(m, d) |> integrate_out(z1, z2, z3)
+  expect_no_error(x <- graph_origin(g))
+  expect_true(x$status %in% c("not read", "not fixed", "fixed"))
+  local_mocked_bindings(origin_describe = \(...) origin_unread("the expression has too many terms"))
+  loose <- jaba_model({
+    mu ~ normal(0, 5)
+    b ~ normal(0, 5, dim = J)
+    z1 ~ normal(mu, 1, dim = N)
+    y ~ bernoulli(logit = z1[person] - b[item], observed = TRUE)
+  })
+  g <- jaba_graph(loose, d) |> integrate_out(z1)
+  expect_identical(graph_origin(g)$status, "not read")
+  expect_warning(graph_check_origin(g, list(name = "ecm"), "g"), "Origin not checked: the line for `y`", fixed = TRUE)
+})

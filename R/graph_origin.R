@@ -12,7 +12,19 @@
 #   moves：會一起動的參數（node、element、change）。kind："level"、"scale"、"trade"（只有參數在動）、"centring"（置中寫在式子裡）
 #   latent：跟著動的積掉的變數。fix：定住的一種寫法（模型的行）。line：讀不懂的那一行。note：自己置中的變數
 graph_origin <- function(g) {
-  o <- origin_of_graph(g)
+  o <- NULL
+  # 檢查自己算不完（式子太長）時是「讀不懂」，不擋使用者的模型
+  tryCatch({
+    o <- origin_of_graph(g)
+    origin_answer(g, o)
+  }, error = \(e) {
+    seen <- Filter(\(x) isTRUE(x$observed), g$nodes)
+    line <- if (length(o$unread) > 0L) o$unread[[1L]] else list(node = seen[[1L]]$vars[1L], why = conditionMessage(e))
+    list(status = "not read", latent = graph_with(g, "integrate_out"), line = line)
+  })
+}
+
+origin_answer <- function(g, o) {
   moved <- lapply(origin_free(o), \(f) origin_describe(o, f))
   centred <- lapply(moved, \(m) origin_centring(g, o, m))
   note <- unlist(centred)

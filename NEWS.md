@@ -15,6 +15,8 @@
 - `simulate(fit)` draws new data sets, in the same way for every engine.
 - `predict(fit)` gives the expected value of every answer, and `predict(fit, type = "theta")` the posterior mean and SD of a
   variable. It works after `ecm()` and `gibbs()`. `reliability(fit)` is computed from them.
+- `person_fit(fit)` compares the answers of each person with answers simulated from the model, for each observed variable
+  (binary, ordered or unordered categories, normal, lognormal). The derivatives come from the formula of the model.
 
 # jaba.ir 0.7.1
 

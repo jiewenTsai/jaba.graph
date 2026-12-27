@@ -27,18 +27,7 @@ reliability.jaba_graph_fit <- function(object, by = NULL, ...) {
   sim_check(object, "reliability()")
   cols <- graph_columns(g)
   removed <- graph_with(g, "integrate_out")
-  index <- unique(unlist(cols))
-  if (is.null(by)) {
-    held <- Filter(length, cols[removed])
-    by <- if (length(held) > 0L) Reduce(intersect, held)
-    if (length(by) != 1L) {
-      why <- if (length(removed) == 0L) "nothing was integrated out" else if (length(removed) == 1L) sprintf("`%s` was integrated out over several indexes", removed) else
-        sprintf("%s were integrated out over different indexes", paste(sprintf("`%s`", removed), collapse = " and "))
-      graph_stop(sprintf("reliability() cannot tell which index is the person: %s.", why), sprintf("reliability(f, by = \"%s\")", index))
-    }
-  } else if (!is.character(by) || length(by) != 1L || !by %in% index) {
-    stop(sprintf("reliability(): `by` must be an index of the model: %s", paste(index, collapse = ", ")), call. = FALSE)
-  }
+  by <- graph_unit(g, by, "reliability")
   from <- if (fit_maximises(object)) removed else graph_unknown(g)
   vars <- Filter(\(v) by %in% cols[[v]] && !g$nodes[[v]]$dist %in% dsl_discrete, from)
   if (length(vars) == 0L) stop(sprintf("reliability(): no variable has one value for each %s", by), call. = FALSE)

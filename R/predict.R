@@ -126,6 +126,16 @@ predict_names <- function(ir, v, n) {
 # worlds$unit：每個積掉的變數，每個元素是權重的第幾列
 predict_weight <- function(ir, v, worlds) {
   if (is.null(worlds$weight)) return(rep(1 / worlds$n, worlds$n))
+  at <- fit_who(ir, v, worlds)
+  out <- worlds$weight[at, , drop = FALSE]
+  # 和積掉的變數無關：每一組都相同
+  out[is.na(at), ] <- 0
+  out[is.na(at), 1L] <- 1
+  out
+}
+
+# 變數 v 的每個元素屬於權重的第幾列。和積掉的變數無關時是 NA
+fit_who <- function(ir, v, worlds) {
   who <- rep(NA_integer_, ir_n_rows(ir))
   for (u in names(worlds$unit)) who[ir$def[[u]]] <- worlds$unit[[u]]
   own <- ir$def[[v]]
@@ -143,12 +153,7 @@ predict_weight <- function(ir, v, worlds) {
     up <- c(own, ir_ancestors(ir, own))
     if (any(link$to[both] %in% up)) stop(sprintf("predict(): a value of `%s` depends on several units that were integrated out one by one. Use gibbs()", v), call. = FALSE)
   }
-  at <- who[own]
-  out <- worlds$weight[at, , drop = FALSE]
-  # 和積掉的變數無關：每一組都相同
-  out[is.na(at), ] <- 0
-  out[is.na(at), 1L] <- 1
-  out
+  who[own]
 }
 
 # 節點 v 的第幾軸用索引欄 col 讀。沒有直接用它讀時是 integer(0)

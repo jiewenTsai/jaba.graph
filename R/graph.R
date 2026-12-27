@@ -134,9 +134,16 @@ graph_ir <- function(g) {
     data[names(tr$data)] <- tr$data
     data[names(tr$constants)] <- tr$constants
     g$cache$translated <- tr
+    g$cache$data <- data
     g$cache$ir <- ir_compile(tr$code, data)
   }
   g$cache$ir
+}
+
+# 引擎看到的資料：座標的名稱已經換成編號
+graph_data <- function(g) {
+  graph_ir(g)
+  g$cache$data
 }
 
 # 節點後面的說明：幾個值、觀察到沒有、怎麼處理

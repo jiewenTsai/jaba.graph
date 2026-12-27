@@ -156,3 +156,44 @@ test_that("variables of the same person, and discrete ones", {
   })
   expect_equal(listed(higher, d, "al"), "g")
 })
+
+test_that("plates, factors and groups come from the index columns", {
+  d <- full(r1 = rep(1:3, 40), r2 = rep(c(2, 3, 1), 40), R = 3, time = rep(0:1, 60))
+  set.seed(1)
+  shuffle <- sample(120)
+  for (v in c("y", "person", "item", "r1", "r2", "time")) d[[v]] <- d[[v]][shuffle]
+  m <- jaba_model({
+    a ~ lognormal(0, .5, dim = J)
+    b ~ normal(0, 2, dim = J)
+    r ~ normal(0, 1, dim = R)
+    g1 ~ normal(0, 1)
+    theta ~ normal(0, 1, dim = N)
+    eta <- a[item] * theta[person] - b[item]
+    y ~ bernoulli(logit = eta - (r[r1] + r[r2]) / 2 + g1 * time, observed = TRUE)
+  })
+  g <- jaba_graph(m, d)
+  p <- graph_plates(g)
+  expect_equal(p$column, c("item", "person", "r1", "r2"))
+  expect_equal(p$plate, c("item", "person", "r1", "r1"))
+  expect_equal(p$size, c(6L, 20L, 3L, 3L))
+  f <- graph_factors(g)$y
+  expect_equal(f$rows, 120)
+  expect_setequal(f$index, c("item", "person", "r1", "r2"))
+  expect_equal(f$data, "time")
+  expect_setequal(f$unknown, c("a", "b", "r", "g1", "theta"))
+  by <- graph_groups(g, "person")
+  expect_equal(d$person[by$order], rep(1:20, diff(by$start)))
+  expect_false(is.unsorted(by$order[by$start[3]:(by$start[4] - 1)]))
+  expect_error(graph_groups(g, "time"), "not an index column")
+  expect_equal(graph_groups_of(6L, c(1, 3, 6), c(2, 4, 3)), c(1L, 1L, 3L, 3L, 5L, 3L))
+})
+
+test_that("labels from `coords` group as their numbers", {
+  d <- list(y = c(1, 0, 1, 0), person = c("ann", "bob", "bob", "ann"))
+  m <- jaba_model({
+    theta ~ normal(0, 1, dim = "who")
+    y ~ bernoulli(logit = theta[person], observed = TRUE)
+  })
+  g <- jaba_graph(m, d, coords = list(who = c("ann", "bob")))
+  expect_equal(graph_groups(g, "person"), list(order = c(1L, 4L, 2L, 3L), start = c(1L, 3L, 5L)))
+})

@@ -1,0 +1,242 @@
+# 原點和尺度有沒有定住：只從圖讀
+odata <- function(N = 40, J = 6) {
+  d <- c(list(N = N, J = J), as.list(expand.grid(person = seq_len(N), item = seq_len(J))))
+  d$y <- rep(0:1, length.out = N * J)
+  d$score <- rep(1:3, length.out = N * J)
+  d$x <- sin(seq_len(N))
+  d$group <- rep(1:2, length.out = N)
+  d$q1 <- rep(0:1, length.out = J)
+  d$q2 <- cos(seq_len(J))
+  d$one <- replace(rep(NA_real_, J), 1, 0)
+  d
+}
+# b 有自己的平均時，b 也積掉
+ograph <- function(model, data = odata()) {
+  g <- jaba_graph(model, data)
+  if ("mb" %in% names(g$nodes)) g |> integrate_out(theta, b) else g |> integrate_out(theta)
+}
+origin <- function(model, data = odata()) graph_origin(ograph(model, data))
+ml <- function(model, data = odata()) fit(ograph(model, data), graph_method("ecm", "ml"))
+says <- function(e) tryCatch({ e; "" }, error = conditionMessage)
+registerS3method("fit_graph", "jaba_method_ecm", function(method, g) graph_marked_model(g, method$integral), envir = asNamespace("jaba.ir"))
+# 照印出來的寫法改模型
+repaired <- function(model, fix) {
+  for (line in lapply(fix, str2lang)) {
+    at <- which(vapply(as.list(model$expr)[-1L], \(s) identical(s[[2L]], line[[2L]]), NA)) + 1L
+    model$expr[[at]] <- line
+  }
+  model
+}
+
+fixed <- list(
+  rasch = jaba_model({
+    s ~ half_normal(1)
+    b ~ normal(0, 3, dim = J)
+    theta ~ normal(0, s, dim = N)
+    y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
+  }),
+  two_pl = jaba_model({
+    a ~ lognormal(0, 1, dim = J)
+    b ~ normal(0, 3, dim = J)
+    theta ~ normal(0, 1, dim = N)
+    y ~ bernoulli(logit = a[item] * (theta[person] - b[item]), observed = TRUE)
+  }),
+  covariate = jaba_model({
+    be ~ normal(0, 1)
+    s ~ half_normal(1)
+    b ~ normal(0, 3, dim = J)
+    theta ~ normal(be * x, s, dim = N)
+    y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
+  }),
+  one_item = jaba_model({
+    m ~ normal(0, 1)
+    b ~ normal(0, 3, dim = J) |> fix(one)
+    theta ~ normal(m, 1, dim = N)
+    y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
+  }),
+  moderated = jaba_model({
+    s1 ~ normal(0, 1)
+    a ~ lognormal(0, 1, dim = J)
+    b ~ normal(0, 3, dim = J)
+    theta ~ normal(0, exp(s1 * x), dim = N)
+    y ~ bernoulli(logit = a[item] * (theta[person] - b[item]), observed = TRUE)
+  }),
+  lltm = jaba_model({
+    m ~ normal(0, 1)
+    h ~ normal(0, 1, dim = 2)
+    theta ~ normal(m, 1, dim = N)
+    y ~ bernoulli(logit = theta[person] - h[1] * q1[item] - h[2] * q2[item], observed = TRUE)
+  }),
+  graded = jaba_model({
+    kap ~ normal(0, 3, dim = c(J, 2)) |> ordered()
+    theta ~ normal(0, 1, dim = N)
+    score ~ ordered_logistic(theta[person], kap[item, ], observed = TRUE)
+  })
+)
+
+free <- list(
+  intercept = jaba_model({
+    mu ~ normal(0, 1)
+    mb ~ normal(0, 1)
+    b ~ normal(mb, 1, dim = J)
+    theta ~ normal(0, 1, dim = N)
+    y ~ bernoulli(logit = mu + theta[person] - b[item], observed = TRUE)
+  }),
+  named_line = jaba_model({
+    mu ~ normal(0, 1)
+    b ~ normal(0, 1, dim = J)
+    theta ~ normal(0, 1, dim = N)
+    eta <- mu + theta[person] - b[item]
+    y ~ bernoulli(logit = eta, observed = TRUE)
+  }),
+  two_pl = jaba_model({
+    m ~ normal(0, 1)
+    s ~ half_normal(1)
+    a ~ lognormal(0, 1, dim = J)
+    b ~ normal(0, 3, dim = J)
+    theta ~ normal(m, s, dim = N)
+    y ~ bernoulli(logit = a[item] * (theta[person] - b[item]), observed = TRUE)
+  }),
+  two_pl_line = jaba_model({
+    m ~ normal(0, 1)
+    s ~ half_normal(1)
+    a ~ lognormal(0, 1, dim = J)
+    b ~ normal(0, 3, dim = J)
+    theta ~ normal(m, s, dim = N)
+    eta <- a[item] * (theta[person] - b[item])
+    y ~ bernoulli(logit = eta, observed = TRUE)
+  }),
+  groups = jaba_model({
+    m ~ normal(0, 1, dim = 2)
+    b ~ normal(0, 3, dim = J)
+    theta ~ normal(m[group], 1, dim = N)
+    y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
+  }),
+  moderated = jaba_model({
+    s0 ~ normal(0, 1)
+    s1 ~ normal(0, 1)
+    a ~ lognormal(0, 1, dim = J)
+    b ~ normal(0, 3, dim = J)
+    theta ~ normal(0, exp(s0 + s1 * x), dim = N)
+    y ~ bernoulli(logit = a[item] * (theta[person] - b[item]), observed = TRUE)
+  }),
+  # m 在每一行都抵銷，還是沒有定住
+  cancels = jaba_model({
+    m ~ normal(0, 1)
+    b ~ normal(0, 3, dim = J)
+    theta ~ normal(m, 1, dim = N)
+    y ~ bernoulli(logit = theta[person] - mean(theta) - b[item], observed = TRUE)
+  })
+)
+
+test_that("a model whose origin and scale are fixed is fitted", {
+  for (n in names(fixed)) {
+    expect_identical(origin(fixed[[n]])$status, "fixed", info = n)
+    expect_no_error(expect_no_warning(suppressMessages(ml(fixed[[n]]))))
+  }
+})
+
+test_that("a model with a free origin or scale stops, and the printed line fixes it", {
+  for (n in names(free)) {
+    r <- origin(free[[n]])
+    expect_identical(r$status, "not fixed", info = n)
+    expect_match(says(suppressMessages(ml(free[[n]]))), "not fixed", fixed = TRUE, info = n)
+    expect_identical(origin(repaired(free[[n]], r$fix))$status, "fixed", info = n)
+  }
+})
+
+test_that("the message names what moves and one way to fix it", {
+  msg <- says(suppressMessages(ml(free$two_pl)))
+  expect_match(msg, "the level of `theta`", fixed = TRUE)
+  expect_match(msg, "m <- 0", fixed = TRUE)
+  expect_match(msg, "s <- 1", fixed = TRUE)
+  expect_match(msg, "ecm(objective = \"map\")", fixed = TRUE)
+  expect_identical(origin(free$moderated)$kind, "scale")
+  # "map" 有先驗，不檢查
+  expect_no_error(suppressMessages(fit(jaba_graph(free$two_pl, odata()) |> integrate_out(theta), graph_method("ecm", "map"))))
+})
+
+test_that("centring on its own line runs, centring inside a line stops", {
+  named <- jaba_model({
+    m ~ normal(0, 1)
+    b0 ~ normal(0, 3, dim = J)
+    b <- b0 - mean(b0)
+    theta ~ normal(m, 1, dim = N)
+    y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
+  })
+  expect_message(suppressMessages(ml(named), classes = "none"), "`b0` is not fixed, only `b` is", fixed = TRUE)
+  inside <- jaba_model({
+    m ~ normal(0, 1)
+    b ~ normal(0, 3, dim = J)
+    theta ~ normal(m, 1, dim = N)
+    y ~ bernoulli(logit = theta[person] - (b[item] - mean(b)), observed = TRUE)
+  })
+  expect_match(says(suppressMessages(ml(inside))), "write the centring on its own line", fixed = TRUE)
+})
+
+test_that("a line that cannot be read gives a warning and the fit goes on", {
+  mixed <- jaba_model({
+    b ~ normal(0, 3, dim = J)
+    theta ~ normal(0, 1, dim = N)
+    y ~ mixture(c(0.1, 0.9), bernoulli(p = 0.5), bernoulli(logit = theta[person] - b[item]), observed = TRUE)
+  })
+  expect_identical(origin(mixed)$status, "not read")
+  expect_warning(suppressMessages(ml(mixed)), "Origin not checked: the line for `y` cannot be read", fixed = TRUE)
+})
+
+test_that("BUGS code with loops is read the same way", {
+  code <- \(m) bquote({
+    for (r in 1:n) { y[r] ~ dbern(ilogit(theta[person[r]] - b[item[r]])) }
+    for (p in 1:N) { theta[p] ~ dnorm(.(m), 1) }
+    for (j in 1:J) { b[j] ~ dnorm(0, 0.1) }
+    m ~ dnorm(0, 1)
+  })
+  d <- odata()
+  d <- c(d[c("N", "J", "person", "item", "y")], n = length(d$y))
+  loose <- \(m) length(origin_free(origin_solve(ir_compile(code(m), d), "theta")))
+  expect_identical(loose(quote(m)), 1L)
+  expect_identical(loose(0), 0L)
+})
+
+test_that("many rows with a covariate are checked together", {
+  d <- odata(5000, 20)
+  g <- jaba_graph(fixed$covariate, d) |> integrate_out(theta)
+  graph_ir(g)
+  expect_lt(system.time(r <- graph_origin(g))[["elapsed"]], 5)
+  expect_identical(r$status, "fixed")
+})
+
+test_that("condition_out() stops when the difficulties can move together", {
+  condition <- function(model, data = odata()) says(condition_out(jaba_graph(model, data), theta))
+  one <- jaba_model({
+    b ~ normal(0, 3, dim = J) |> fix(one)
+    theta ~ normal(0, 1, dim = N)
+    y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
+  })
+  none <- jaba_model({
+    b ~ normal(0, 3, dim = J)
+    theta ~ normal(0, 1, dim = N)
+    y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
+  })
+  lltm <- jaba_model({
+    h ~ normal(0, 1, dim = 2)
+    theta ~ normal(0, 1, dim = N)
+    y ~ bernoulli(logit = theta[person] - h[1] * q1[item] - h[2] * q2[item], observed = TRUE)
+  })
+  groups <- jaba_model({
+    b ~ normal(0, 3, dim = c(J, 2)) |> fix(which_b)
+    theta ~ normal(0, 1, dim = N)
+    y ~ bernoulli(logit = theta[person] - b[item, group[person]], observed = TRUE)
+  })
+  expect_identical(condition(one), "")
+  expect_identical(condition(lltm), "")
+  expect_match(condition(none), "condition_out(theta) leaves the origin of `b` free", fixed = TRUE)
+  first <- odata()$one
+  expect_match(condition(groups, c(odata(), list(which_b = cbind(first, NA)))), "leaves the origin of `b` free", fixed = TRUE)
+  expect_identical(condition(groups, c(odata(), list(which_b = cbind(first, first)))), "")
+  # 兩批人沒有共同的題目，一題不夠
+  apart <- odata()
+  use <- (apart$item <= 3) == (apart$person <= 20)
+  for (v in c("person", "item", "y", "score")) apart[[v]] <- apart[[v]][use]
+  expect_match(condition(one, apart), "leaves the origin of `b` free", fixed = TRUE)
+})

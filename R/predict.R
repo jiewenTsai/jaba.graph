@@ -284,4 +284,10 @@ fit_worlds <- function(f) UseMethod("fit_worlds")
 fit_worlds.jaba_graph_fit <- function(f) NextMethod()
 
 #' @exportS3Method
-fit_worlds.default <- function(f) stop(sprintf("predict() is not available for %s() yet", method_of(f)$name), call. = FALSE)
+fit_worlds.default <- function(f) {
+  g <- graph_of(f)
+  m <- method_of(f)
+  graph_stop(sprintf("predict(), person_fit() and reliability() are not available after %s() yet.", m$name),
+    if (fit_maximises(f)) sprintf("fit(%s, ecm(%s))", graph_code(g$actions), if (identical(m$objective, "ml")) "objective = \"ml\"" else "") else
+      sprintf("fit(%s, gibbs())", graph_code(g$actions)))
+}

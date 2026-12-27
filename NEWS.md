@@ -17,6 +17,12 @@
   variable. It works after `ecm()` and `gibbs()`. `reliability(fit)` is computed from them.
 - `person_fit(fit)` compares the answers of each person with answers simulated from the model, for each observed variable
   (binary, ordered or unordered categories, normal, lognormal). The derivatives come from the formula of the model.
+- `nobs()`, `BIC()` and `anova()` of a fit use one rule for every engine: the number of independent units with data. For persons
+  crossed with items, both integrated out, it is the largest number of units of one variable. `BIC()` prints it.
+- Crossed variables (persons and items both integrated out) use `laplace()` by default, and `fit()` says so.
+- `vcov()`, `confint()`, `logLik()` and what is computed from them stop when the fit did not converge.
+- Cutpoints of `ordered_logistic()` and `ordered_probit()` that are only data must increase in every row that is used. This was
+  not checked, and the likelihood was wrong.
 
 # jaba.ir 0.7.1
 

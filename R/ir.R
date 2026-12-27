@@ -42,6 +42,7 @@ ir_compile <- function(code, data = list(), inits = list()) {
   ir_check_defined(ir, inits)
   # 讀取剛由同一個函數從宣告算出來，不必再算一次來比
   ir_check_graph(ir, reads = FALSE)
+  ir_check_data_cuts(ir, env, targets)
   ir <- ir_fill_held(ir)
   ir$held <- ir_find_held(ir)
   ir_graph_checked(ir)
@@ -50,6 +51,28 @@ ir_compile <- function(code, data = list(), inits = list()) {
 
 # 內部舊名相容別名
 bugs_ir <- ir_compile
+
+# 序位反應的切點全部是資料時，逐列看值是不是遞增。不遞增的話有的類別機率是負的，概似會變成 0 或 NaN
+ir_check_data_cuts <- function(ir, env, targets) {
+  for (k in seq_along(ir$decls)) {
+    d <- ir$decls[[k]]
+    if (!isTRUE(d$dist %in% c("dordlogit", "dordprobit"))) next
+    cut <- ir_dist_args(d)$cut
+    if (length(intersect(all.vars(cut), targets)) > 0L) next
+    grid <- as.data.frame(d$grid)
+    e <- list2env(list(), parent = list2env(as.list(env, all.names = TRUE), parent = ir_fun_env()))
+    bad <- vapply(seq_len(nrow(grid)), \(i) {
+      x <- tryCatch(as.numeric(eval(cut, grid[i, , drop = FALSE], e)), error = \(err) NULL)
+      length(x) > 1L && !anyNA(x) && any(diff(x) <= 0)
+    }, NA)
+    if (any(bad)) {
+      i <- which(bad)[1L]
+      x <- as.numeric(eval(cut, grid[i, , drop = FALSE], e))
+      stop(sprintf("jaba_model: the cutpoints of `%s` must increase, but in row %d they are %s", d$target, i, paste(format(x, trim = TRUE), collapse = ", ")),
+        call. = FALSE)
+    }
+  }
+}
 
 # 一筆宣告。env：資料與常數（求索引用）；targets：所有宣告的左邊變數（它們當索引時是動態索引）
 ir_decl <- function(id, type, lhs, rhs, dist, truncated, code, grid, env, targets) {

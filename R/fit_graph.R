@@ -23,7 +23,7 @@ fit.jaba_graph <- function(object, method, ...) {
   if (...length() > 0L) stop(sprintf("fit(): the settings go inside the method: fit(g, %s(...))", method$name), call. = FALSE)
   name <- substitute(object)
   graph_check_fit(object, method, if (is.name(name) && !identical(name, quote(.))) as.character(name) else graph_code(object$actions))
-  graph_fit_result(fit_graph(method, object), object, method)
+  graph_fit_result(fit_graph(graph_default_crossed(object, method), object), object, method)
 }
 
 #' For packages that fit graphs
@@ -287,7 +287,10 @@ graph_marked_model <- function(g, integral = NULL, default = list()) {
     default[[v]] %||% if (g$nodes[[v]]$dist %in% dsl_discrete) "enumerate" else "quadrature"
   })
   spec <- Filter(Negate(is.null), spec)
-  if (length(spec) == 0L) g$model else do.call(dsl_set_inference, c(list(g$model), spec))
+  model <- if (length(spec) == 0L) g$model else do.call(dsl_set_inference, c(list(g$model), spec))
+  # 引擎只積掉圖上寫的變數，其他的不能自己決定
+  attr(model, "integrated") <- out
+  model
 }
 
 #' @rdname graph_method
@@ -305,6 +308,43 @@ graph_default_grid <- function(g, integral = NULL) {
     integral <- c(graph_integrals(g, integral), stats::setNames(rep(list(grid()), length(open)), open))
   }
   integral
+}
+
+# 交叉的隨機效果（人和題目都積掉）：每個人都和每一題相連，只有 laplace() 能一起積掉
+graph_default_crossed <- function(g, method) {
+  if (!method$name %in% c("ecm", "direct_max", "elgm")) return(method)
+  v <- graph_crossed(g)
+  if (length(v) == 0L) return(method)
+  how <- graph_integrals(g, method$integral)
+  other <- names(Filter(\(x) x$name != "laplace", how))
+  each <- paste(sprintf("%s = laplace()", v), collapse = ", ")
+  if (length(intersect(other, v)) > 0L) {
+    graph_stop(sprintf("%s are crossed, so nodes for each unit do not work: only laplace() can integrate them out together.", paste0("`", v, "`", collapse = " and ")),
+      c(sprintf("fit(%s, %s(%sintegral = list(%s)))", graph_code(g$actions), method$name, if (identical(method$objective, "ml")) "objective = \"ml\", " else "", each),
+        sprintf("fit(%s, gibbs())", graph_code(Filter(\(a) !a$do %in% c("integrate_out", "profile_out"), g$actions)))))
+  }
+  open <- setdiff(v, names(how))
+  if (length(open) > 0L) {
+    message(sprintf("%s are integrated with laplace(), because they are crossed: integral = list(%s).", paste0("`", v, "`", collapse = " and "), each))
+    method$integral <- c(how, stats::setNames(rep(list(laplace()), length(open)), open))
+  }
+  method
+}
+
+# 積掉的連續變數裡，互相交叉的：一個人對到好幾題，一題也對到好幾個人
+graph_crossed <- function(g) {
+  vars <- Filter(\(v) !g$nodes[[v]]$dist %in% dsl_discrete && is.null(g$nodes[[v]]$mark), graph_with(g, "integrate_out"))
+  if (length(vars) < 2L) return(character())
+  ir <- graph_ir(g)
+  row <- which(ir$row_obs & ir$row_stoch)
+  unit <- lapply(stats::setNames(nm = vars), \(v) ir_unit_labels(ir, v)$unit_gid[row])
+  many <- \(a, b) {
+    p <- unique(cbind(a, b)[!is.na(a) & !is.na(b), , drop = FALSE])
+    anyDuplicated(p[, 1L]) > 0L && anyDuplicated(p[, 2L]) > 0L
+  }
+  hit <- vapply(vars, \(v) any(vapply(setdiff(vars, v), \(w) many(unit[[v]], unit[[w]]), NA)), NA)
+  # 有一對交叉時，全部都相連
+  if (any(hit)) vars else character()
 }
 
 # 雙因子：一個每人一個值的變數，加上每人好幾個、每題只讀其中一個的變數。都要積掉才算
@@ -337,7 +377,7 @@ graph_kinked <- function(g, vars) {
 
 # 積分方法寫成模型的標記
 graph_mark <- function(x) {
-  Filter(Negate(is.null), switch(x$name, quadrature = list("quadrature", points = x$n), grid = list("grid", nodes = x$nodes), list(x$name)))
+  Filter(Negate(is.null), switch(x$name, quadrature = list("quadrature", points = x$n), grid = list("grid", nodes = x$nodes %||% if (!is.null(x$n)) seq(-7, 7, length.out = x$n)), list(x$name)))
 }
 
 # integral = 寫一個方法時給唯一的連續變數，寫清單時照名稱
@@ -363,7 +403,7 @@ graph_integral <- function(integral, vars) {
 #' `quadrature()` places the nodes around the posterior of each person. `grid()` uses the same nodes for all persons: more
 #' nodes are needed, but it also works for a posterior with two peaks or a likelihood with a kink. `laplace()` uses the mode
 #' and the curvature there.
-#' @param n Number of nodes.
+#' @param n Number of nodes. For `grid()` in `direct_max()` and `elgm()` they are spread evenly from -7 to 7.
 #' @param nodes Positions of the nodes, the same for all persons.
 #' @return An object of class `jaba_integral`.
 #' @name integrals

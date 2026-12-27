@@ -14,7 +14,7 @@ grid(n = NULL, nodes = NULL)
 laplace()
 }
 \arguments{
-\item{n}{Number of nodes.}
+\item{n}{Number of nodes. For \code{grid()} in \code{direct_max()} and \code{elgm()} they are spread evenly from -7 to 7.}
 
 \item{nodes}{Positions of the nodes, the same for all persons.}
 }

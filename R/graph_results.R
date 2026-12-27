@@ -139,6 +139,7 @@ check_likelihood <- function(f, what, ml_only = FALSE) {
   }
   if (!fit_maximises(f)) result_stop(sprintf("%s needs a maximum, and %s() does not give one.", what, method$name), refit_lines(g, method), wrap)
   check_overfit(f, what)
+  check_converged(f, what)
   if (ml_only && method$objective != "ml") {
     runs <- grep("objective = \"ml\"", refit_lines(g, method, "ml", drop = character()), value = TRUE, fixed = TRUE)
     result_stop(sprintf("%s needs the maximum of the likelihood; the fit is a posterior mode.", what), runs, wrap)
@@ -150,7 +151,53 @@ check_likelihood <- function(f, what, ml_only = FALSE) {
 #' @export
 logLik.jaba_graph_fit <- function(object, ...) {
   check_likelihood(object, "logLik()")
-  NextMethod()
+  out <- NextMethod()
+  attr(out, "nobs") <- stats::nobs(object)
+  out
+}
+
+#' @rdname graph_results
+#' @details `nobs()`, `BIC()` and `anova()` use the number of independent units with data, such as persons. When a variable
+#'   links all of them (persons and items both integrated out), they use the largest number of units of one integrated
+#'   variable. Without integrated variables it is the number of observed values. `BIC()` prints the number. For several fits
+#'   it is the smallest one, so that all use the same.
+#' @export
+nobs.jaba_graph_fit <- function(object, ...) graph_nobs(graph_of(object))$n
+
+# 有資料的獨立單位有幾個，和那是哪一欄
+graph_nobs <- function(g) {
+  ir <- graph_ir(g)
+  dist <- vapply(ir$decls, `[[`, "", "dist")[ir$row_decl]
+  row <- which(ir$row_obs & ir$row_stoch)
+  # 設限的那一行只是 y 的另一種寫法，y 觀察到時不另外算
+  cens <- row[dist[row] %in% "dinterval"]
+  if (length(cens) > 0L) {
+    seen <- vapply(cens, \(k) any(ir$row_obs[setdiff(ir_neighbours(ir, k, "up"), k)]), NA)
+    row <- setdiff(row, cens[seen])
+  }
+  rows <- list(n = length(row), what = "observed values")
+  out <- graph_with(g, c("integrate_out", "condition_out"))
+  if (length(out) == 0L) return(rows)
+  whole <- vapply(out, \(v) g$nodes[[v]]$dist %in% dsl_discrete, NA)
+  count <- function(k) {
+    gid <- ir_unit_labels(ir, out[k & !whole], out[k & whole])$unit_gid[row]
+    c(length(unique(gid[!is.na(gid)])), sum(is.na(gid)))
+  }
+  cols <- graph_columns(g)
+  name <- \(j) if (length(cols[[out[j]]]) == 1L) cols[[out[j]]] else sprintf("units of `%s`", out[j])
+  all <- count(rep(TRUE, length(out)))
+  each <- vapply(seq_along(out), \(j) count(seq_along(out) == j)[1L], 1)
+  if (all[1L] > 1L) {
+    same <- which(each == all[1L])
+    return(list(n = as.integer(sum(all)), what = if (all[2L] > 0L || length(same) == 0L) "independent units" else name(same[1L])))
+  }
+  if (max(each) > 1) list(n = as.integer(max(each)), what = name(which.max(each))) else rows
+}
+
+# 好幾個模型用同一個 n 才能比：沒有積掉變數的那個會數成列數
+common_nobs <- function(fits) {
+  n <- lapply(fits, \(f) graph_nobs(graph_of(f)))
+  n[[which.min(vapply(n, `[[`, 1L, "n"))]]
 }
 
 #' @rdname graph_results
@@ -164,7 +211,20 @@ AIC.jaba_graph_fit <- function(object, ..., k = 2) {
 #' @export
 BIC.jaba_graph_fit <- function(object, ...) {
   check_information(object, ..., what = "BIC()")
-  NextMethod()
+  fits <- list(object, ...)
+  if (!all(vapply(fits, inherits, NA, "jaba_graph_fit"))) stop("BIC(): every fit must come from fit() of a graph", call. = FALSE)
+  n <- common_nobs(fits)
+  message(sprintf("BIC uses n = %d (%s).", n$n, n$what))
+  ll <- lapply(fits, stats::logLik)
+  df <- vapply(ll, \(l) as.numeric(attr(l, "df")), 1)
+  value <- -2 * vapply(ll, as.numeric, 1) + log(n$n) * df
+  if (length(fits) == 1L) return(value)
+  data.frame(df = df, BIC = value, row.names = fit_labels(substitute(list(object, ...)), length(fits)))
+}
+
+fit_labels <- function(call, n) {
+  shown <- as.list(call)[-1L]
+  make.unique(vapply(seq_len(n), \(i) if (is.name(shown[[i]])) as.character(shown[[i]]) else sprintf("fit %d", i), ""))
 }
 
 check_information <- function(object, ..., what) {
@@ -178,28 +238,82 @@ check_information <- function(object, ..., what) {
 #' @rdname graph_results
 #' @export
 anova.jaba_graph_fit <- function(object, ...) {
-  fits <- Filter(\(f) inherits(f, "jaba_graph_fit"), list(object, ...))
+  fits <- list(object, ...)
+  if (length(fits) < 2L) stop("anova(): give two or more fits, for example anova(f0, f1)", call. = FALSE)
+  if (!all(vapply(fits, inherits, NA, "jaba_graph_fit"))) stop("anova(): every fit must come from fit() of a graph", call. = FALSE)
   for (f in fits) check_likelihood(f, "anova()", ml_only = TRUE)
   for (f in fits[-1L]) check_comparison(object, f, "anova()")
-  NextMethod()
+  label <- fit_labels(substitute(list(object, ...)), length(fits))
+  ll <- lapply(fits, stats::logLik)
+  npar <- vapply(ll, \(l) as.numeric(attr(l, "df")), 1)
+  o <- order(npar)
+  npar <- npar[o]
+  label <- label[o]
+  value <- vapply(ll, as.numeric, 1)[o]
+  df <- c(NA, diff(npar))
+  chisq <- c(NA, 2 * diff(value))
+  low <- which(df > 0 & chisq < -1e-6 * (1 + abs(value)))
+  for (i in low) {
+    warning(sprintf("anova(): `%s` has more parameters than `%s` and a lower log-likelihood (%.4f, %.4f). One of them did not reach its maximum, or the models are not nested.",
+      label[i], label[i - 1L], value[i], value[i - 1L]), call. = FALSE)
+  }
+  chisq[c(1L, low, which(df == 0))] <- NA
+  chisq <- pmax(chisq, 0)
+  n <- common_nobs(fits)
+  structure(data.frame(npar = npar, logLik = value, AIC = -2 * value + 2 * npar, BIC = -2 * value + log(n$n) * npar, Chisq = chisq, Df = df,
+    `Pr(>Chisq)` = stats::pchisq(chisq, ifelse(is.na(chisq), NA, df), lower.tail = FALSE), row.names = label, check.names = FALSE),
+    heading = c(sprintf("Likelihood ratio tests. BIC uses n = %d (%s)", n$n, n$what),
+      if (any(df == 0, na.rm = TRUE)) "Fits with the same number of parameters are not tested against each other", ""),
+    class = c("anova", "data.frame"))
 }
 
 #' @rdname graph_results
 #' @export
 vcov.jaba_graph_fit <- function(object, ...) {
   check_errors(object, "vcov()")
-  NextMethod()
+  out <- NextMethod()
+  keep <- not_integrated(object, rownames(out))
+  out[keep, keep, drop = FALSE]
+}
+
+#' @rdname graph_results
+#' @details `coef()`, `vcov()` and `confint()` do not list the variables that were integrated out. Use `predict()` for them.
+#' @export
+coef.jaba_graph_fit <- function(object, ...) {
+  out <- NextMethod()
+  if (is.null(names(out))) out else out[not_integrated(object, names(out))]
+}
+
+# laplace() 的眾數不是參數
+not_integrated <- function(f, names) {
+  if (is.null(names)) return(TRUE)
+  !sub("\\[.*$", "", sub("^(alr|chol)\\((.*)\\)$", "\\2", names)) %in% graph_with(graph_of(f), "integrate_out")
 }
 
 #' @rdname graph_results
 #' @export
 confint.jaba_graph_fit <- function(object, parm, level = 0.95, ...) {
   check_errors(object, "confint()")
-  NextMethod()
+  out <- NextMethod()
+  out[not_integrated(object, rownames(out)), , drop = FALSE]
+}
+
+# 沒收斂時不在最大值，標準誤和對數概似都沒有意義
+check_converged <- function(f, what) {
+  ok <- f$converged %||% if (!is.null(f$convergence)) f$convergence == 0
+  if (!isFALSE(ok)) return(invisible())
+  m <- method_of(f)
+  rounds <- f$iterations %||% f$iter
+  code <- graph_code(graph_of(f)$actions)
+  graph_stop(sprintf("%s needs a converged fit%s.", what, if (length(rounds) == 1L) sprintf("; this one stopped after %d rounds", as.integer(rounds)) else ""),
+    if (m$name == "ecm") sprintf("fit(%s, %s)", code, method_code(m, max_iter = max(5000, 10 * (m$args$max_iter %||% 0)), start = quote(f))) else
+      if (m$name == "direct_max") sprintf("fit(%s, %s)", code, method_code(m, start = quote(f))) else
+        sprintf("fit(%s, gibbs(draws = 8000, warmup = 4000))", code), "Here `f` is this fit.")
 }
 
 check_errors <- function(f, what) {
   if (!fit_maximises(f)) return(invisible())
+  check_converged(f, what)
   if (quantile_outcome(graph_of(f))) {
     drop <- c("integrate_out", "profile_out")
     result_stop(sprintf("%s() has no standard errors for asymmetric_laplace(): the kink makes the curvature unusable.", method_of(f)$name),
@@ -210,12 +324,19 @@ check_errors <- function(f, what) {
 
 estfun.jaba_graph_fit <- function(x, ...) {
   check_likelihood(x, "estfun()", ml_only = TRUE)
+  need_ecm(x, "estfun()")
   NextMethod()
 }
 
 bread.jaba_graph_fit <- function(x, ...) {
   check_likelihood(x, "bread()", ml_only = TRUE)
+  need_ecm(x, "bread()")
   NextMethod()
+}
+
+need_ecm <- function(f, what) {
+  if (method_of(f)$name == "ecm") return(invisible())
+  graph_stop(sprintf("%s is not available after %s() yet.", what, method_of(f)$name), sprintf("fit(%s, ecm(objective = \"ml\"))", graph_code(graph_of(f)$actions)))
 }
 
 # 兩個擬合的目標和資料要相同，才能比 AIC 或做概似比檢定

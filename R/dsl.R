@@ -1392,6 +1392,11 @@ dsl_vec_expr <- function(e, ctx, n, i, label, target_axis = NULL) {
   }
   K <- res$K
   if (length(K) == 0L) {
+    written <- grep("^c\\(", vapply(dsl_calls(e), deparse1, ""), value = TRUE)
+    if (length(written) > 0L) {
+      stop(sprintf("jaba_model: put `%s` in `data` under a name, for example k = %s, and write the name in the vector `%s`: %s",
+        written[1L], written[1L], label, deparse1(e)), call. = FALSE)
+    }
     stop(sprintf(paste0("jaba_model: the vector `%s` needs a slice v[rows, ] or a vector of length K (for ",
       "example k01 * (g0 + g1 * z) with k01 = c(0, 1) in data): %s"), label, deparse1(e)), call. = FALSE)
   }
@@ -1884,6 +1889,12 @@ dsl_dist_stmt <- function(s, ctx, iv) {
 
 # ---- 序位反應的切點是不是遞增 ----------------------------------------------------------------
 # info：n（列數）、sliced（式子裡有沒有切片）、ctx、data、axis（ordered() 變數的軸）、unknown（未知變數的敘述）、determ（確定性變數的式子）
+
+# 式子裡所有的呼叫，外面的在前
+dsl_calls <- function(e) {
+  if (!is.call(e)) return(list())
+  c(list(e), unlist(lapply(as.list(e)[-1L], \(x) if (!dsl_is_empty(x)) dsl_calls(x)), recursive = FALSE))
+}
 
 # 寫在 cutpoints 裡的式子有沒有一整個向量（切片、範圍、沒有索引的向量）
 dsl_cut_is_vec <- function(e, info) {

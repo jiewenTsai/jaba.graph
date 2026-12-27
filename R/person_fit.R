@@ -46,7 +46,7 @@ person_fit.jaba_graph_fit <- function(object, by = NULL, draws = 1000, seed = NU
   if (any(vapply(own, \(v) g$nodes[[v]]$dist %in% c(dsl_discrete, "categorical_logit"), NA))) {
     stop("person_fit() is not available yet for latent classes", call. = FALSE)
   }
-  if (isFALSE(object$converged)) stop("person_fit() needs a converged fit", call. = FALSE)
+  check_converged(object, "person_fit()")
   linked <- if (fit_maximises(object)) setdiff(removed, own)
   if (length(linked) > 0L) {
     graph_stop(sprintf("person_fit() needs joint draws of `%s` and `%s`, because `%s` links the persons.", own[1L], linked[1L], linked[1L]),

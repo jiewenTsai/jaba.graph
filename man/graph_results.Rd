@@ -3,14 +3,18 @@
 \name{graph_results}
 \alias{graph_results}
 \alias{logLik.jaba_graph_fit}
+\alias{nobs.jaba_graph_fit}
 \alias{AIC.jaba_graph_fit}
 \alias{BIC.jaba_graph_fit}
 \alias{anova.jaba_graph_fit}
 \alias{vcov.jaba_graph_fit}
+\alias{coef.jaba_graph_fit}
 \alias{confint.jaba_graph_fit}
 \title{Results of a fit of a graph}
 \usage{
 \method{logLik}{jaba_graph_fit}(object, ...)
+
+\method{nobs}{jaba_graph_fit}(object, ...)
 
 \method{AIC}{jaba_graph_fit}(object, ..., k = 2)
 
@@ -19,6 +23,8 @@
 \method{anova}{jaba_graph_fit}(object, ...)
 
 \method{vcov}{jaba_graph_fit}(object, ...)
+
+\method{coef}{jaba_graph_fit}(object, ...)
 
 \method{confint}{jaba_graph_fit}(object, parm, level = 0.95, ...)
 }
@@ -37,4 +43,12 @@ As the method of the engine.
 \description{
 A fit from \code{\link[=fit]{fit()}} keeps its graph. These methods first check that the result means what its name says for this graph,
 and then call the method of the engine. When it does not, they stop and print the lines you can run instead.
+}
+\details{
+\code{nobs()}, \code{BIC()} and \code{anova()} use the number of independent units with data, such as persons. When a variable
+links all of them (persons and items both integrated out), they use the largest number of units of one integrated
+variable. Without integrated variables it is the number of observed values. \code{BIC()} prints the number. For several fits
+it is the smallest one, so that all use the same.
+
+\code{coef()}, \code{vcov()} and \code{confint()} do not list the variables that were integrated out. Use \code{predict()} for them.
 }

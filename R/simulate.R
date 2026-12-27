@@ -89,7 +89,7 @@ sim_plan <- function(ir) {
     parts <- split(e, d[e])
     elems[as.integer(names(parts))] <- parts
   }
-  list(groups = unname(split(o, factor(key, unique(key)))), elems = elems,
+  list(groups = unname(split(o, factor(key, unique(key)))), elems = elems, targets = unique(vapply(ir$decls, `[[`, "", "target")),
     whole = vapply(ir$decls, \(d) all(vapply(if (d$type == "determ") list(d$rhs) else as.list(d$rhs)[-1L], sim_vectorises, NA)), NA))
 }
 
@@ -104,9 +104,17 @@ sim_within <- function(draw, n, lower, upper, v) {
   stop(sprintf("simulate(): no draw of `%s` falls inside its bounds", v), call. = FALSE)
 }
 
-# 抽一次。values 是各變數現在的值，given 是不抽也不重算的變數
-sim_once <- function(ir, plan, values, given, funs_env = baseenv()) {
-  custom <- getOption("jaba.ir.custom_rand", list())
+# 順著圖走一次。values 是各變數現在的值，given 是不抽也不重算的變數。
+# draw：每個分布放什麼值。抽樣用 sim_draws，預測用 sim_means
+sim_draws <- function(dist, v) {
+  own <- getOption("jaba.ir.custom_rand", list())[[sub("^d_", "", dist)]]
+  if (!is.null(own)) return(list(run = own, whole = TRUE))
+  if (!is.null(sim_dists[[dist]])) return(list(run = sim_dists[[dist]], whole = TRUE))
+  if (!is.null(sim_dists_row[[dist]])) return(list(run = \(n, a) sim_dists_row[[dist]](a), whole = FALSE))
+  stop(sprintf("simulate() is not available for `%s`: there is no way to draw from its distribution.", v), call. = FALSE)
+}
+
+sim_once <- function(ir, plan, values, given, funs_env = baseenv(), table = sim_draws) {
   # 模型裡用到的使用者函數在模型所在的環境找
   funs <- ir_fun_env()
   parent.env(funs) <- funs_env
@@ -117,29 +125,26 @@ sim_once <- function(ir, plan, values, given, funs_env = baseenv()) {
     v <- d$target
     if (v %in% given) next
     at <- plan$elems[rows]
-    whole <- plan$whole[k] && all(lengths(at) == 1L) && (d$type == "determ" || d$dist %in% names(sim_dists) || !is.null(custom[[sub("^d_", "", d$dist)]]))
+    put <- if (d$type != "determ") table(d$dist, v)
+    whole <- plan$whole[k] && all(lengths(at) == 1L) && (is.null(put) || put$whole)
     grid <- as.data.frame(d$grid[rows - ir$gid0[k], , drop = FALSE])
     x <- env[[v]]
     for (i in if (whole) list(seq_along(rows)) else as.list(seq_along(rows))) {
       index <- lapply(grid, `[`, i)
       value <- \(e) if (whole) as.vector(eval(sim_by_element(e), index, env)) else eval(e, index, env)
       cell <- unlist(at[i])
-      x[cell] <- if (d$type == "determ") rep_len(as.vector(value(d$rhs)), length(cell)) else {
+      x[cell] <- if (is.null(put)) rep_len(as.vector(value(d$rhs)), length(cell)) else {
         a <- lapply(ir_dist_args(d), value)
         limits <- lapply(as.list(d$rhs)[intersect(names(d$rhs), c("lower_", "upper_"))], value)
         n <- length(cell)
-        part <- \(j) lapply(a, \(p) if (length(p) == n) p[j] else p)
-        own <- custom[[sub("^d_", "", d$dist)]]
-        draw <- if (!is.null(own)) \(j) own(length(j), part(j)) else if (!is.null(sim_dists[[d$dist]])) \(j) sim_dists[[d$dist]](length(j), part(j)) else
-          if (!is.null(sim_dists_row[[d$dist]])) \(j) sim_dists_row[[d$dist]](a) else
-            stop(sprintf("simulate() is not available for `%s`: there is no way to draw from its distribution.", v), call. = FALSE)
+        draw <- \(j) put$run(length(j), if (put$whole) lapply(a, \(p) if (length(p) == n) p[j] else p) else a)
         if (length(limits) == 0L) draw(seq_len(n)) else
           sim_within(draw, n, rep_len(limits$lower_ %||% -Inf, n), rep_len(limits$upper_ %||% Inf, n), v)
       }
     }
     assign(v, x, envir = env)
   }
-  mget(names(values), envir = env)
+  mget(union(names(values), plan$targets), envir = env)
 }
 
 #' Simulate data from a fit
@@ -166,7 +171,7 @@ sim_once <- function(ir, plan, values, given, funs_env = baseenv()) {
 simulate.jaba_graph_fit <- function(object, nsim = 1, seed = NULL, ...) {
   if (...length() > 0L) stop("simulate(): only `nsim` and `seed` can be given", call. = FALSE)
   g <- graph_of(object)
-  sim_check(object)
+  sim_check(object, "simulate()")
   if (!is.null(seed)) set.seed(seed)
   ir <- graph_ir(g)
   new <- graph_with(g, "integrate_out")
@@ -207,18 +212,19 @@ fit_values.jaba_graph_fit <- function(f, n = 1) NextMethod()
 #' @exportS3Method
 fit_values.default <- function(f, n = 1) stop(sprintf("%s() does not give values for simulate() yet", method_of(f)$name), call. = FALSE)
 
-sim_check <- function(f) {
+# profiled：每人一個值的變數取最大時也不行
+sim_check <- function(f, what, profiled = TRUE) {
   g <- graph_of(f)
   out <- graph_with(g, "condition_out")
   if (length(out) > 0L) {
-    graph_stop(sprintf("`%s` was conditioned out, so simulate() is not available: its distribution was not estimated.", out[1L]),
+    graph_stop(sprintf("`%s` was conditioned out, so %s is not available: its distribution was not estimated.", out[1L], what),
       refit_lines(g, method_of(f), "map", drop = c("condition_out", "profile_out")))
   }
   for (x in g$nodes) if (isTRUE(x$observed) && x$dist %in% c("loglik", "mixture")) {
-    graph_stop(sprintf("simulate() is not available for `%s`: its rows are written with %s().", x$name, x$dist),
+    graph_stop(sprintf("%s is not available for `%s`: its rows are written with %s().", what, x$name, x$dist),
       more = "Register the density with cond_distribution(), and use its name in the model.")
   }
-  if (fit_maximises(f) && isTRUE(graph_overfit(g)$rule %in% c("unit", "discrete"))) check_overfit(f, "simulate()")
+  if (profiled && fit_maximises(f) && isTRUE(graph_overfit(g)$rule %in% c("unit", "discrete"))) check_overfit(f, what)
 }
 
 sim_says <- function(g, new, kept) {

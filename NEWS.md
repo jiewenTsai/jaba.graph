@@ -13,6 +13,8 @@
 - A quantile outcome (`asymmetric_laplace()` at a quantile other than 0.5) with a latent variable that is measured by other
   outcomes stops, because the slope would be biased.
 - `simulate(fit)` draws new data sets, in the same way for every engine.
+- `predict(fit)` gives the expected value of every answer, and `predict(fit, type = "theta")` the posterior mean and SD of a
+  variable. It works after `ecm()` and `gibbs()`.
 
 # jaba.ir 0.7.1
 

@@ -89,3 +89,19 @@ test_that("simulate() stops when the data cannot be drawn", {
   f <- sim_fit(m, d, list(mu = 0))
   expect_error(simulate(f), "its rows are written with loglik()", fixed = TRUE)
 })
+
+test_that("the mean of each distribution is the mean of its draws", {
+  n <- 50000
+  a <- list(
+    dnorm = list(mean = 1, sd = 2), dlnorm = list(meanlog = .2, sdlog = .5), dbern = list(prob = .3), dbern_3pl = list(g = .2, eta = .5),
+    dbin = list(size = 5, prob = .3), dpois = list(lambda = 3), dexp = list(rate = 2), dgamma = list(shape = 3, scale = .5),
+    dbeta = list(shape1 = 2, shape2 = 3), dunif = list(min = 1, max = 4), dlogis = list(location = 1, scale = .5), dt = list(mu = 1, sigma = 2, df = 8),
+    dweib = list(shape = 1.5, scale = 2), dnegbin = list(size = 3, prob = .4), dnegbin_log = list(size = 3, log_mu = .7), dald = list(mu = 1, sigma = .5, tau = .8),
+    dinvgamma = list(shape = 6, rate = .1), dzipois = list(zi = .2, lambda = 3), dzipois_logit = list(logit_zi = -1, log_lambda = 1), dzinb = list(zi = .2, size = 3, prob = .4))
+  expect_setequal(names(a), names(mean_dists))
+  set.seed(1)
+  for (d in names(a)) {
+    x <- sim_dists[[d]](n, a[[d]])
+    expect_lt(abs(mean(x) - mean_dists[[d]](1, a[[d]])), 5 * stats::sd(x) / sqrt(n), label = d)
+  }
+})

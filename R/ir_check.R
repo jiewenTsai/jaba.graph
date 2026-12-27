@@ -181,11 +181,26 @@ ir_check_defined <- function(ir, inits = list()) {
   invisible(TRUE)
 }
 
+# 圖沒有改過就不再檢查：記下檢查過的那幾個欄位，下次用 identical() 比。同一份物件只比位址，不花時間
+ir_graph_fields <- c("decls", "vars", "order", "gid0", "def", "reads", "edges", "row_decl", "row_stoch", "row_obs")
+
+ir_check_graph_once <- function(ir) {
+  now <- unclass(ir)[intersect(ir_graph_fields, names(ir))]
+  if (is.environment(ir$cache) && identical(ir$cache$checked, now)) return(invisible(TRUE))
+  ir_check_graph(ir)
+  ir_check_cycles(ir)
+  ir_graph_checked(ir)
+}
+
+ir_graph_checked <- function(ir) {
+  if (is.environment(ir$cache)) assign("checked", unclass(ir)[ir_graph_fields], envir = ir$cache)
+  invisible(TRUE)
+}
+
 # 列層級的圖與宣告一致
-ir_check_graph <- function(ir) {
+ir_check_graph <- function(ir, reads = TRUE) {
   fail <- function(...) stop("jaba.ir: the IR is damaged: ", sprintf(...), call. = FALSE)
-  need <- c("decls", "vars", "order", "gid0", "def", "reads", "edges", "row_decl", "row_stoch", "row_obs")
-  miss <- setdiff(need, names(ir))
+  miss <- setdiff(ir_graph_fields, names(ir))
   if (length(miss) > 0L) fail("it has no %s", paste0("`", miss, "`", collapse = ", "))
   n_rows <- vapply(ir$decls, `[[`, integer(1), "n_rows")
   n <- sum(n_rows)
@@ -222,10 +237,12 @@ ir_check_graph <- function(ir) {
   if (length(out) > 0L) {
     fail("row %s reads element %s of `%s`, which does not exist", rd$row[out[1]], rd$elem[out[1]], rd$var[out[1]])
   }
-  want <- ir_collect_reads(ir$decls, ir$vars, ir$gid0)
-  key <- function(r, id) sort((off[id] + r$elem) * (n + 1) + r$row)
-  if (!identical(key(rd, var_id), key(want, match(want$var, names(ir$vars))))) {
-    fail("`reads` does not match the statements")
+  if (reads) {
+    want <- ir_collect_reads(ir$decls, ir$vars, ir$gid0)
+    key <- function(r, id) sort((off[id] + r$elem) * (n + 1) + r$row)
+    if (!identical(rd, want) && !identical(key(rd, var_id), key(want, match(want$var, names(ir$vars))))) {
+      fail("`reads` does not match the statements")
+    }
   }
 
   # 邊 = 定義接上讀取

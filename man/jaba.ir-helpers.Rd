@@ -18,6 +18,7 @@
 \alias{ir_linear_index}
 \alias{ir_n_data_elems}
 \alias{ir_n_rows}
+\alias{ir_neighbours}
 \alias{ir_node_names}
 \alias{ir_parse_elem}
 \alias{ir_row_dist}

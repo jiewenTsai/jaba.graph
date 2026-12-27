@@ -16,7 +16,11 @@ ir_unknown_vars <- function(ir, data_names = names(ir$inputs)) {
   rows <- rows[order(ir$row_decl[rows], rows)]
   target_of <- vapply(ir$decls, `[[`, character(1), "target")
   vars <- unique(target_of[ir$row_decl[rows]])
-  affects <- vapply(vars, \(v) length(ir_data_dependents(ir, v)) > 0L, logical(1))
+  # 從資料列往上走一次，就知道哪些變數影響資料
+  obs <- which(ir$row_obs)
+  reach <- logical(ir_n_rows(ir))
+  reach[c(obs, ir_ancestors(ir, obs))] <- TRUE
+  affects <- vapply(vars, \(v) any(reach[ir_var_rows(ir, v)]) || any(reach[ir_var_readers(ir, v)]), logical(1))
   vars <- vars[affects]
   partly <- intersect(vars, data_names)
   leaf_only <- vapply(partly, \(v) {
@@ -91,12 +95,11 @@ ir_trunc_zero_inf <- function(ir, d, est_vars = character()) {
 # 列 rows 的分配（經過決定性的列）讀到哪些 fix() 固定的變數
 ir_held_parents <- function(ir, rows) {
   if (length(ir$held) == 0L) return(character())
-  parent <- ir_adjacency(ir, "up")
   held_rows <- lapply(names(ir$held), \(v) unique(ir$def[[v]][ir$held[[v]]]))
   seen <- logical(ir_n_rows(ir))
   frontier <- unique(rows)
   while (length(frontier) > 0L) {
-    ups <- unique(unlist(parent[frontier], use.names = FALSE))
+    ups <- unique(ir_neighbours(ir, frontier, "up"))
     ups <- ups[!seen[ups]]
     seen[ups] <- TRUE
     frontier <- ups[!ir$row_stoch[ups]]
@@ -172,7 +175,6 @@ ir_auto_layers <- function(ir, data_names = names(ir$inputs), latent = character
       tie_edges <- rep(0, length(cont))
       if (length(cont) >= 2L && any(duplicated(info_key))) {
         dup_keys <- unique(info_key[duplicated(info_key)])
-        child_down <- NULL
         elim_moral_cost <- function(v_elim, v_rest) {
           if (length(v_rest) == 0L || unit_dim(v_elim) > 2L) return(c(Inf, Inf))
           ul <- ul_of(v_elim)
@@ -186,11 +188,11 @@ ir_auto_layers <- function(ir, data_names = names(ir$inputs), latent = character
             u_r <- unique(stats::na.omit(u_map[ir_row_elems(ir, r)]))
             if (length(u_r) >= 1L) row_unit[r] <- u_r[1L]
           }
-          if (is.null(child_down)) child_down <<- ir_adjacency(ir, "down")
           fr <- lrows[!is.na(row_unit[lrows])]
           while (length(fr) > 0L) {
-            to <- unlist(child_down[fr], use.names = FALSE)
-            from <- rep(fr, lengths(child_down[fr]))
+            kids <- ir_neighbours(ir, fr, with_from = TRUE)
+            to <- kids$to
+            from <- kids$from
             nw <- is.na(row_unit[to])
             if (any(nw)) {
               row_unit[to[nw]] <- row_unit[from[nw]]
@@ -214,9 +216,9 @@ ir_auto_layers <- function(ir, data_names = names(ir$inputs), latent = character
             cr <- rr[di]; cp <- pp[di]
             for (st in seq_len(length(ir$decls) + 5L)) {
               if (length(cr) == 0L) break
-              ks <- child_down[cr]; ln <- lengths(ks)
-              if (!any(ln > 0L)) break
-              nr <- unlist(ks, use.names = FALSE); np <- rep(cp, ln)
+              ks <- ir_neighbours(ir, cr, with_from = TRUE)
+              if (length(ks$to) == 0L) break
+              nr <- ks$to; np <- rep(cp, ks$n)
               nk <- (as.numeric(nr) - 1) * q_rest + np
               is_nw <- !duplicated(nk) & !(nk %in% seen_k)
               if (!any(is_nw)) break

@@ -40,9 +40,11 @@ ir_compile <- function(code, data = list(), inits = list()) {
   ir_check_scalar_rows(ir)
   ir_check_cycles(ir)
   ir_check_defined(ir, inits)
-  ir_check_graph(ir)
+  # 讀取剛由同一個函數從宣告算出來，不必再算一次來比
+  ir_check_graph(ir, reads = FALSE)
   ir <- ir_fill_held(ir)
   ir$held <- ir_find_held(ir)
+  ir_graph_checked(ir)
   ir
 }
 
@@ -252,8 +254,8 @@ ir_collect_reads <- function(decls, vars, gid0) {
   }), recursive = FALSE)
   part_var <- vapply(parts, `[[`, character(1), "var")
   by_var <- lapply(split(parts, factor(part_var, levels = unique(part_var))), \(ps) {
-    elem <- unlist(lapply(ps, `[[`, "elem"))
-    row <- unlist(lapply(ps, `[[`, "row"))
+    elem <- unlist(lapply(ps, `[[`, "elem"), use.names = FALSE)
+    row <- unlist(lapply(ps, `[[`, "row"), use.names = FALSE)
     keep <- !duplicated(as.numeric(elem) * n_total + row)
     list(var = ps[[1]]$var, elem = elem[keep], row = row[keep])
   })
@@ -642,28 +644,45 @@ ir_var_readers <- function(ir, vars, elems = NULL) {
   unique(ir$reads$row[sel])
 }
 
-ir_adjacency <- function(ir, dir) {
-  key <- if (dir == "down") "child" else "parent"
-  if (is.null(ir$cache[[key]])) {
+# 每一列的鄰居：dir = "down" 是讀到它的列，"up" 是它讀到的列。存成兩個整數向量，不是每列一個向量的清單：
+# 第 g 列的鄰居是 to[(at[g] + 1):at[g + 1]]，順序和 ir$edges 相同
+ir_neighbour_index <- function(ir, dir) {
+  if (is.null(ir$cache[[dir]])) {
     from <- if (dir == "down") ir$edges$from else ir$edges$to
     to <- if (dir == "down") ir$edges$to else ir$edges$from
-    ir$cache[[key]] <- split(to, factor(from, levels = seq_len(ir_n_rows(ir))))
+    ir$cache[[dir]] <- list(at = c(0L, cumsum(tabulate(from, ir_n_rows(ir)))),
+      to = if (is.unsorted(from)) to[order(from, method = "radix")] else to)
   }
-  ir$cache[[key]]
+  ir$cache[[dir]]
+}
+
+# rows 這些列的鄰居，依 rows 的順序接起來。from 是每個鄰居從哪一列來的，n 是每一列有幾個鄰居
+ir_neighbours <- function(ir, rows, dir = "down", with_from = FALSE) {
+  x <- ir_neighbour_index(ir, dir)
+  first <- x$at[rows]
+  n <- x$at[rows + 1L] - first
+  to <- x$to[sequence(n, first + 1L)]
+  if (with_from) list(from = rep(rows, n), to = to, n = n) else to
+}
+
+# 同樣的內容，每列一個向量的清單
+ir_adjacency <- function(ir, dir) {
+  x <- ir_neighbour_index(ir, dir)
+  n <- ir_n_rows(ir)
+  split(x$to, factor(rep(seq_len(n), diff(x$at)), levels = seq_len(n)))
 }
 
 # 下游（同 nimble 的 getDependencies）：從 seed 列出發，經過決定性列往下，碰到隨機列就停（隨機列本身算）。
 # first：直接讀到起點的列（起點是沒有宣告的變數元素時用，例如沒有先驗的參數）
 # through_stoch = TRUE：碰到隨機列也繼續往下（整個下游）
 ir_dependents <- function(ir, seed, first = integer(), self = TRUE, stoch_only = FALSE, through_stoch = FALSE) {
-  child <- ir_adjacency(ir, "down")
   go <- if (through_stoch) rep(TRUE, ir_n_rows(ir)) else !ir$row_stoch
   seen <- logical(ir_n_rows(ir))
   seen[seed] <- TRUE
   seen[first] <- TRUE
   frontier <- unique(c(seed, first[go[first]]))
   while (length(frontier) > 0) {
-    kids <- unlist(child[frontier], use.names = FALSE)
+    kids <- ir_neighbours(ir, frontier)
     kids <- unique(kids[!seen[kids]])
     seen[kids] <- TRUE
     frontier <- kids[go[kids]]
@@ -681,12 +700,11 @@ ir_var_dependents <- function(ir, vars, ...) {
 
 # 隨機的父列（同 nimble 的 getParents(stochOnly = TRUE)）：往上經過決定性列，碰到隨機列就停
 ir_stoch_parents <- function(ir, rows) {
-  parent <- ir_adjacency(ir, "up")
   seen <- logical(ir_n_rows(ir))
   out <- integer()
   frontier <- unique(rows)
   while (length(frontier) > 0) {
-    ups <- unlist(parent[frontier], use.names = FALSE)
+    ups <- ir_neighbours(ir, frontier, "up")
     ups <- unique(ups[!seen[ups]])
     seen[ups] <- TRUE
     out <- c(out, ups[ir$row_stoch[ups]])
@@ -868,11 +886,10 @@ ir_parse_elem <- function(ir, name) {
 
 # 上游所有的列（經過隨機列也繼續往上），不含 rows 本身
 ir_ancestors <- function(ir, rows) {
-  parent <- ir_adjacency(ir, "up")
   seen <- logical(ir_n_rows(ir))
   frontier <- unique(rows)
   while (length(frontier) > 0) {
-    ups <- unlist(parent[frontier], use.names = FALSE)
+    ups <- ir_neighbours(ir, frontier, "up")
     ups <- unique(ups[!seen[ups]])
     seen[ups] <- TRUE
     frontier <- ups

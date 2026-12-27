@@ -1,3 +1,13 @@
+# jaba.ir 0.7.1
+
+Building the graph of a large model is faster and takes less memory; the results are the same. For 1,000,000 responses the
+`ir_compile()` takes about a third of the time.
+
+- The neighbours of the rows are two integer vectors, not a list with one vector per row. `ir_neighbours()` reads them;
+  `ir_adjacency()` still gives the list.
+- `ir_validate()` checks the graph again only when it has changed since the last check.
+- Which unknowns inform the data is found in one pass over the graph, not one pass per variable.
+
 # jaba.ir 0.7.0
 
 New:

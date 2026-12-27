@@ -7,8 +7,7 @@ ir_validate <- function(ir, layer = TRUE) {
     stop("jaba.ir: `ir` must be a list", call. = FALSE)
   }
   if (!layer) {
-    ir_check_graph(ir)
-    ir_check_cycles(ir)
+    ir_check_graph_once(ir)
     return(invisible(TRUE))
   }
   req <- c("values", "layer")
@@ -25,8 +24,7 @@ ir_validate <- function(ir, layer = TRUE) {
     stop(sprintf("jaba.ir: unknown transform kind(s): %s", paste(bad, collapse = ", ")), call. = FALSE)
   }
   if (!is.null(ir$decls)) {
-    ir_check_graph(ir)
-    ir_check_cycles(ir)
+    ir_check_graph_once(ir)
     ir_check_layer_rows(ir)
     ir_check_held(ir)
   }

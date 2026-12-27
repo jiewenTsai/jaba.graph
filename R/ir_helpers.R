@@ -199,11 +199,11 @@ marg_setup <- function(ir, z) {
       label[z_gid] <- seq_along(z_gid)
     }
   }
-  child <- ir_adjacency(ir, "down")
   frontier <- z_gid
   while (length(frontier) > 0) {
-    to <- unlist(child[frontier], use.names = FALSE)
-    from <- rep(frontier, lengths(child[frontier]))
+    kids <- ir_neighbours(ir, frontier, with_from = TRUE)
+    to <- kids$to
+    from <- kids$from
     # 馬可夫鏈內部節點已有單位標籤，不重複觸發衝突
     if (is_markov) {
       keep_e <- !(to %in% z_gid)

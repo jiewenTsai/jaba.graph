@@ -85,7 +85,7 @@ predict.jaba_graph_fit <- function(object, newdata = NULL, type = "response", ..
   }
   first <- at(1L)
   if (direct && g$nodes[[type]]$dist %in% c("categorical", "categorical_logit", "markov")) return(predict_classes(g, type, worlds))
-  weight <- lapply(stats::setNames(nm = out), \(v) predict_weight(g, v, first[[v]], worlds))
+  weight <- lapply(stats::setNames(nm = out), \(v) predict_weight(ir, v, worlds))
   total <- square <- lapply(first, \(x) x * 0)
   for (s in seq_len(worlds$n)) {
     now <- if (s == 1L) first else at(s)
@@ -105,7 +105,7 @@ predict.jaba_graph_fit <- function(object, newdata = NULL, type = "response", ..
 # 類別變數的平均沒有意義，給每一類的機率
 predict_classes <- function(g, v, worlds) {
   first <- worlds$values(1L)[[v]]
-  weight <- predict_weight(g, v, first, worlds)
+  weight <- predict_weight(graph_ir(g), v, worlds)
   sets <- lapply(seq_len(worlds$n), \(s) as.vector(worlds$values(s)[[v]]))
   p <- matrix(0, length(first), max(unlist(sets)))
   for (s in seq_len(worlds$n)) {
@@ -122,26 +122,39 @@ predict_names <- function(ir, v, n) {
   sprintf("%s[%s]", v, if (length(d) > 1L) apply(arrayInd(seq_len(n), d), 1L, paste, collapse = ", ") else seq_len(n))
 }
 
-# 每個值用哪一個人的權重。抽樣時大家相同。ecm() 時：列用資料的索引欄，每人一組的變數用那一軸
-predict_weight <- function(g, v, x, worlds) {
+# 每個值用哪一個人的權重。抽樣時大家相同。ecm() 時從圖讀：每一列往上讀到的積掉的元素屬於哪一個人。
+# worlds$unit：每個積掉的變數，每個元素是權重的第幾列
+predict_weight <- function(ir, v, worlds) {
   if (is.null(worlds$weight)) return(rep(1 / worlds$n, worlds$n))
-  node <- Filter(\(y) v %in% y$vars, g$nodes)[[1L]]
-  own <- intersect(c(v, graph_all_roots(g, node$name)), graph_with(g, "integrate_out"))
-  # 和積掉的變數無關：每一組都相同
-  if (length(own) == 0L) return(c(1, rep(0, worlds$n - 1L)))
-  cols <- graph_columns(g)
-  unit <- Reduce(intersect, Filter(length, cols[graph_with(g, "integrate_out")]))
-  N <- nrow(worlds$weight)
-  if (length(unit) == 1L) {
-    index <- graph_data(g)[[unit]]
-    read <- unlist(lapply(node$reads, \(r) r$cols), use.names = FALSE)
-    if (length(index) == length(x) && (unit %in% read || !unit %in% cols[[v]])) return(worlds$weight[index, , drop = FALSE])
+  who <- rep(NA_integer_, ir_n_rows(ir))
+  for (u in names(worlds$unit)) who[ir$def[[u]]] <- worlds$unit[[u]]
+  own <- ir$def[[v]]
+  open <- !ir$row_stoch
+  open[own] <- is.na(who[own])
+  link <- ir$edges[open[ir$edges$to], ]
+  repeat {
+    go <- !is.na(who[link$from]) & is.na(who[link$to])
+    if (!any(go)) break
+    who[link$to[go]] <- who[link$from[go]]
   }
-  d <- dim(x) %||% length(x)
-  axis <- if (length(d) == 1L) which(d == N) else suppressWarnings(as.integer(names(cols[[v]])[cols[[v]] %in% unit]))
-  if (length(axis) != 1L || is.na(axis)) axis <- which(d == N)
-  if (length(axis) != 1L || d[axis] != N) stop(sprintf("predict(): cannot tell which person each value of `%s` belongs to", v), call. = FALSE)
-  worlds$weight[if (length(d) == 1L) seq_len(N) else as.vector(slice.index(x, axis)), , drop = FALSE]
+  both <- !is.na(who[link$from]) & who[link$from] != who[link$to]
+  if (any(both)) {
+    # 只在意 v 自己和它上游的列
+    up <- c(own, ir_ancestors(ir, own))
+    if (any(link$to[both] %in% up)) stop(sprintf("predict(): a value of `%s` depends on several units that were integrated out one by one. Use gibbs()", v), call. = FALSE)
+  }
+  at <- who[own]
+  out <- worlds$weight[at, , drop = FALSE]
+  # 和積掉的變數無關：每一組都相同
+  out[is.na(at), ] <- 0
+  out[is.na(at), 1L] <- 1
+  out
+}
+
+# 節點 v 的第幾軸用索引欄 col 讀。沒有直接用它讀時是 integer(0)
+graph_axis <- function(g, v, col) {
+  hit <- unlist(lapply(g$nodes, \(x) lapply(Filter(\(r) r$var == v, x$reads), \(r) as.integer(names(r$cols)[r$cols == col]))), use.names = FALSE)
+  unique(hit)
 }
 
 # 換上新的列。大小（N、J）和人、題的編號照原來的
@@ -184,7 +197,8 @@ predict_graph <- function(g, newdata) {
 #' @rdname fit_values
 #' @details `fit_worlds()` gives the fit as sets of values of all variables: a list with `n`, the function `values(s)` for
 #'   set `s`, and `weight`, a matrix with one row per person and one column per set, or `NULL` when all sets have the same
-#'   weight for everybody.
+#'   weight for everybody. `unit` is a named list: for every variable that was integrated out, the row of `weight` that each of
+#'   its elements uses.
 #' @export
 fit_worlds <- function(f) UseMethod("fit_worlds")
 

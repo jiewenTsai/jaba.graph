@@ -24,6 +24,7 @@ Values of a fit, for the packages of the engines
 \details{
 \code{fit_worlds()} gives the fit as sets of values of all variables: a list with \code{n}, the function \code{values(s)} for
 set \code{s}, and \code{weight}, a matrix with one row per person and one column per set, or \code{NULL} when all sets have the same
-weight for everybody.
+weight for everybody. \code{unit} is a named list: for every variable that was integrated out, the row of \code{weight} that each of
+its elements uses.
 }
 \keyword{internal}

@@ -215,6 +215,11 @@ fit_values.default <- function(f, n = 1) stop(sprintf("%s() does not give values
 # profiled：每人一個值的變數取最大時也不行
 sim_check <- function(f, what, profiled = TRUE) {
   g <- graph_of(f)
+  if (fit_maximises(f) && quantile_outcome(g)) {
+    drop <- c("integrate_out", "profile_out")
+    graph_stop(sprintf("%s after %s() is not available for asymmetric_laplace(): it is a working likelihood.", what, method_of(f)$name),
+      sprintf("fit(%s, gibbs())", graph_code(Filter(\(a) !a$do %in% drop, g$actions))))
+  }
   out <- graph_with(g, "condition_out")
   if (length(out) > 0L) {
     graph_stop(sprintf("`%s` was conditioned out, so %s is not available: its distribution was not estimated.", out[1L], what),

@@ -91,6 +91,7 @@ graph_check_fit <- function(g, method, name = "g") {
   }
   if (method$name == "nuts") graph_check_nuts(g, treated)
   if (maximises || method$name == "elgm") graph_check_maximised(g, method, name)
+  graph_check_quantile(g)
   if (maximises) graph_note_maximised(g)
   invisible(TRUE)
 }

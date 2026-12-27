@@ -23,7 +23,7 @@ fit.jaba_graph <- function(object, method, ...) {
   if (...length() > 0L) stop(sprintf("fit(): the settings go inside the method: fit(g, %s(...))", method$name), call. = FALSE)
   name <- substitute(object)
   graph_check_fit(object, method, if (is.name(name) && !identical(name, quote(.))) as.character(name) else graph_code(object$actions))
-  fit_graph(method, object)
+  graph_fit_result(fit_graph(method, object), object, method)
 }
 
 #' For packages that fit graphs
@@ -41,7 +41,10 @@ fit.jaba_graph <- function(object, method, ...) {
 #' @export
 #' @keywords internal
 graph_method <- function(name, objective = NULL, integral = NULL, args = list()) {
-  structure(list(name = name, objective = objective, integral = integral, args = args), class = c(paste0("jaba_method_", name), "jaba_method"))
+  # 使用者寫的那一行，停下時照抄
+  up <- sys.parent()
+  call <- if (up > 0L && identical(deparse1(sys.call(up)[[1L]]), name)) match.call(sys.function(up), sys.call(up))
+  structure(list(name = name, objective = objective, integral = integral, args = args, call = call), class = c(paste0("jaba_method_", name), "jaba_method"))
 }
 
 #' @rdname graph_method
@@ -88,7 +91,7 @@ graph_check_fit <- function(g, method, name = "g") {
   }
   if (method$name == "nuts") graph_check_nuts(g, treated)
   if (maximises || method$name == "elgm") graph_check_maximised(g, method, name)
-  if (maximises) graph_note_maximised(g, treated)
+  if (maximises) graph_note_maximised(g)
   invisible(TRUE)
 }
 
@@ -116,14 +119,13 @@ graph_check_nuts <- function(g, treated) {
   }
 }
 
-# 取最大的變數有索引欄時說一聲：每人一個值的話，標準誤和 AIC 不能用
-graph_note_maximised <- function(g, treated) {
-  v <- names(treated)[treated == "profile_out"]
-  cols <- graph_columns(g)[v]
-  v <- v[lengths(cols) > 0L]
+# 取最大的變數有索引欄時說一聲：每人一個值的話，係數、標準誤和 AIC 都不能用。從圖分不出來，所以一定印
+graph_note_maximised <- function(g, what = NULL) {
+  cols <- graph_columns(g)
+  v <- Filter(\(v) length(cols[[v]]) > 0L, setdiff(graph_unknown(g), graph_with(g, c("integrate_out", "condition_out"))))
   if (length(v) == 0L) return(invisible())
-  what <- paste(sprintf("`%s` (index %s)", v, vapply(cols[v], paste, "", collapse = ", ")), collapse = " and ")
-  message(sprintf("Maximised: %s. If a variable here has one value per person, the coefficients are biased, and AIC and standard errors are not valid.", what))
+  each <- paste(sprintf("`%s` (index %s)", v, vapply(cols[v], paste, "", collapse = ", ")), collapse = ", ")
+  message(sprintf("Maximised: %s. If a variable here has one value per person, the coefficients are biased, and AIC and standard errors are not valid.", each))
 }
 
 # 取最大的方法：每個需要決定的變數都要處理過，而且真的有最大值
@@ -251,6 +253,10 @@ graph_integral <- function(integral, vars) {
 #' How to integrate a variable
 #'
 #' Used inside a method: `ecm(integral = quadrature(41))`, or `ecm(integral = list(theta = quadrature(41), u = laplace()))`.
+#'
+#' `quadrature()` places the nodes around the posterior of each person. `grid()` uses the same nodes for all persons: more
+#' nodes are needed, but it also works for a posterior with two peaks or a likelihood with a kink. `laplace()` uses the mode
+#' and the curvature there.
 #' @param n Number of nodes.
 #' @param nodes Positions of the nodes, the same for all persons.
 #' @return An object of class `jaba_integral`.

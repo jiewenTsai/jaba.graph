@@ -64,7 +64,7 @@ test_that("fit() stops when the graph does not say how to treat a variable, and 
 test_that("objective = \"ml\" stops when a maximised variable has no finite value", {
   g <- jaba_graph(rasch, gdata())
   expect_no_error(fit(g |> integrate_out(theta), ecm("ml")))
-  expect_message(fit(g |> profile_out(b, theta), ecm()), "Maximised: `b` (index item) and `theta` (index person)", fixed = TRUE)
+  expect_message(fit(g |> profile_out(b, theta), ecm()), "Maximised: `b` (index item), `theta` (index person)", fixed = TRUE)
   msg <- says(fit(g |> profile_out(b, theta), ecm("ml")))
   expect_match(msg, "`b` loses its distribution", fixed = TRUE)
   expect_match(msg, "integrate_out(theta), ecm(objective = \"ml\")", fixed = TRUE)

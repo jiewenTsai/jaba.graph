@@ -37,7 +37,7 @@ gllvam_scan_expr_features <- function(expr, unknown_vars) {
   flags
 }
 
-gllvam_extract_outcome_link <- function(node, allow_3pl = TRUE) {
+gllvam_extract_outcome_link <- function(node, allow_3pl = TRUE, disc_lats = character()) {
   dist <- node$dist %||% ""
   args <- node$args %||% list()
   if (dist %in% c("asymmetric_laplace", "double_exponential")) {
@@ -76,6 +76,10 @@ gllvam_extract_outcome_link <- function(node, allow_3pl = TRUE) {
       }
       hit <- check_3pl(p_expr[[2L]], p_expr[[3L]]) %||% check_3pl(p_expr[[3L]], p_expr[[2L]])
       if (!is.null(hit)) return(hit)
+    }
+    # Recognize discrete-class direct probability models (e.g. DINA/DINO/LCA: p depends on discrete latent c)
+    if (length(disc_lats) > 0L && any(all.vars(p_expr) %in% disc_lats)) {
+      return(list(ok = TRUE, dist = "bernoulli", link = "identity", eta = p_expr, extra = list()))
     }
     return(list(ok = FALSE, flag = "has_nonlinear_latent",
                 why = sprintf("outcome `%s` uses non-standard probability expression `%s` (not a linear GLM link)", node$name, deparse1(p_expr))))
@@ -167,6 +171,16 @@ gllvam_affine_decompose <- function(expr, lat_syms) {
     }
     op <- as.character(e[[1L]])
     if (op == "(") return(rec(e[[2L]]))
+    if (op == "[") {
+      ix <- as.list(e)[-(1:2)]
+      ix_vars <- unlist(lapply(ix, all.vars))
+      if (any(ix_vars %in% lat_syms)) {
+        return(list(ok = FALSE, why = sprintf("latent variable used as index in `%s`", deparse1(e))))
+      }
+      inner <- rec(e[[2L]]); if (!inner$ok) return(inner)
+      wrap_ix <- function(x) if (is_z(x)) zero else as.call(c(list(as.name("["), x), ix))
+      return(list(ok = TRUE, fixed = wrap_ix(inner$fixed), coefs = lapply(inner$coefs, wrap_ix)))
+    }
     if (op == "+" && length(e) == 2L) return(rec(e[[2L]]))
     if (op == "-" && length(e) == 2L) {
       r <- rec(e[[2L]]); if (!r$ok) return(r)
@@ -196,6 +210,21 @@ gllvam_affine_decompose <- function(expr, lat_syms) {
       r <- rec(e[[3L]]); if (!r$ok) return(r)
       if (length(r$coefs) > 0L) return(list(ok = FALSE, why = sprintf("latent variable in denominator `%s`", deparse1(e))))
       return(list(ok = TRUE, fixed = mk_div(l$fixed, r$fixed), coefs = scale_coefs(l$coefs, r$fixed, div = TRUE)))
+    }
+    if (op == "%*%" && length(e) == 3L) {
+      l <- rec(e[[2L]]); if (!l$ok) return(l)
+      r <- rec(e[[3L]]); if (!r$ok) return(r)
+      if (length(l$coefs) > 0L && length(r$coefs) > 0L) {
+        return(list(ok = FALSE, why = sprintf("nonlinear latent matrix product in `%s`", deparse1(e))))
+      }
+      if (length(l$coefs) > 0L) {
+        return(list(ok = TRUE,
+                    fixed = if (is_z(l$fixed) || is_z(r$fixed)) zero else call("%*%", l$fixed, r$fixed),
+                    coefs = lapply(l$coefs, \(c1) call("%*%", c1, r$fixed))))
+      }
+      return(list(ok = TRUE,
+                  fixed = if (is_z(l$fixed) || is_z(r$fixed)) zero else call("%*%", l$fixed, r$fixed),
+                  coefs = lapply(r$coefs, \(c1) call("%*%", l$fixed, c1))))
     }
     if (op == "^" && length(e) == 3L) {
       return(list(ok = FALSE, why = sprintf("nonlinear latent power term `%s`", deparse1(e))))
@@ -299,6 +328,9 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
             return(e)
           }
           if (!is.call(e) || identical(e[[1L]], as.name("["))) return(e)
+          if (identical(e[[1L]], as.name("%*%"))) {
+            return(as.call(c(list(as.name("["), e), ix)))
+          }
           as.call(lapply(as.list(e), \(a) if (missing(a)) quote(expr = ) else push_ix(a)))
         }
         push_ix(r_expr)
@@ -351,12 +383,17 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
         push_z <- function(e) {
           if (is.name(e)) {
             nm <- as.character(e)
-            if (nm %in% z_syms || (nm %in% names(data) && length(data[[nm]]) == ll && ll > 1L)) {
+            orig_nm <- sub("^\\.z_", "", nm)
+            is_same_plate_z <- (nm %in% z_syms) && identical(as.integer(prod(dims[[orig_nm]] %||% 1L)), as.integer(ll))
+            if (is_same_plate_z || (nm %in% names(data) && length(data[[nm]]) == ll && ll > 1L)) {
               return(as.call(c(list(as.name("["), e), ix)))
             }
             return(e)
           }
           if (!is.call(e) || identical(e[[1L]], as.name("["))) return(e)
+          if (identical(e[[1L]], as.name("%*%"))) {
+            return(as.call(c(list(as.name("["), e), ix)))
+          }
           as.call(lapply(as.list(e), \(a) if (missing(a)) quote(expr = ) else push_z(a)))
         }
         mu_ix <- push_z(mu_loc)
@@ -378,7 +415,7 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
   latent_parts <- list()
   for (ov in observed) {
     nd <- nodes[[ov]]
-    lk <- gllvam_extract_outcome_link(nd, allow_3pl = allow_3pl)
+    lk <- gllvam_extract_outcome_link(nd, allow_3pl = allow_3pl, disc_lats = disc_lats)
     if (!lk$ok) {
       bitset[[lk$flag %||% "has_nonlinear_latent"]] <- TRUE
       reasons <- c(reasons, lk$why)
@@ -506,7 +543,11 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
       nd <- nodes[[dv]]
       k_c <- if (identical(nd$dist, "bernoulli") || identical(nd$dist, "bern")) 2L else {
         p_arg <- nd$args$prob %||% nd$args$p %||% nd$args[[1L]]
-        as.integer(tryCatch(length(eval(p_arg, envir = data)), error = \(e) 2L))
+        if (is.name(p_arg) && as.character(p_arg) %in% names(dims) && !anyNA(dims[[as.character(p_arg)]])) {
+          as.integer(prod(dims[[as.character(p_arg)]]))
+        } else {
+          as.integer(tryCatch(length(eval(p_arg, envir = data)), error = \(e) 2L))
+        }
       }
       C_classes <- as.integer(C_classes * max(2L, k_c))
     }

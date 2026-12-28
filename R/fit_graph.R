@@ -133,7 +133,7 @@ graph_check_fit <- function(g, method, name = "g") {
     a <- Filter(\(a) a$do == "cut_from", g$actions)[[1L]]
     graph_stop(sprintf("After cut_from(), only gibbs() can leave `%s` out of the step for `%s`.", a$from, a$vars), sprintf("fit(%s, gibbs())", name))
   }
-  if (method$name == "nuts") graph_check_nuts(g, treated)
+  if (method$name == "nuts") graph_check_nuts(g, treated, method)
   if (maximises || identical(caps$mode, "bayes") || identical(caps$mode, "vi")) graph_check_maximised(g, method, name)
   if (isTRUE(caps$requires_gllvam)) {
     view <- graph_gllvam_view(g)
@@ -154,14 +154,16 @@ graph_check_predictions <- function(g) {
 }
 
 # NUTS 要抽所有連續的變數，離散的要先加總
-graph_check_nuts <- function(g, treated) {
-  discrete <- vapply(g$nodes, \(x) x$dist %in% dsl_discrete, NA)
+graph_check_nuts <- function(g, treated, method = NULL) {
+  discrete <- vapply(g$nodes, \(x) isTRUE(x$dist %in% dsl_discrete), NA)
   out <- names(treated)[treated == "integrate_out"]
   summed <- out[discrete[out]]
   sum_out <- \(v) graph_code(if (length(v) > 0L) list(list(do = "integrate_out", vars = v)))
-  bad <- out[!discrete[out]]
-  if (length(bad) > 0L) {
-    graph_stop(sprintf("nuts() must also draw `%s`, but the graph has it integrated out.", bad[1L]), sprintf("fit(%s, nuts())", sum_out(summed)))
+  if (!isTRUE(method$args$laplace)) {
+    bad <- out[!discrete[out]]
+    if (length(bad) > 0L) {
+      graph_stop(sprintf("nuts() must also draw `%s`, but the graph has it integrated out.", bad[1L]), sprintf("fit(%s, nuts())", sum_out(summed)))
+    }
   }
   left <- Filter(\(v) discrete[[v]] && !v %in% out, graph_unknown(g))
   if (length(left) > 0L) {

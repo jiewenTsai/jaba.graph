@@ -46,8 +46,10 @@ spec_make_inliner <- function(g, dims) {
   if (length(det_nodes) == 0L) return(function(e) e)
 
   det_map <- list()
+  bare_so_far <- list()
   for (dn in det_nodes) {
-    rhs <- gllvam_ast_sub(nodes[[dn]]$rhs, det_map)
+    rhs1 <- gllvam_ast_sub(nodes[[dn]]$rhs, det_map)
+    rhs <- if (length(bare_so_far) > 0L) gllvam_ast_sub(rhs1, bare_so_far) else rhs1
     d_dim <- dims[[dn]] %||% 1L
     det_map[[dn]] <- local({
       r_expr <- rhs
@@ -74,12 +76,12 @@ spec_make_inliner <- function(g, dims) {
       }
     })
     det_map[[paste0(".bare_", dn)]] <- rhs
+    bare_so_far[[dn]] <- rhs
   }
 
   function(e) {
-    bare_map <- stats::setNames(lapply(det_nodes, \(dn) det_map[[paste0(".bare_", dn)]]), det_nodes)
     e1 <- gllvam_ast_sub(e, det_map[det_nodes])
-    gllvam_ast_sub(e1, bare_map)
+    gllvam_ast_sub(e1, bare_so_far)
   }
 }
 
@@ -117,8 +119,35 @@ spec_scan_indexing <- function(exprs, data_names) {
   )
 }
 
-# Canonicalize named/positional prior arguments so reversed named args (e.g. normal(sd=2, mean=0))
-# never silently swap parameters in downstream backends.
+# Extract ordered(axis = ...) and fix(values) wrappers from a parameter node's rhs
+spec_parse_wrappers <- function(rhs, dm, data) {
+  ordered_axis <- NULL
+  fix_vals <- NULL
+  cur <- rhs
+  while (is.call(cur) && is.name(cur[[1L]])) {
+    fn <- as.character(cur[[1L]])
+    if (fn == "ordered") {
+      ax <- cur$axis
+      ordered_axis <- if (is.null(ax)) 1L else as.integer(eval(ax, envir = data))
+      cur <- cur[[2L]]
+    } else if (fn == "fix") {
+      raw_fix <- eval(cur[[3L]], envir = data)
+      n_el <- prod(dm)
+      if (length(raw_fix) == 1L) raw_fix <- rep(raw_fix, n_el)
+      fv <- as.numeric(as.vector(raw_fix))
+      if (length(fv) != n_el) {
+        stop(sprintf("graph_gllvam_spec: fix() length %d does not match parameter dim %d", length(fv), n_el), call. = FALSE)
+      }
+      fix_vals <- fv
+      cur <- cur[[2L]]
+    } else {
+      break
+    }
+  }
+  list(ordered_axis = ordered_axis, fix_vals = fix_vals)
+}
+
+# Canonicalize named/positional prior arguments so reversed named args never swap parameters
 spec_canonical_prior_args <- function(dist, raw_args, inline_fn) {
   raw_args <- raw_args %||% list()
   nms <- names(raw_args)
@@ -134,7 +163,6 @@ spec_canonical_prior_args <- function(dist, raw_args, inline_fn) {
       w <- which(nms == k)
       if (length(w) > 0L) return(raw_args[[w[1L]]])
     }
-    # Positional fallback: pick pos-th unnamed argument if available, else pos-th overall
     unnamed <- which(!nzchar(nms))
     if (length(unnamed) >= pos) return(raw_args[[unnamed[pos]]])
     if (length(raw_args) >= pos && !nzchar(nms[pos])) return(raw_args[[pos]])
@@ -160,7 +188,14 @@ spec_canonical_prior_args <- function(dist, raw_args, inline_fn) {
     exponential = list(get_arg(c("rate", "lambda"), 1L, quote(1))),
     beta = list(get_arg(c("shape1", "alpha", "a"), 1L, quote(2)),
                 get_arg(c("shape2", "beta", "b"), 2L, quote(2))),
+    uniform = list(get_arg(c("min", "lower", "a"), 1L, quote(0)),
+                   get_arg(c("max", "upper", "b"), 2L, quote(1))),
     dirichlet = list(get_arg(c("alpha", "concentration"), 1L, quote(1))),
+    lkj_corr = list(get_arg(c("eta", "shape"), 1L, quote(1))),
+    lkj = list(get_arg(c("eta", "shape"), 1L, quote(1))),
+    lkj_corr_cholesky = list(get_arg(c("eta", "shape"), 1L, quote(1))),
+    inv_wishart = list(get_arg(c("df", "nu"), 1L, quote(3)),
+                       get_arg(c("Sigma", "S", "scale", "Psi"), 2L, quote(1))),
     student_t = list(get_arg(c("df", "nu"), 1L, quote(3)),
                      get_arg(c("mean", "mu", "loc"), 2L, quote(0)),
                      get_arg(c("sd", "sigma", "scale"), 3L, quote(1))),
@@ -172,13 +207,15 @@ spec_canonical_prior_args <- function(dist, raw_args, inline_fn) {
   lapply(out_exprs, \(e) spec_ast_to_json(inline_fn(e)))
 }
 
-# Build symbolic Layer 2 Hessian sparsity pattern (likelihood cliques + Layer 2 prior coupling + simplex blocks)
-spec_hessian_sparsity <- function(g, view, u_blocks, obs_names, unit_col, n_obs, inline_fn, target_index_map, clean_data) {
+# Build symbolic Layer 2 Hessian sparsity pattern (likelihood cliques + Layer 2 prior coupling + structured blocks)
+spec_hessian_sparsity <- function(g, view, u_blocks, obs_names, outcomes_spec, inline_fn, target_index_map, clean_data) {
   u_meta <- list()
   off <- 0L
   for (blk in u_blocks) {
     ud <- as.integer(blk$unc_dim)
-    u_meta[[blk$var]] <- list(offset = off, dim = ud, nat_dim = as.integer(blk$dim), bijector = blk$bijector)
+    u_meta[[blk$var]] <- list(offset = off, dim = ud, nat_dim = as.integer(blk$dim),
+                              bijector = blk$bijector, has_fix = !is.null(blk$fix_vals),
+                              has_ord = !is.null(blk$ordered_axis))
     off <- off + ud
   }
   q_u <- off
@@ -195,43 +232,52 @@ spec_hessian_sparsity <- function(g, view, u_blocks, obs_names, unit_col, n_obs,
     }
   }
 
-  # 1. Simplex blocks couple all their own unconstrained coordinates
+  # 1. Structured blocks (simplex, corr, cov, ordered) couple their internal unconstrained coordinates
   for (blk in u_blocks) {
     m <- u_meta[[blk$var]]
-    if (identical(blk$bijector, "simplex") && m$dim > 1L) {
+    if ((blk$bijector %in% c("simplex", "corr", "corr_cholesky", "cov") || m$has_ord) && m$dim > 1L) {
       add_clique(seq.int(m$offset, m$offset + m$dim - 1L))
     }
   }
 
-  # 2. Layer 2 prior-to-prior coupling edges (e.g. b ~ normal(mu_b, s_b))
+  # 2. Layer 2 prior-to-prior coupling edges
   u_names <- names(u_meta)
   for (blk in u_blocks) {
     v <- blk$var
     prior_vars <- intersect(all.vars(inline_fn(g$nodes[[v]]$rhs)), setdiff(u_names, v))
     if (length(prior_vars) > 0L) {
       mv <- u_meta[[v]]
-      v_idx <- seq.int(mv$offset, mv$offset + mv$dim - 1L)
+      v_idx <- if (mv$dim > 0L) seq.int(mv$offset, mv$offset + mv$dim - 1L) else integer()
       for (pv in prior_vars) {
         mp <- u_meta[[pv]]
-        add_clique(c(v_idx, seq.int(mp$offset, mp$offset + mp$dim - 1L)))
+        p_idx <- if (mp$dim > 0L) seq.int(mp$offset, mp$offset + mp$dim - 1L) else integer()
+        add_clique(c(v_idx, p_idx))
       }
     }
   }
 
-  # 3. Classify indexed vs global Layer 2 variables in likelihood & Layer 1 priors
+  # 3. Likelihood & Layer 1 cliques (per outcome)
   l1_vars <- c(view$slot3_latent$layer1_cont$vars, view$slot3_latent$layer1_disc$vars)
   lik_exprs <- c(
     lapply(obs_names, \(ov) inline_fn(g$nodes[[ov]]$rhs)),
     lapply(l1_vars, \(lv) inline_fn(g$nodes[[lv]]$rhs))
   )
 
+  # Any multi-outcome model with differing lengths or structured/fixed/2D blocks treats those blocks densely (always safe!)
+  obs_lens <- vapply(outcomes_spec, `[[`, integer(1), "n_obs")
+  single_obs_len <- length(unique(obs_lens)) == 1L
+  n_obs <- obs_lens[1L]
+  unit_col <- outcomes_spec[[1L]]$plate
+
   var_index_col <- list()
   global_u_vars <- character()
   for (blk in u_blocks) {
     v <- blk$var
+    m <- u_meta[[v]]
+    if (m$dim == 0L) next
     cols_v <- intersect(target_index_map[[v]] %||% character(), names(clean_data))
-    # Only use single-column 1D observation index for non-simplex 1D blocks; simplex or 2D blocks are dense
-    if (!identical(blk$bijector, "simplex") && length(blk$shape) == 1L &&
+    if (single_obs_len && !(blk$bijector %in% c("simplex", "corr", "corr_cholesky", "cov")) &&
+        !m$has_fix && !m$has_ord && length(blk$shape) == 1L &&
         length(cols_v) == 1L && length(clean_data[[cols_v]]) == n_obs) {
       var_index_col[[v]] <- cols_v
     } else if (any(vapply(lik_exprs, \(e) v %in% all.vars(e), logical(1)))) {
@@ -294,7 +340,7 @@ spec_hessian_sparsity <- function(g, view, u_blocks, obs_names, unit_col, n_obs,
 #' @param g A `jaba_graph` from [jaba_graph()].
 #' @param out_dir Optional directory path where `spec.json` and `data.bin` are written. When
 #'   `NULL`, returns the in-memory `spec` list without writing files.
-#' @param allow_3pl Logical; whether to certify 3PL guessing expressions.
+#' @param allow_3pl Logical; whether to certify 3PL/4PL guessing expressions.
 #' @return A list with `spec`, `view`, and (when `out_dir` is provided) `spec_path` and `bin_path`.
 #' @export
 graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
@@ -303,47 +349,22 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
 
   decl <- g$cache$decl_ir %||% ir_compile_decls(g)
   nodes <- g$nodes
-  dims <- decl$dims
+  dims <- gllvam_resolve_shapes(nodes, decl$dims, g$data)
   inline_fn <- spec_make_inliner(g, dims)
   empty_map <- structure(list(), names = character(0))
 
-  # 1. Outcomes
   obs_names <- names(view$slot1_outcomes)
   if (length(obs_names) == 0L) stop("graph_gllvam_spec: graph has no observed outcome nodes", call. = FALSE)
-  outcomes_spec <- list()
-  obs_lengths <- integer()
-  for (ov in obs_names) {
-    nd <- nodes[[ov]]
-    ov_info <- view$slot1_outcomes[[ov]]
-    lk <- gllvam_extract_outcome_link(nd, allow_3pl = allow_3pl,
-                                      disc_lats = view$slot3_latent$layer1_disc$vars)
-    eta_inlined <- inline_fn(lk$eta)
-    extra_inlined <- lapply(lk$extra, inline_fn)
-    y_val <- g$data[[ov]]
-    obs_lengths[[ov]] <- length(y_val)
-    extra_json <- if (length(extra_inlined) > 0L) lapply(extra_inlined, spec_ast_to_json) else empty_map
-    outcomes_spec[[ov]] <- list(
-      name = ov,
-      dist = ov_info$dist,
-      link = ov_info$link,
-      n_obs = as.integer(length(y_val)),
-      eta_ast = spec_ast_to_json(eta_inlined),
-      extra_asts = extra_json
-    )
-  }
-  if (length(unique(obs_lengths)) > 1L) {
-    stop("graph_gllvam_spec: multi-outcome models with differing observation lengths are not yet supported (",
-         paste(names(obs_lengths), obs_lengths, sep = "=", collapse = ", "), ")", call. = FALSE)
-  }
-  n_obs <- as.integer(obs_lengths[[1L]])
 
-  # 2. Structural scan of all ASTs for index columns & indexed targets
+  l1_c_vars <- view$slot3_latent$layer1_cont$vars
+  l1_d_vars <- view$slot3_latent$layer1_disc$vars
+  all_l1 <- c(l1_c_vars, l1_d_vars)
+
+  # Structural scan of all ASTs for index columns & indexed targets
   all_inlined <- lapply(nodes, \(x) inline_fn(x$rhs))
   idx_scan <- spec_scan_indexing(all_inlined, names(g$data))
 
-  # 3. Primary Layer 1 plate & unit count
-  l1_c_vars <- view$slot3_latent$layer1_cont$vars
-  l1_d_vars <- view$slot3_latent$layer1_disc$vars
+  # Primary Layer 1 plate & unit count
   primary_plate <- view$slot3_latent$layer1_cont$plate
   if ((is.null(primary_plate) || is.na(primary_plate)) && length(l1_d_vars) > 0L) {
     cand <- idx_scan$target_index_map[[l1_d_vars[1L]]]
@@ -351,12 +372,66 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
   }
   if (is.na(primary_plate %||% NA_character_)) primary_plate <- NULL
 
-  index_cols <- unique(c(primary_plate, idx_scan$index_cols))
+  # Per-outcome plate detection (supports multi-outcome models with differing lengths like ctar/mnar/riclpm!)
+  find_first_l1_plate <- function(expr, n_ov) {
+    found <- NULL
+    walk <- function(e) {
+      if (!is.null(found) || missing(e) || !is.call(e)) return()
+      if (identical(e[[1L]], as.name("[")) && is.name(e[[2L]]) && as.character(e[[2L]]) %in% all_l1) {
+        ix1 <- e[[3L]]
+        if (is.name(ix1)) {
+          cn <- as.character(ix1)
+          if (cn %in% names(g$data) && length(g$data[[cn]]) == n_ov) { found <<- cn; return() }
+        }
+      }
+      for (a in as.list(e)[-1L]) if (!missing(a)) walk(a)
+    }
+    walk(expr)
+    found
+  }
+
+  outcomes_spec <- list()
+  all_obs_cols <- character()
+  for (ov in obs_names) {
+    nd <- nodes[[ov]]
+    ov_info <- view$slot1_outcomes[[ov]]
+    lk <- gllvam_extract_outcome_link(nd, allow_3pl = allow_3pl, disc_lats = l1_d_vars, inline_fn = inline_fn)
+    eta_inlined <- inline_fn(lk$eta)
+    extra_inlined <- lapply(lk$extra, inline_fn)
+    y_val <- g$data[[ov]]
+    n_ov <- as.integer(length(y_val))
+    ov_plate <- find_first_l1_plate(eta_inlined, n_ov)
+    if (is.null(ov_plate) && !is.null(primary_plate) && length(g$data[[primary_plate]]) == n_ov) {
+      ov_plate <- primary_plate
+    }
+    # Which data columns appear in this outcome with length n_ov?
+    ov_vars <- unique(c(ov, all.vars(eta_inlined), unlist(lapply(extra_inlined, all.vars))))
+    ov_obs_cols <- Filter(function(vn) {
+      vn %in% names(g$data) && is.null(dim(g$data[[vn]])) && length(g$data[[vn]]) == n_ov &&
+        !(vn %in% idx_scan$indexed_targets && vn != ov)
+    }, ov_vars)
+    if (!is.null(ov_plate)) ov_obs_cols <- unique(c(ov_obs_cols, ov_plate))
+    all_obs_cols <- unique(c(all_obs_cols, ov_obs_cols))
+
+    extra_json <- if (length(extra_inlined) > 0L) lapply(extra_inlined, spec_ast_to_json) else empty_map
+    outcomes_spec[[ov]] <- list(
+      name = ov,
+      dist = ov_info$dist,
+      link = ov_info$link,
+      n_obs = n_ov,
+      plate = ov_plate,
+      obs_cols = I(ov_obs_cols),
+      eta_ast = spec_ast_to_json(eta_inlined),
+      extra_asts = extra_json
+    )
+  }
+  n_obs <- as.integer(outcomes_spec[[1L]]$n_obs)
+
+  index_cols <- unique(c(primary_plate, unlist(lapply(outcomes_spec, `[[`, "plate")), idx_scan$index_cols))
   index_cols <- intersect(index_cols, names(g$data))
 
-  # 4. Sanitize & validate data columns (encode factor/character indices; validate 1-based integers; check Inf)
+  # Sanitize & validate data columns
   clean_data <- list()
-  obs_cols <- character()
   for (nm in names(g$data)) {
     val <- g$data[[nm]]
     is_obs_y <- nm %in% obs_names
@@ -379,7 +454,6 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
       }
       if (!is.null(dim(val))) dim(dv) <- dim(val)
       clean_data[[nm]] <- dv
-      if (is.null(dim(val)) && length(dv) == n_obs) obs_cols <- c(obs_cols, nm)
       next
     }
 
@@ -395,7 +469,6 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
       iv <- as.integer(flat)
       if (!is.null(dim(val))) dim(iv) <- dim(val)
       clean_data[[nm]] <- iv
-      if (is.null(dim(val)) && length(iv) == n_obs) obs_cols <- c(obs_cols, nm)
       next
     }
 
@@ -413,14 +486,10 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
       if (!is.null(dim(val))) dim(dv) <- dim(val)
       clean_data[[nm]] <- dv
     }
-    if (is.null(dim(val)) && length(clean_data[[nm]]) == n_obs && !(nm %in% idx_scan$indexed_targets)) {
-      obs_cols <- c(obs_cols, nm)
-    }
   }
-  obs_cols <- unique(obs_cols)
 
   # Derive n_units from L1 declaration dim (falling back to max(primary_plate) or n_obs)
-  l1_first <- c(l1_c_vars, l1_d_vars)[1L]
+  l1_first <- all_l1[1L]
   n_units <- if (!is.null(l1_first) && !is.na(l1_first) && !is.null(dims[[l1_first]])) {
     as.integer(dims[[l1_first]][1L])
   } else if (!is.null(primary_plate) && primary_plate %in% names(clean_data)) {
@@ -435,45 +504,81 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
     }
   }
 
-  # 5. Layer 1 Continuous & Discrete
+  # Layer 1 Continuous (supporting normal AND multi_normal with cov / sd + corr)
   l1_cont_specs <- lapply(l1_c_vars, function(lv) {
     nd <- nodes[[lv]]
     dm <- as.integer(dims[[lv]] %||% 1L)
     ncol_k <- if (length(dm) >= 2L) dm[2L] else 1L
     mu_raw <- nd$args$mean %||% nd$args$mu %||% nd$args[[1L]] %||% quote(0)
-    sd_raw <- nd$args$sd %||% nd$args$sigma %||% nd$args[[2L]] %||% quote(1)
+    if (isTRUE(nd$dist %in% c("multi_normal", "mvnorm"))) {
+      list(
+        var = lv,
+        dist = "multi_normal",
+        dim = as.integer(prod(dm)),
+        shape = I(dm),
+        n_cols = as.integer(ncol_k),
+        plate = primary_plate,
+        mean_ast = spec_ast_to_json(inline_fn(mu_raw)),
+        cov_ast = if (!is.null(nd$args$cov)) spec_ast_to_json(inline_fn(nd$args$cov)) else NULL,
+        sd_ast = if (!is.null(nd$args$sd %||% nd$args$sigma)) spec_ast_to_json(inline_fn(nd$args$sd %||% nd$args$sigma)) else NULL,
+        corr_ast = if (!is.null(nd$args$corr)) spec_ast_to_json(inline_fn(nd$args$corr)) else NULL
+      )
+    } else {
+      sd_raw <- nd$args$sd %||% nd$args$sigma %||% nd$args[[2L]] %||% quote(1)
+      list(
+        var = lv,
+        dist = "normal",
+        dim = as.integer(prod(dm)),
+        shape = I(dm),
+        n_cols = as.integer(ncol_k),
+        plate = primary_plate,
+        mean_ast = spec_ast_to_json(inline_fn(mu_raw)),
+        sd_ast = spec_ast_to_json(inline_fn(sd_raw))
+      )
+    }
+  })
+
+  # Layer 1 Discrete (supporting categorical(prob=...), categorical(logit=...), and multi-column bernoulli(pk, dim=c(N,K)))
+  l1_disc_specs <- lapply(l1_d_vars, function(dv) {
+    nd <- nodes[[dv]]
+    dm <- as.integer(dims[[dv]] %||% 1L)
+    ncol_k <- if (length(dm) >= 2L) dm[2L] else 1L
+    has_logit <- !is.null(nd$args$logit)
+    prob_raw <- if (has_logit) nd$args$logit else (nd$args$prob %||% nd$args$p %||% nd$args[[1L]])
     list(
-      var = lv,
+      var = dv,
+      dist = nd$dist,
       dim = as.integer(prod(dm)),
       shape = I(dm),
       n_cols = as.integer(ncol_k),
       plate = primary_plate,
-      mean_ast = spec_ast_to_json(inline_fn(mu_raw)),
-      sd_ast = spec_ast_to_json(inline_fn(sd_raw))
-    )
-  })
-
-  l1_disc_specs <- lapply(l1_d_vars, function(dv) {
-    nd <- nodes[[dv]]
-    prob_raw <- nd$args$prob %||% nd$args$p %||% nd$args[[1L]]
-    list(
-      var = dv,
-      dist = nd$dist,
-      dim = as.integer(prod(dims[[dv]] %||% 1L)),
-      plate = primary_plate,
       n_classes = as.integer(view$counts$C_classes),
+      prob_link = if (has_logit) "logit" else "prob",
       prob_ast = spec_ast_to_json(inline_fn(prob_raw))
     )
   })
 
-  # 6. Layer 2 u & Layer 3 h parameter blocks with canonicalized prior args and full shapes
+  # Layer 2 u & Layer 3 h parameter blocks (supporting ordered, fix, corr, cov, interval, simplex)
   prior_block_spec <- function(v, layer_tag) {
     nd <- nodes[[v]]
     dist <- nd$dist %||% "normal"
     bij <- gllvam_bijector_of(dist)
     dm <- as.integer(dims[[v]] %||% 1L)
     nat_dim <- as.integer(prod(dm))
-    unc_dim <- if (identical(bij, "simplex")) as.integer(nat_dim - 1L) else nat_dim
+    wrap <- spec_parse_wrappers(nd$rhs, dm, g$data)
+
+    unc_dim <- if (!is.null(wrap$fix_vals)) {
+      as.integer(sum(is.na(wrap$fix_vals)))
+    } else if (identical(bij, "simplex")) {
+      as.integer(nat_dim - 1L)
+    } else if (bij %in% c("corr", "corr_cholesky") && length(dm) == 2L) {
+      as.integer(dm[1L] * (dm[1L] - 1L) / 2L)
+    } else if (identical(bij, "cov") && length(dm) == 2L) {
+      as.integer(dm[1L] * (dm[1L] + 1L) / 2L)
+    } else {
+      nat_dim
+    }
+
     list(
       var = v,
       layer = layer_tag,
@@ -482,6 +587,8 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
       dim = nat_dim,
       shape = I(dm),
       unc_dim = unc_dim,
+      ordered_axis = wrap$ordered_axis,
+      fix_vals = if (!is.null(wrap$fix_vals)) I(wrap$fix_vals) else NULL,
       arg_asts = spec_canonical_prior_args(dist, nd$args, inline_fn)
     )
   }
@@ -492,15 +599,13 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
   h_vars <- intersect(names(nodes), view$slot4_priors_hyper$names)
   l3_blocks <- lapply(h_vars, prior_block_spec, layer_tag = "layer3_h")
 
-  # 7. Symbolic Layer 2 Hessian sparsity pattern
   hess_pattern <- spec_hessian_sparsity(
-    g, view, l2_blocks, obs_names,
-    unit_col = primary_plate, n_obs = n_obs,
+    g, view, l2_blocks, obs_names, outcomes_spec,
     inline_fn = inline_fn, target_index_map = idx_scan$target_index_map,
     clean_data = clean_data
   )
 
-  # 8. Pack data.bin in raw Fortran column-major order (works identically for 1D, 2D, 3D, 4D+ arrays)
+  # Pack data.bin in raw Fortran column-major order
   data_manifest <- empty_map
   spec_path <- NULL
   bin_path <- NULL
@@ -513,7 +618,7 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
       for (nm in names(clean_data)) {
         val <- clean_data[[nm]]
         shp <- if (!is.null(dim(val))) as.integer(dim(val)) else as.integer(length(val))
-        flat <- as.vector(val) # Raw R column-major (order = "F")
+        flat <- as.vector(val)
         if (is.integer(val)) {
           writeBin(flat, con, size = 4L, endian = "little")
           nbytes <- 4 * length(flat)
@@ -527,7 +632,7 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
           dtype = dtype,
           order = "F",
           shape = I(shp),
-          is_scalar = is.null(dim(val)) && length(flat) == 1L && !(nm %in% idx_scan$indexed_targets) && !(nm %in% obs_cols),
+          is_scalar = is.null(dim(val)) && length(flat) == 1L && !(nm %in% idx_scan$indexed_targets) && !(nm %in% all_obs_cols),
           offset = byte_off,
           nbytes = nbytes
         )
@@ -549,7 +654,7 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
     ),
     primary_plate = primary_plate,
     index_cols = I(index_cols),
-    obs_cols = I(obs_cols),
+    obs_cols = I(all_obs_cols),
     indexed_data_cols = I(intersect(idx_scan$indexed_targets, names(clean_data))),
     outcomes = unname(outcomes_spec),
     layer1_cont = l1_cont_specs,
@@ -565,7 +670,7 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
       stop("graph_gllvam_spec: package `jsonlite` is required when `out_dir` is specified", call. = FALSE)
     }
     spec_path <- file.path(out_dir, "spec.json")
-    jsonlite::write_json(spec, spec_path, auto_unbox = TRUE, null = "null", digits = NA, pretty = FALSE)
+    jsonlite::write_json(spec, spec_path, auto_unbox = TRUE, null = "null", na = "null", digits = NA, pretty = FALSE)
   }
   list(spec = spec, view = view, spec_path = spec_path, bin_path = bin_path)
 }

@@ -1,63 +1,69 @@
 # jaba.ir
 
-**Layer 1 DSL frontend and intermediate representation (IR) for the jaba packages (`jaba.rtmb`, `jaba.torch`, `jaba` and `jaba.code`).**
+**Unified model DSL, graph intermediate representation (IR), GLLVAM exporter, and post-processing interface for the `jaba` ecosystem.**
 
-Status: under development. The interface may still change, the package is not on CRAN, and there is no paper describing it yet.
+Version: 0.8.1. Status: under active development (not yet on CRAN).
 
-`jaba.ir` cleanly separates two compiler layers:
-- **`jaba` DSL (Frontend)**: A PyMC/Stan-style vectorized R model language (`jaba_model()`, `dsl_set_inference()`, `dsl_translate()`) built around *"one obvious way, fail fast"*.
-- **`jaba` IR (Middle-end)**: A backend-agnostic graph intermediate representation (`ir_compile()`, `ir_layer()`, `transform_plan()`, `ir_validate()`) shared across `jaba.rtmb` (`RTMB` + `anvl`), [`jaba.torch`](https://github.com/jiewenTsai/jaba.torch) (R `torch`) and `jaba` (Gibbs and ECM in C++).
+`jaba.ir` defines one declarative probabilistic model syntax (`jaba_model()`, `jaba_graph()`) and compiles it into a backend-agnostic graph IR shared by every inference engine in the **jaba Big 5** family: [`jaba.torch`](https://github.com/jiewenTsai/jaba.torch) / [`pyjaba`](https://github.com/jiewenTsai/pyjaba), [`jaba.nuts`](https://github.com/jiewenTsai/jaba.nuts), and [`jaba`](https://github.com/jiewenTsai/jaba).
 
-## Features
+## Key Features
 
-- **One-Obvious-Way Embedded DSL (`jaba_model()`, `dsl_translate()`)**
-  - Arbitrary-order composable pipes (`|> fix()`, `|> tie()`, `|> ordered()`, `|> cut()`, `|> censor()`, `|> quadrature()`, `|> grid()`, `|> laplace()`, `|> enumerate()`, `|> vi()`, `|> latent()`) with fail-fast duplicate and conflict detection.
-  - Strict mode (`strict = TRUE`, default; legacy escape hatch `options(jaba.ir.strict = FALSE)`):
-    - Explicit `observed = TRUE` on observed stochastic statements.
-    - Closed lexical scope (`data` + `coords` only; no silent `.GlobalEnv` leakage).
-    - Canonical R link functions (`plogis`, `pnorm`, `qlogis`, `qnorm`).
-    - Required `|> ordered()` on free cutpoints of `ordered_logistic()` and `ordered_probit()`.
-  - General $K$-component finite mixtures (`y ~ mixture(w, d1, ..., dK, observed = TRUE)` and joint `c(y, rt) ~ mixture(w, { ... }, ..., observed = TRUE)`) and custom `loglik()`. Your own functions are registered with `options(jaba.ir.custom_funs = list(name = f))`.
+- **Declarative Model DSL & Explicit Graph Actions (`jaba_model()`, `jaba_graph()`)**
+  - Clean PyMC/Stan-style vectorized R syntax with composable constraints (`|> fix()`, `|> tie()`, `|> ordered()`, `|> cut()`, `|> censor()`).
+  - Explicit inference actions on graphs without cluttering model equations: `integrate_out()`, `profile_out()`, `condition_out()`, and `cut_from()`.
+  - Unified `fit(g, method)` dispatcher with capability validation (`cvb()`, `gva()`, `iwvi()`, `nuts()`, `gibbs()`, `ecm()`).
+  - Strict mode (`strict = TRUE` by default): requires explicit `observed = TRUE`, closed lexical scope (`data` + `coords`), canonical R link functions, and `|> ordered()` on free cutpoints of `ordered_logistic()` / `ordered_probit()`.
+- **5-Slot GLLVAM View & Binary Spec Exporter (`graph_gllvam_view()`, `graph_gllvam_spec()`)**
+  - Certifies graphs into the canonical 3-layer GLLVAM structure (Layer 1 unit-level continuous/discrete latents, Layer 2 high-dimensional parameters, Layer 3 hyperparameters, plus observed outcomes and sparse Hessian edges).
+  - Exports lossless Schema v1.0 JSON + Fortran-order binary `data.bin` directly consumed by `jaba.torch` and standalone Python `pyjaba`.
 - **Psychometric Primitives & Dimensional Safety**
-  - `|> ordered(axis = )`: stick-breaking ascending transform with exact log-Jacobian for 1D/2D/3D cutpoints.
-  - `|> tie(map)`: equality constraints composable with `|> fix()` and `|> ordered()`, lowering to one canonical free parameter per constraint group (zero prior double-counting).
-  - `|> fix(values)`: elements held at given values are constants, not data for the parameters of their prior. `|> fix(values, as_data = TRUE)` counts them as data, for known values from the same population, such as the abilities of anchor persons. `dsl_translate()` returns in `held` which elements are fixed, whether they count and for which parameters.
-  - `multi_normal(mu, sd = s, corr = R)`: direct covariance construction from `lkj_corr()` and SD vectors.
-  - Bounds (`lower =`, `upper =`) as one number, one per element, or one per row or column. `fix()` outside the range of the prior, and rounding of a continuous unknown (`round()`, `as.integer()`, `%%`), stop with the names.
-  - PyMC-style named dimensions and `coords` (`dim = c("person", "item")` or `dim = c(person = N, item = J)`) with named-axis 2D/3D broadcasting.
-  - 3D parameter arrays (`cut[item, , group]`), multi-variable `enumerate()` (Multilevel LCA), and first-order discrete Markov chains `markov(init, trans, dim = c(N, T)) |> enumerate()` (LTA / HMM).
-- **Smooth curves of a covariate (`smooth_basis()`, `smooth_curve()`)**
-  - `smooth_basis(age)` gives two pieces of data, a straight line and bends. In the model the curve is `slope * line + wiggle %*% w` with `w ~ normal(0, curve_sd, dim = K) |> laplace()`, and the data decide how much it bends.
-  - `smooth_curve(fit, basis)` gives the curve with its band, for fits of `jaba`, `jaba.torch` and `jaba.rtmb`. See `?smooth_basis`.
-- **Model–Inference Decoupling**
-  - Declare algorithm-agnostic latent variables with `|> latent()` and assign or switch strategies via `dsl_set_inference(model, ...)` or `dsl_translate(..., inference = list(...))`.
-- **Graph IR, Layer Planning & Static AST Lowering**
-  - Topological sorting, SCC checks, unconstrained transforms (`identity`, `log`, `logit`, `simplex`, `ordered`, `pd`). The unused static sparse AST lowering (`ir_lower_*()`) was archived to `jaba.torch-legacy` in 0.2.1.
-  - Does not import `torch` or `RTMB` (imports only `graphics`, `splines`, `stats` and `utils`; requires R >= 4.4.0). The few functions that evaluate log densities in R read the density and function tables of jaba.rtmb when that package is loaded.
+  - `|> ordered(axis = )` stick-breaking ascending transform with exact log-Jacobian for 1D/2D/3D cutpoints.
+  - `|> fix(values)` and `|> fix(values, as_data = TRUE)` for anchor items, reference categories, and identification constraints.
+  - `multi_normal(mu, sd = s, corr = R)` with `lkj_corr()`, `inv_wishart()`, `dirichlet()`, general $K$-component `mixture()`, `partial_credit()`, `ordered_logistic()`, `ordered_probit()`, `bernoulli_4pl()`, and custom `loglik()`.
+  - Smooth covariate curves via `smooth_basis()` and `smooth_curve()` across backends.
+- **Unified Post-Processing Generics**
+  - Consistent `coef()`, `vcov()`, `logLik()`, `predict()`, `simulate()`, `smooth_curve()`, `fit_worlds()`, `fit_values()`, and `fit_scores()` across fitted graphs.
+- **Lightweight Pure-R Dependencies**
+  - Requires R >= 4.4.0 and imports only `generics`, `graphics`, `splines`, `stats`, and `utils` (zero C++, `torch`, or `RTMB` compile dependency).
 
 ## Installation
 
 ```r
-# From R-universe (recommended)
-install.packages("jaba.ir", repos = c("https://jiewentsai.r-universe.dev", "https://cloud.r-project.org"))
-
-# Or from GitHub
 # install.packages("remotes")
-remotes::install_github("jiewenTsai/jaba.ir")
+remotes::install_github("jiewenTsai/jaba.ir", ref = "refactor/gllvam-2026-12-28")
 ```
 
-## Related packages
+## Quick Start
 
-| Package | What it does |
-|---|---|
-| jaba.ir | This package. The model language `jaba_model()`, the graph intermediate representation, the transforms and the declaration-level graph plan. Every other package reads it |
-| jaba.rtmb | The RTMB engine: each unknown gets its own integration method (quadrature, grid, sum, Laplace); the outer layer is fitted by ML, ELGM or MCMC |
-| jaba.torch | The R torch engine. Writes a model as a lumos functional model: MML, MAP, Laplace, variational inference and sampling |
-| lumos | Float64 torch primitives, bijectors, quadrature and batched engines under jaba.torch |
-| jaba | Conditional updates planned from the graph: Gibbs sampling and ECM, with a C++ core |
-| jaba.code | Writes a jaba model's sampler or ECM as plain R code; the message graph and the rules can be edited |
-| libjaba | Header-only C++ core (Polya-Gamma, truncated normal, ordinal responses, elementary symmetric functions) that jaba links to |
+```r
+library(jaba.ir)
+
+m <- jaba_model({
+  a     ~ lognormal(0, 0.5, dim = J)
+  b     ~ normal(0, 1.5, dim = J)
+  theta ~ normal(0, 1, dim = N)
+  y     ~ bernoulli(logit = a[item] * theta[person] - b[item], observed = TRUE)
+})
+
+g <- jaba_graph(m, data) |> integrate_out(theta)
+
+# Fit the exact same graph across any Big 5 backend:
+fit_cvb  <- fit(g, jaba.torch::cvb())                 # 3-layer PyTorch AGHQ + Laplace + PSIS
+fit_nuts <- fit(g, jaba.nuts::nuts(laplace = TRUE))   # RTMB sparse Laplace + tmbstan HMC
+fit_ecm  <- fit(g, jaba::ecm())                       # Rcpp Gauss-Hermite ECM
+fit_mcmc <- fit(jaba_graph(m, data), jaba::gibbs())   # Rcpp blocked Gibbs fallback
+```
+
+## The `jaba` Big 5 Ecosystem
+
+| Package | Language | Role |
+|---|---|---|
+| **[jaba.ir](https://github.com/jiewenTsai/jaba.ir)** | R | **This package.** Shared model DSL, `jaba_graph()`, 5-slot GLLVAM view/spec exporter, and post-processing generics. |
+| **[pyjaba](https://github.com/jiewenTsai/pyjaba)** | Python | Standalone float64 PyTorch + SciPy 3-layer GLLVAM & MADL inference engine (`cvb`, `gva`, `iwvi`), `jaba.ir`-compatible DSL, native `torch.nn.Module` API, and 5 extension registries. |
+| **[jaba.torch](https://github.com/jiewenTsai/jaba.torch)** | R | Thin R bridge (`cmdstanr`-style) running a fork-safe persistent Python worker synced from `pyjaba` (`cvb()`, `gva()`, `iwvi()`). |
+| **[jaba.nuts](https://github.com/jiewenTsai/jaba.nuts)** | R | Lightweight direct `jaba_graph()` → `RTMB` → `tmbstan` HMC/NUTS backend (`laplace = FALSE/TRUE`) covering both GLLVAM and general models. |
+| **[jaba](https://github.com/jiewenTsai/jaba)** | R / Rcpp | Self-contained C++ `gibbs()` (universal MCMC fallback) and `ecm()` (MAP/ML/CML) engine plus psychometric scoring, SE, and diagnostic tools. |
 
 ## License
 
-jaba.ir is free software under the GNU General Public License, version 3 or later (GPL (>= 3)); see [LICENSE.md](LICENSE.md). Copyright (C) 2026 Jie-Wen Tsai.
+`jaba.ir` is free software under the GNU General Public License, version 3 or later (`GPL (>= 3)`); see [LICENSE.md](LICENSE.md). Copyright (C) 2026 Jie-Wen Tsai.

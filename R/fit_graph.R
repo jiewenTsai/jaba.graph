@@ -323,8 +323,8 @@ graph_integrals <- function(g, integral) graph_integral(integral, graph_with(g, 
 #' @export
 graph_marked_model <- function(g, integral = NULL, default = list()) {
   out <- graph_with(g, "integrate_out")
-  # 舊標記的變數保留它自己的方法
-  marked <- names(g$nodes)[vapply(g$nodes, \(x) !is.null(x$mark), NA)]
+  # 舊標記的變數保留它自己的方法；|> latent() 則交由引擎依分配自動選取（連續 quadrature / 離散 enumerate）
+  marked <- names(g$nodes)[vapply(g$nodes, \(x) !is.null(x$mark) && !identical(x$mark, "latent"), NA)]
   how <- graph_integral(integral, out)
   spec <- lapply(stats::setNames(nm = out), \(v) {
     if (!is.null(how[[v]])) return(graph_mark(how[[v]]))
@@ -379,7 +379,7 @@ graph_default_crossed <- function(g, method) {
 
 # 積掉的連續變數裡，互相交叉的：先用宣告層索引欄檢查，避免觸發列級 IR 展開
 graph_crossed <- function(g) {
-  vars <- Filter(\(v) !g$nodes[[v]]$dist %in% dsl_discrete && is.null(g$nodes[[v]]$mark), graph_with(g, "integrate_out"))
+  vars <- Filter(\(v) !g$nodes[[v]]$dist %in% dsl_discrete && (is.null(g$nodes[[v]]$mark) || identical(g$nodes[[v]]$mark, "latent")), graph_with(g, "integrate_out"))
   if (length(vars) < 2L) return(character())
   cols <- graph_columns(g)
   # Fast declaration-level check when every variable maps to a single aligned observation-length index column in g$data

@@ -52,7 +52,7 @@ graph_node <- function(s) {
   parsed <- dsl_statement(s)
   lhs <- s[[2L]]
   rhs <- s[[3L]]
-  verbs <- c(names(dsl_methods), "integrate")
+  verbs <- c(names(dsl_methods), "integrate", "manifest")
   strip <- function(e) {
     if (is.call(e) && is.name(e[[1L]])) {
       fn <- as.character(e[[1L]])

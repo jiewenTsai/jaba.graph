@@ -385,11 +385,11 @@ dsl_method <- function(m, name, strict = TRUE) {
   list(name = dsl_method_canonical(fn), args = args)
 }
 
-# 任意順序剝離可組合管線修飾子：fix / tie / ordered / cut / censor / method
+# 任意順序剝離可組合管線修飾子：fix / tie / ordered / cut / censor / manifest / method
 dsl_peel_pipes <- function(rhs, name, strict = TRUE) {
   method_verbs <- c(names(dsl_methods), "integrate")
-  all_verbs <- c("fix", "tie", "ordered", "cut", "censor", method_verbs)
-  out <- list(rhs = rhs, fix = NULL, as_data = NULL, tie = NULL, ordered = NULL, cut = NULL, censor = NULL, method = NULL)
+  all_verbs <- c("fix", "tie", "ordered", "cut", "censor", "manifest", method_verbs)
+  out <- list(rhs = rhs, fix = NULL, as_data = NULL, tie = NULL, ordered = NULL, cut = NULL, censor = NULL, manifest = NULL, method = NULL)
   seen <- character()
 
   while (is.call(rhs) && is.name(rhs[[1]]) && as.character(rhs[[1]]) %in% all_verbs) {
@@ -440,6 +440,11 @@ dsl_peel_pipes <- function(rhs, name, strict = TRUE) {
         stop(sprintf("jaba_model: write `%s ~ dist(...) |> censor(lower =, upper =)` (one or both)", name), call. = FALSE)
       }
       out$censor <- cargs
+    } else if (fn == "manifest") {
+      if (length(rhs) != 2L) {
+        stop(sprintf("jaba_model: write `%s ~ dist(...) |> manifest()` with no arguments", name), call. = FALSE)
+      }
+      out$manifest <- TRUE
     } else {
       out$method <- dsl_method(rhs, name, strict = strict)
     }
@@ -448,6 +453,11 @@ dsl_peel_pipes <- function(rhs, name, strict = TRUE) {
 
   out$rhs <- rhs
   # 互斥組合立即攔截
+  if (!is.null(out$manifest) && (!is.null(out$method) || !is.null(out$fix) || !is.null(out$tie) ||
+      !is.null(out$ordered) || !is.null(out$cut))) {
+    stop(sprintf("jaba_model: manifest() is for observed data; `%s` cannot combine manifest() with fix/tie/ordered/cut/method", name),
+      call. = FALSE)
+  }
   if (!is.null(out$censor) && (!is.null(out$method) || !is.null(out$fix) || !is.null(out$tie) ||
       !is.null(out$ordered) || !is.null(out$cut))) {
     stop(sprintf("jaba_model: censor() is for observed data; `%s` cannot combine censor() with fix/tie/ordered/cut/method", name),
@@ -711,30 +721,53 @@ dsl_statement <- function(s, strict = TRUE) {
   lhs_vars <- dsl_parse_lhs_vars(s[[2]])
   rhs <- s[[3]]
 
-  # 單一或多結果混合敘述：y ~ mixture(...) 或 c(y, rt) ~ mixture(...)
-  if (is_tilde && is.call(rhs) && identical(rhs[[1]], as.name("mixture"))) {
-    return(dsl_parse_mixture(rhs, lhs_vars = lhs_vars, strict = strict))
+  lhs_label <- paste(lhs_vars, collapse = ", ")
+  peeled <- dsl_peel_pipes(rhs, lhs_label, strict = strict)
+  base_rhs <- peeled$rhs
+
+  merge_manifest <- function(obs_arg, label) {
+    if (isTRUE(peeled$manifest)) {
+      if (!is.null(obs_arg)) {
+        stop(sprintf("jaba_model: do not combine `observed =` and `|> manifest()` on `%s`", label), call. = FALSE)
+      }
+      return(TRUE)
+    }
+    obs_arg
   }
-  # 多結果自訂對數概似：c(y, rt) ~ loglik(expr, observed = TRUE)
+
+  # 單一或多結果混合敘述：y ~ mixture(...) 或 c(y, rt) ~ mixture(...) |> manifest()
+  if (is_tilde && is.call(base_rhs) && identical(base_rhs[[1]], as.name("mixture"))) {
+    if (!is.null(peeled$censor) || !is.null(peeled$method) || !is.null(peeled$fix) ||
+        !is.null(peeled$tie) || !is.null(peeled$ordered) || !is.null(peeled$cut)) {
+      stop(sprintf("jaba_model: mixture() on `%s` only supports `|> manifest()` as a pipe modifier", lhs_label), call. = FALSE)
+    }
+    res <- dsl_parse_mixture(base_rhs, lhs_vars = lhs_vars, strict = strict)
+    res$observed <- merge_manifest(res$observed, lhs_label)
+    return(res)
+  }
+  # 多結果自訂對數概似：c(y, rt) ~ loglik(expr) |> manifest()
   if (is_tilde && length(lhs_vars) > 1L) {
-    if (is.call(rhs) && identical(rhs[[1]], as.name("loglik"))) {
-      m <- dsl_match(rhs)
+    if (is.call(base_rhs) && identical(base_rhs[[1]], as.name("loglik"))) {
+      if (!is.null(peeled$censor) || !is.null(peeled$method) || !is.null(peeled$fix) ||
+          !is.null(peeled$tie) || !is.null(peeled$ordered) || !is.null(peeled$cut)) {
+        stop(sprintf("jaba_model: loglik() on `%s` only supports `|> manifest()` as a pipe modifier", lhs_label), call. = FALSE)
+      }
+      m <- dsl_match(base_rhs)
       m$args <- lapply(m$args, dsl_rename_funs, strict = strict)
       return(list(kind = "stoch", name = NA_character_, standalone_ll = TRUE, lhs_vars = lhs_vars,
-        dist = "loglik", args = m$args, dim = NULL, lower = NULL, upper = NULL, observed = m$observed,
+        dist = "loglik", args = m$args, dim = NULL, lower = NULL, upper = NULL,
+        observed = merge_manifest(m$observed, lhs_label),
         method = NULL, fix = NULL, tie = NULL, ordered = NULL, cut = NULL, censor = NULL))
     }
     stop("jaba_model: multi-outcome LHS `c(...)` is only supported with mixture() or loglik(): ", deparse1(s), call. = FALSE)
   }
 
   name <- lhs_vars[1]
-  peeled <- dsl_peel_pipes(rhs, name, strict = strict)
-  base_rhs <- peeled$rhs
   is_dist <- is.call(base_rhs) && is.name(base_rhs[[1]]) && as.character(base_rhs[[1]]) %in% names(dsl_dist_table())
 
   if (!is_tilde) {
     if (is_dist || !is.null(peeled$method) || !is.null(peeled$fix) || !is.null(peeled$tie) ||
-        !is.null(peeled$ordered) || !is.null(peeled$cut) || !is.null(peeled$censor)) {
+        !is.null(peeled$ordered) || !is.null(peeled$cut) || !is.null(peeled$censor) || !is.null(peeled$manifest)) {
       stop(sprintf("jaba_model: a distribution or pipe modifier is written with `~`: %s ~ %s", name, deparse1(s[[3]])),
         call. = FALSE)
     }
@@ -743,6 +776,7 @@ dsl_statement <- function(s, strict = TRUE) {
 
   if (!is_dist) stop("jaba_model: the right side of `~` must be a distribution: ", deparse1(s), call. = FALSE)
   m <- dsl_match(base_rhs)
+  m$observed <- merge_manifest(m$observed, name)
   m$args <- lapply(m$args, dsl_rename_funs, strict = strict)
   m$lower <- dsl_rename_funs(m$lower, strict = strict)
   m$upper <- dsl_rename_funs(m$upper, strict = strict)

@@ -9,10 +9,10 @@ Version: 0.8.1. Status: under active development (not yet on CRAN).
 ## Key Features
 
 - **Declarative Model DSL & Explicit Graph Actions (`jaba_model()`, `jaba_graph()`)**
-  - Clean PyMC/Stan-style vectorized R syntax with composable constraints (`|> fix()`, `|> tie()`, `|> ordered()`, `|> cut()`, `|> censor()`).
+  - Clean vectorized R syntax tailored for psychometric latent-variable modeling with composable pipe modifiers (`|> latent()`, `|> manifest()`, `|> fix()`, `|> tie()`, `|> ordered()`, `|> cut()`, `|> censor()`).
   - Explicit inference actions on graphs without cluttering model equations: `integrate_out()`, `profile_out()`, `condition_out()`, and `cut_from()`.
-  - Unified `fit(g, method)` dispatcher with capability validation (`cvb()`, `gva()`, `iwvi()`, `nuts()`, `gibbs()`, `ecm()`).
-  - Strict mode (`strict = TRUE` by default): requires explicit `observed = TRUE`, closed lexical scope (`data` + `coords`), canonical R link functions, and `|> ordered()` on free cutpoints of `ordered_logistic()` / `ordered_probit()`.
+  - Unified `fit(g, method)` dispatcher with capability validation (`cvb()`, `gva()`, `iwvi()`, `nuts()`, `gibbs()`, `ecm()`) and automatic multi-chain symmetry alignment (`graph_symmetries()`, `align_draws()`).
+  - Strict mode (`strict = TRUE` by default): requires explicit `|> manifest()` (or legacy `observed = TRUE`), closed lexical scope (`data` + `coords`), canonical R link functions, and `|> ordered()` on free cutpoints of `ordered_logistic()` / `ordered_probit()`.
 - **5-Slot GLLVAM View & Binary Spec Exporter (`graph_gllvam_view()`, `graph_gllvam_spec()`)**
   - Certifies graphs into the canonical 3-layer GLLVAM structure (Layer 1 unit-level continuous/discrete latents, Layer 2 high-dimensional parameters, Layer 3 hyperparameters, plus observed outcomes and sparse Hessian edges).
   - Exports lossless Schema v1.0 JSON + Fortran-order binary `data.bin` directly consumed by `jaba.torch` and standalone Python `pyjaba`.
@@ -41,17 +41,18 @@ library(jaba.ir)
 m <- jaba_model({
   a     ~ lognormal(0, 0.5, dim = J)
   b     ~ normal(0, 1.5, dim = J)
-  theta ~ normal(0, 1, dim = N)
-  y     ~ bernoulli(logit = a[item] * theta[person] - b[item], observed = TRUE)
+  theta ~ normal(0, 1, dim = N) |> latent()
+  eta   <- a[item] * (theta[person] - b[item])
+  y     ~ bernoulli(logit = eta) |> manifest()
 })
 
-g <- jaba_graph(m, data) |> integrate_out(theta)
+g <- jaba_graph(m, data)
 
 # Fit the exact same graph across any Big 5 backend:
-fit_cvb  <- fit(g, jaba.torch::cvb())                 # 3-layer PyTorch AGHQ + Laplace + PSIS
+fit_cvb  <- fit(g, jaba.torch::cvb())                 # 3-layer PyTorch AGHQ + Laplace/Louis-GGN + PSIS
 fit_nuts <- fit(g, jaba.nuts::nuts(laplace = TRUE))   # RTMB sparse Laplace + tmbstan HMC
 fit_ecm  <- fit(g, jaba::ecm())                       # Rcpp Gauss-Hermite ECM
-fit_mcmc <- fit(jaba_graph(m, data), jaba::gibbs())   # Rcpp blocked Gibbs fallback
+fit_mcmc <- fit(g, jaba::gibbs())                     # Rcpp blocked Gibbs fallback
 ```
 
 ## The `jaba` Big 5 Ecosystem

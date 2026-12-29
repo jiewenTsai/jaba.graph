@@ -19,18 +19,18 @@ test_that("the neighbours are the edges of the graph, in the same order", {
     want <- split(to, factor(from, levels = seq_len(n)))
     expect_identical(ir_adjacency(ir, dir), want)
     rows <- c(5L, 1L, n, 5L)
-    got <- jaba.ir:::ir_neighbours(ir, rows, dir, with_from = TRUE)
+    got <- jaba.graph:::ir_neighbours(ir, rows, dir, with_from = TRUE)
     expect_identical(got$to, unlist(want[rows], use.names = FALSE))
     expect_identical(got$from, rep(rows, lengths(want[rows])))
-    expect_identical(jaba.ir:::ir_neighbours(ir, integer(), dir), integer())
+    expect_identical(jaba.graph:::ir_neighbours(ir, integer(), dir), integer())
   }
-  expect_type(jaba.ir:::ir_neighbour_index(ir, "down")$to, "integer")
+  expect_type(jaba.graph:::ir_neighbour_index(ir, "down")$to, "integer")
 })
 
 test_that("a graph is checked again only after it has changed", {
   ir <- graph_case()
   count <- 0
-  local_mocked_bindings(ir_check_cycles = function(ir) count <<- count + 1, .package = "jaba.ir")
+  local_mocked_bindings(ir_check_cycles = function(ir) count <<- count + 1, .package = "jaba.graph")
   ir_validate(ir, layer = FALSE)
   expect_equal(count, 0)
   bad <- ir

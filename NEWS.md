@@ -1,4 +1,4 @@
-# jaba.ir (development version)
+# jaba.graph (development version)
 
 - `jaba_graph(model, data)`: the model and its data as one graph. `print()` shows it as a tree, one tree for every
   observed variable and one line for every statement as you wrote it; `print(operations = TRUE)` has one branch per
@@ -24,7 +24,7 @@
 - Cutpoints of `ordered_logistic()` and `ordered_probit()` that are only data must increase in every row that is used. This was
   not checked, and the likelihood was wrong.
 
-# jaba.ir 0.7.1
+# jaba.graph 0.7.1
 
 Building the graph of a large model is faster and takes less memory; the results are the same. With 1,000,000 responses
 `ir_compile()` takes about a third of the time.
@@ -34,7 +34,7 @@ Building the graph of a large model is faster and takes less memory; the results
 - `ir_validate()` checks the graph again only when it has changed since the last check.
 - Which unknowns inform the data is found in one pass over the graph, not one pass per variable.
 
-# jaba.ir 0.7.0
+# jaba.graph 0.7.0
 
 New:
 
@@ -46,7 +46,7 @@ New:
   element, or a vector as long as one axis. Other sizes stop, and the message says what is allowed.
 - `jaba_to_stan()` takes prior arguments with one value per row or column of a matrix (`L ~ normal(0, s, dim = c(I, K))`, `s` of
   length `K`), and stops with a message for a discrete parameter, which Stan does not have.
-- `?jaba_model` says how to register a function of your own, `options(jaba.ir.custom_funs = list(name = f))`, and which
+- `?jaba_model` says how to register a function of your own, `options(jaba.graph.custom_funs = list(name = f))`, and which
   values `fix()` and the bounds take. The message for missing data says when any number can stand in place of `NA`.
 
 Elements held by `|> fix()` are no longer data for the parameters of their prior. This changes estimates.
@@ -126,7 +126,7 @@ Models that were computed wrong without a message now stop, warn, or are compute
 - With as many rows as categories, a vector of that length in a vector argument stops when it can mean one value per
   row or one value per category. Index it to say which. Axis names are now also checked in statements with one axis.
 
-For packages that use jaba.ir:
+For packages that use jaba.graph:
 
 - New `ir_logjoint(ir, values, by = c("total", "row"))`: the joint log density, evaluated row by row with its own
   density table. It is slow and strict, and meant as the reference when you test an engine.
@@ -138,14 +138,14 @@ For packages that use jaba.ir:
 - `ir_cse()` no longer counts equal text on different loops as one expression, and long expressions no longer stop
   the fit.
 
-# jaba.ir 0.6.0
+# jaba.graph 0.6.0
 
 - `jaba_model()` objects have a `print()` method: the number of statements and the code, in place of the raw list.
 - `%||%` is no longer exported (it is in base R since 4.4.0, which the package requires).
 - `dsl_translate()` returns `labels`: for each variable, the labels of each axis, taken from the levels of the
   factor that indexes it or from `coords`. Backends use them to name parameter elements (`a[q01]` instead of
   `a[1]`). An axis indexed by two factors with different levels has no labels.
-- jaba.ir looks for the density and function tables of the RTMB engine in the namespace `jaba.rtmb`.
+- jaba.graph looks for the density and function tables of the RTMB engine in the namespace `jaba.rtmb`.
 - Drawing: `ir_graph_data()`, `ir_mermaid()`, `ir_dot()` and `ir_plot()` turn a compiled model into a node and an
   edge table and write them as Mermaid text, Graphviz DOT text or a base R plot. Views: `"dag"`, `"moral"` (the DAG
   plus the edges between unknown variables that meet in one declaration) and `"plan"` (the DAG labelled and coloured
@@ -161,11 +161,11 @@ For packages that use jaba.ir:
 - The error for a latent variable that is in no layer has the class `jaba_no_layer` and lists the variables in
   `vars`, so that a backend can say it in the words of the model language.
 
-# jaba.ir 0.5.1
+# jaba.graph 0.5.1
 
 Brings the 0.4.1 and 0.4.2 work (developed beside 0.5.0) onto 0.5.0.
 
-* Distributions of your own in the model language: `options(jaba.ir.custom_dists = list(name = c("arg1", "arg2")))`
+* Distributions of your own in the model language: `options(jaba.graph.custom_dists = list(name = c("arg1", "arg2")))`
   makes `x ~ name(arg1, arg2)` legal and lowers it to the IR distribution `d_name`. `dsl_dists` stays the
   built-in table (jaba and jaba.torch read `names(dsl_dists)`); the new `dsl_dist_table()` returns it plus the
   registered ones. The engine has to supply the density.
@@ -183,14 +183,14 @@ Brings the 0.4.1 and 0.4.2 work (developed beside 0.5.0) onto 0.5.0.
   prior. `jaba_to_stan()` writes `inv_gamma(alpha, beta)` and `jaba_to_pymc()` writes `pm.InverseGamma(alpha, beta)`,
   both with a lower bound of 0.
 
-# jaba.ir 0.5.0
+# jaba.graph 0.5.0
 
 * `jaba_to_stan()` and `jaba_to_pymc()` follow the updated jaba2ppl prototype. Newly translated: `|> tie()` (also
   with `|> fix()`), `mixture()` (2 or K components, several outcomes), `wishart()`, `random_walk()`, `flat()`,
   `markov() |> enumerate()` (latent transition and hidden Markov models, static or time-varying transitions), and
   several independent `|> enumerate()` variables. `|> cut()` still stops: Stan and PyMC have no cut posterior.
 
-# jaba.ir 0.4.0
+# jaba.graph 0.4.0
 
 * New `jaba_to_stan()` and `jaba_to_pymc()` translate a `jaba_model()` into a Stan program (for cmdstanr) or a PyMC
   script, with the data list each one reads; `write_pymc_data()` writes that list as the JSON file the script opens.
@@ -202,7 +202,7 @@ Brings the 0.4.1 and 0.4.2 work (developed beside 0.5.0) onto 0.5.0.
   more than one enumerated variable. Merged from the jaba2ppl prototype; on the jaba-golden cases written in the
   model language, 139 of 145 pass `stanc` and Python's parser and the other 6 use `cut()`.
 
-# jaba.ir 0.3.1
+# jaba.graph 0.3.1
 
 * Fixed a bug left by the 2026-12-10 split from jaba: `dist_spec_of()`, `ir_row_logdens()` and `ir_fun_env()` looked up
   jaba's distribution registry (`.jaba_reg`) and density and function tables (`vec_dist`, `vec_fun`) as if they were
@@ -214,14 +214,14 @@ Brings the 0.4.1 and 0.4.2 work (developed beside 0.5.0) onto 0.5.0.
   always stays per observation; such a model stops with "needs a slice" as before 0.2.0. Write the class axis with a
   length-K vector, e.g. `k01 * (g0 + z)` with `k01 = c(0, 1)`.
 
-# jaba.ir 0.3.0
+# jaba.graph 0.3.0
 
 * The namespace exports only what jaba (RTMB) and jaba.torch call: 43 functions, down from 121. The other DSL and IR
-  helpers stay in the package as internal functions (`jaba.ir:::name`). jaba's `import(jaba.ir, except = c(jaba))`
+  helpers stay in the package as internal functions (`jaba.graph:::name`). jaba's `import(jaba.graph, except = c(jaba))`
   keeps working: every name its `R/` and `tests/` use without a prefix is still exported.
 * Removed from the exports, among others: the `dsl_*` building blocks except `dsl_dists()`, `dsl_translate()` and
   `dsl_set_inference()`; `ir_to_rtmb()`, `transform_plan()`, `marg_setup()`, `standardize_dist()`.
 
-# jaba.ir 0.2.1
+# jaba.graph 0.2.1
 
 * `R/torch_ir_lower.R` (no callers) moved to the jaba.torch-legacy archive; `RTMB` declared in `Suggests`.

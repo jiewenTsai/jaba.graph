@@ -86,7 +86,7 @@ test_that("rounding of a continuous unknown stops; of data and classes it works"
   expect_error(run(quote(as.integer(theta[person]))), "`as.integer\\(theta\\[person\\]\\)` in `y` applies `as.integer\\(\\)` to the unknown `theta`")
   expect_error(run(quote(floor(eta))), "unknown `theta`, `b`")
   for (e in expression(round(x), x %% 2, w[(z[person] - 1) %% 2 + 1], w[(z[person] - 1) %/% 2 + 1])) expect_no_error(run(e))
-  old <- options(jaba.ir.custom_funs = list(near = function(a) round(a), soft = function(a) log1p(exp(a))))
+  old <- options(jaba.graph.custom_funs = list(near = function(a) round(a), soft = function(a) log1p(exp(a))))
   on.exit(options(old))
   expect_error(run(quote(near(theta[person]))), "uses `round\\(\\)` on the unknown `theta`")
   expect_no_error(run(quote(near(x) + soft(theta[person]))))

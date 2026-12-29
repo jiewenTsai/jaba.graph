@@ -169,7 +169,7 @@ ref_log_mass <- function(lcdf, lo, hi) {
 #' The function covers the distributions of `dsl_dists`. It stops, with the
 #' name of the row, when a value is missing, when an argument has the wrong
 #' length or is not a number, and for a distribution or function that it does
-#' not know (for example one declared in `options(jaba.ir.custom_dists = )`,
+#' not know (for example one declared in `options(jaba.graph.custom_dists = )`,
 #' whose density is known only to the engine).
 #'
 #' @param ir A model from [ir_compile()].
@@ -387,5 +387,5 @@ ir_ref_funs <- function() {
       if (length(w) != length(lps)) stop("the mixture weights have the wrong length", call. = FALSE)
       mix(log(w), lps)
     }
-  ), if (is.null(reg)) list() else as.list(reg$fun), getOption("jaba.ir.custom_funs", list())))
+  ), if (is.null(reg)) list() else as.list(reg$fun), getOption("jaba.graph.custom_funs", list())))
 }

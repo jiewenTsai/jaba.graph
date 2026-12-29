@@ -14,7 +14,7 @@
 #    fix() / tie() / ordered() / cut() / censor() / quadrature() / grid() / laplace() / enumerate() / vi() / latent()
 #    可依任意合法順序組合，重複修飾或互斥組合立即報錯。
 #    strict = TRUE（預設）下禁止舊別名 integrate()、非標準連結函數別名（一律用 plogis/pnorm/qlogis/qnorm）
-#    以及無左邊的裸 mixture()/loglik()；可透過 options(jaba.ir.strict = FALSE) 或 strict = FALSE 相容舊稿。
+#    以及無左邊的裸 mixture()/loglik()；可透過 options(jaba.graph.strict = FALSE) 或 strict = FALSE 相容舊稿。
 # 2. 心計原生原語：
 #    - |> ordered(axis = )：嚴格遞增切點變換（strict 模式下 ordered_logistic/ordered_probit 的自由切點必加）
 #    - |> tie(map)：參數相等拘束（可與 |> fix() 與 |> ordered() 組合；自動降階為單一自由參數 + 決定性映射，絕不重複計先驗）
@@ -88,7 +88,7 @@
 #'   over all rows, name the vector first: `v <- a[p]`, then `sum(v)`.
 #' * Your own function, when it works on one value at a time. Register it before
 #'   you fit, so that every engine finds it:
-#'   `options(jaba.ir.custom_funs = list(softplus = function(x) log1p(exp(x))))`.
+#'   `options(jaba.graph.custom_funs = list(softplus = function(x) log1p(exp(x))))`.
 #'   It is tried on a few numbers first; a function that mixes rows stops.
 #' * `round()`, `signif()`, `floor()`, `ceiling()`, `trunc()`, `as.integer()`,
 #'   `%%` and `%/%` of data or of a discrete variable. Of a continuous unknown
@@ -814,11 +814,11 @@ dsl_match <- function(rhs) {
   list(dist = dist, args = args, dim = dim, lower = lower, upper = upper, observed = observed)
 }
 
-# 內建的分配加上使用者登記的。登記的方式是 options(jaba.ir.custom_dists = list(名稱 = 引數名稱的向量))，
+# 內建的分配加上使用者登記的。登記的方式是 options(jaba.graph.custom_dists = list(名稱 = 引數名稱的向量))，
 # 只收每列一個數、引數都是純量的分配，翻成 IR 的 d_<名稱>(引數 = ...)。
-# 密度不在 jaba.ir 裡：後端要認得 d_<名稱>（jaba 用 cond_distribution() 登記）
+# 密度不在 jaba.graph 裡：後端要認得 d_<名稱>（jaba 用 cond_distribution() 登記）
 dsl_dist_table <- function() {
-  custom <- getOption("jaba.ir.custom_dists", list())
+  custom <- getOption("jaba.graph.custom_dists", list())
   if (length(custom) == 0L) return(dsl_dists)
   clash <- intersect(names(custom), names(dsl_dists))
   if (length(clash) > 0L) {
@@ -2086,7 +2086,7 @@ dsl_check_cuts <- function(cp, dist, info) {
   # 一個切點（兩個類別）不必遞增；長度不對的在翻譯時檢查
   if (identical(d, "inc") || identical(d, "const")) return(invisible())
   txt <- deparse1(cp)
-  hint <- ". To skip this check, use strict = FALSE in dsl_translate() or cond_model(), or options(jaba.ir.strict = FALSE)"
+  hint <- ". To skip this check, use strict = FALSE in dsl_translate() or cond_model(), or options(jaba.graph.strict = FALSE)"
   why <- if (is.list(d)) d$why else "dec"
   unknown <- if (is.list(d) && !is.null(d$var)) !is.null(info$unknown[[d$var]]) else FALSE
   msg <- if (why == "free" && unknown) {
@@ -2453,7 +2453,7 @@ dsl_validate_coords <- function(coords) {
 #'   `list(person = 1:100, item = paste0("I", 1:10))`.
 #' @param inference Optional named list overriding latent-variable inference
 #'   strategies without editing the model blueprint (see [dsl_set_inference()]).
-#' @param strict Logical; default `getOption("jaba.ir.strict", TRUE)`. When
+#' @param strict Logical; default `getOption("jaba.graph.strict", TRUE)`. When
 #'   `TRUE`, enforces one-obvious-way DSL rules: explicit `observed = TRUE`,
 #'   closed lexical scope (`data` + `coords` only), canonical R link functions
 #'   (`plogis`/`pnorm`/`qlogis`/`qnorm`), `|> ordered()` on free cutpoints of
@@ -2466,7 +2466,7 @@ dsl_validate_coords <- function(coords) {
 #'   elements are constants of `code`.
 #' @export
 dsl_translate <- function(model, data, coords = NULL, inference = NULL,
-                          strict = getOption("jaba.ir.strict", TRUE)) {
+                          strict = getOption("jaba.graph.strict", TRUE)) {
   if (!inherits(model, "jaba_dsl")) {
     stop("jaba_model: dsl_translate() requires a `jaba_dsl` object from jaba_model()", call. = FALSE)
   }

@@ -199,7 +199,7 @@ ir_graph_checked <- function(ir) {
 
 # 列層級的圖與宣告一致
 ir_check_graph <- function(ir, reads = TRUE) {
-  fail <- function(...) stop("jaba.ir: the IR is damaged: ", sprintf(...), call. = FALSE)
+  fail <- function(...) stop("jaba.graph: the IR is damaged: ", sprintf(...), call. = FALSE)
   miss <- setdiff(ir_graph_fields, names(ir))
   if (length(miss) > 0L) fail("it has no %s", paste0("`", miss, "`", collapse = ", "))
   n_rows <- vapply(ir$decls, `[[`, integer(1), "n_rows")
@@ -281,7 +281,7 @@ ir_check_layer_rows <- function(ir) {
   l <- ir$layer
   if (is.null(l$row_layer) || is.null(l$row_in_obj)) return(invisible(TRUE))
   if (length(l$row_layer) != ir_n_rows(ir) || any((l$row_layer == "out") == l$row_in_obj & l$row_layer != "marginalize")) {
-    stop("jaba.ir: the IR is damaged: `layer$row_layer` does not match `layer$row_in_obj`", call. = FALSE)
+    stop("jaba.graph: the IR is damaged: `layer$row_layer` does not match `layer$row_in_obj`", call. = FALSE)
   }
   invisible(TRUE)
 }
@@ -291,7 +291,7 @@ ir_check_held <- function(ir) {
   idx <- ir$layer$idx
   for (v in intersect(names(ir$held), names(idx))) {
     if (length(intersect(idx[[v]], ir$held[[v]])) > 0L) {
-      stop(sprintf("jaba.ir: the IR is damaged: the layers estimate elements of `%s` that fix() holds", v), call. = FALSE)
+      stop(sprintf("jaba.graph: the IR is damaged: the layers estimate elements of `%s` that fix() holds", v), call. = FALSE)
     }
   }
   invisible(TRUE)

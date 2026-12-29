@@ -1,7 +1,7 @@
 # Universal wide-to-long & long-format data builder for the jaba ecosystem.
 # Supports binary, ordinal/polytomous, and continuous item responses, optional
 # response times, person covariates, and missing-data handling across all
-# jaba.ir backends (jaba, jaba.torch, jaba.nuts, pyjaba).
+# jaba.graph backends (jaba, jaba.torch, jaba.nuts, pyjaba).
 
 #' Prepare psychometric test data (wide or long) for `jaba_graph()`
 #'

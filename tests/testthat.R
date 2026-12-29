@@ -1,4 +1,4 @@
 library(testthat)
-library(jaba.ir)
+library(jaba.graph)
 
-test_check("jaba.ir")
+test_check("jaba.graph")

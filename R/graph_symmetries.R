@@ -1414,7 +1414,7 @@ solve_lsap_min <- function(cost) {
 # ---- Column Locator for Parameter Draws ----
 
 # Maps a parameter `var` with shape `dims` to column indices in `cnames` (R column-major order).
-# Supports: scalar `v`, linear `v[1]..v[n]` (jaba::gibbs), multi-index `v[i,j]` / `v[i, j]` (Stan/RTMB/IR),
+# Supports: scalar `v`, linear `v[1]..v[n]` (jaba.rcpp::gibbs), multi-index `v[i,j]` / `v[i, j]` (Stan/RTMB/IR),
 # and coordinate-labeled `v[item01,1]`. Returns NULL if variable is absent or incomplete.
 sym_find_var_cols <- function(cnames, var, dims) {
   if (is.null(cnames) || length(cnames) == 0L) return(NULL)

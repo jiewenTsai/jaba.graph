@@ -20,8 +20,8 @@ levels <- jaba_model({
 ecm <- function(objective = "map", integral = NULL) graph_method("ecm", objective, integral)
 says <- function(e) tryCatch({ e; "" }, error = conditionMessage)
 # 引擎的替身：檢查過了就回傳模型
-registerS3method("fit_graph", "jaba_method_ecm", function(method, g) graph_marked_model(g, method$integral), envir = asNamespace("jaba.ir"))
-registerS3method("fit_graph", "jaba_method_gibbs", function(method, g) graph_marked_model(g, method$integral), envir = asNamespace("jaba.ir"))
+registerS3method("fit_graph", "jaba_method_ecm", function(method, g) graph_marked_model(g, method$integral), envir = asNamespace("jaba.graph"))
+registerS3method("fit_graph", "jaba_method_gibbs", function(method, g) graph_marked_model(g, method$integral), envir = asNamespace("jaba.graph"))
 
 test_that("an action gives a new graph and leaves the old one as it was", {
   g <- jaba_graph(rasch, gdata())
@@ -170,8 +170,8 @@ test_that("a bifactor model is integrated on one grid", {
 })
 
 test_that("a method without a number of nodes leaves it to the engine", {
-  expect_identical(unname(jaba.ir:::graph_mark(quadrature())), list("quadrature"))
-  expect_identical(unname(jaba.ir:::graph_mark(grid())), list("grid"))
-  expect_identical(jaba.ir:::graph_mark(quadrature(21)), list("quadrature", points = 21L))
-  expect_identical(jaba.ir:::graph_mark(grid(3)), list("grid", nodes = c(-7, 0, 7)))
+  expect_identical(unname(jaba.graph:::graph_mark(quadrature())), list("quadrature"))
+  expect_identical(unname(jaba.graph:::graph_mark(grid())), list("grid"))
+  expect_identical(jaba.graph:::graph_mark(quadrature(21)), list("quadrature", points = 21L))
+  expect_identical(jaba.graph:::graph_mark(grid(3)), list("grid", nodes = c(-7, 0, 7)))
 })

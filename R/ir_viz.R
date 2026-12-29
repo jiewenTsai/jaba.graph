@@ -22,7 +22,7 @@ ir_extract_ir_plan <- function(x) {
     if (!is.null(x$meta$ir)) return(ir_graph_plan(x$meta$ir))
     if (!is.null(x$ir)) return(ir_graph_plan(x$ir, rules = rules_of(x$layers)))
   }
-  stop("jaba.ir: expected a jaba_ir, jaba_ir_graph_plan, or a compiled jaba/jaba.torch/jaba model", call. = FALSE)
+  stop("jaba.graph: expected a jaba_ir, jaba_ir_graph_plan, or a compiled jaba/jaba.torch/jaba model", call. = FALSE)
 }
 
 #' Extract structured node and edge tables for visualizing an IR graph
@@ -44,7 +44,7 @@ ir_graph_data <- function(x, view = c("plan", "dag", "moral"), show_determ = TRU
   # 只用圖計畫畫圖：節點來自 gp$decls，維度來自 gp$var_dims，不需要完整的 IR
   gp <- ir_extract_ir_plan(x)
   if (is.null(gp$decl_order) || is.null(gp$var_dims)) {
-    stop("jaba.ir: this graph plan was built by an older jaba.ir; build the model again", call. = FALSE)
+    stop("jaba.graph: this graph plan was built by an older jaba.graph; build the model again", call. = FALSE)
   }
   decls <- gp$decls
   ord <- gp$decl_order
@@ -392,18 +392,18 @@ ir_plot <- function(x, view = c("plan", "dag", "moral"), engine = c("base", "Dia
   gd <- ir_graph_data(x, view = view, show_determ = show_determ)
   if (engine == "DiagrammeR") {
     if (!requireNamespace("DiagrammeR", quietly = TRUE)) {
-      stop("jaba.ir: engine = \"DiagrammeR\" requires the DiagrammeR package", call. = FALSE)
+      stop("jaba.graph: engine = \"DiagrammeR\" requires the DiagrammeR package", call. = FALSE)
     }
     print(DiagrammeR::grViz(ir_dot(x, view = view, show_determ = show_determ), ...))
     return(invisible(gd))
   }
   if (engine == "igraph") {
     if (!requireNamespace("igraph", quietly = TRUE)) {
-      stop("jaba.ir: engine = \"igraph\" requires the igraph package", call. = FALSE)
+      stop("jaba.graph: engine = \"igraph\" requires the igraph package", call. = FALSE)
     }
     g <- igraph::graph_from_data_frame(gd$edges[, c("from", "to"), drop = FALSE],
       directed = TRUE, vertices = gd$nodes)
-    graphics::plot(g, vertex.label = gd$nodes$label, main = main %||% sprintf("jaba.ir (%s)", view), ...)
+    graphics::plot(g, vertex.label = gd$nodes$label, main = main %||% sprintf("jaba.graph (%s)", view), ...)
     return(invisible(gd))
   }
 
@@ -414,7 +414,7 @@ ir_plot <- function(x, view = c("plan", "dag", "moral"), engine = c("base", "Dia
   old_par <- graphics::par(mar = c(1.5, 1, 2.8, 1))
   on.exit(graphics::par(old_par), add = TRUE)
 
-  title_txt <- main %||% gd$title %||% sprintf("jaba.ir graph (%s%s)", view,
+  title_txt <- main %||% gd$title %||% sprintf("jaba.graph graph (%s%s)", view,
     if (!is.null(gd$elim_tree$kind) && !identical(gd$elim_tree$kind, "none")) {
       paste0(", structure: ", gd$elim_tree$kind, if (isFALSE(gd$elim_tree$used)) " (detected only)")
     } else "")

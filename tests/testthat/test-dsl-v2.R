@@ -145,7 +145,7 @@ test_that("Knife 1: general K >= 3 single-outcome and multi-outcome c(y, rt) ~ m
   lp1 <- dnorm(0.5, -1, 1, log = TRUE)
   lp2 <- dnorm(0.5, 0, 1, log = TRUE)
   lp3 <- dnorm(0.5, 2, 1, log = TRUE)
-  got <- jaba.ir:::ir_builtin_funs$log_mix_k(w_num, lp1, lp2, lp3)
+  got <- jaba.graph:::ir_builtin_funs$log_mix_k(w_num, lp1, lp2, lp3)
   ref <- log(w_num[1] * exp(lp1) + w_num[2] * exp(lp2) + w_num[3] * exp(lp3))
   expect_equal(got, ref, tolerance = 1e-13)
 })

@@ -5,7 +5,7 @@ sim_fit <- function(model, data, values, ..., name = "ecm") {
   f <- structure(list(values = values), jaba_graph = g, jaba_method = graph_method(name, if (name != "gibbs") "ml"), class = c("jaba_graph_fit", "fake_fit"))
   f
 }
-registerS3method("fit_values", "fake_fit", \(f, n = 1) if (is.null(names(f$values))) f$values[seq_len(n)] else rep(list(f$values), n), envir = asNamespace("jaba.ir"))
+registerS3method("fit_values", "fake_fit", \(f, n = 1) if (is.null(names(f$values))) f$values[seq_len(n)] else rep(list(f$values), n), envir = asNamespace("jaba.graph"))
 
 test_that("simulate() draws what was integrated out, and keeps the rest", {
   N <- 20000
@@ -79,7 +79,7 @@ test_that("a missing answer is not an unknown, unless another line reads it", {
     x ~ normal(0, 1, observed = TRUE)
     y ~ normal(b * x, 1, observed = TRUE)
   }), d)
-  expect_setequal(jaba.ir:::graph_unknown(g), c("b", "x"))
+  expect_setequal(jaba.graph:::graph_unknown(g), c("b", "x"))
 })
 
 test_that("simulate() stops when the data cannot be drawn", {

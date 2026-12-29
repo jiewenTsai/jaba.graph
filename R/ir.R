@@ -992,7 +992,7 @@ ir_builtin_funs <- list(
 
 ir_fun_env <- function() {
   vf <- jaba_table("fun") %||% ir_builtin_funs
-  reg_fun <- getOption("jaba.ir.custom_funs", list())
+  reg_fun <- getOption("jaba.graph.custom_funs", list())
   list2env(utils::modifyList(vf, reg_fun), parent = baseenv())
 }
 
@@ -1016,7 +1016,7 @@ ir_row_logdens <- function(ir, g, values = ir$values) {
   x <- values[[d$target]][ir_row_elems(ir, g)]
   vd <- jaba_table("dist")
   if (is.null(vd[[d$dist]])) {
-    stop(sprintf("jaba.ir: the log density of a %s() row needs the jaba.rtmb package (its density table)", d$dist), call. = FALSE)
+    stop(sprintf("jaba.graph: the log density of a %s() row needs the jaba.rtmb package (its density table)", d$dist), call. = FALSE)
   }
   sum(do.call(vd[[d$dist]], c(list(x), args)))
 }

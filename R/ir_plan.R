@@ -101,7 +101,7 @@ ir_auto_layers <- function(ir, data_names = names(ir$inputs), latent = character
   unknown <- ir_unknown_vars(ir, data_names)
   bad <- setdiff(latent, names(ir$vars))
   if (length(bad) > 0L) {
-    stop(sprintf("jaba.ir: `latent` names %s, which is not a variable of the model", paste(bad, collapse = ", ")),
+    stop(sprintf("jaba.graph: `latent` names %s, which is not a variable of the model", paste(bad, collapse = ", ")),
       call. = FALSE)
   }
   why <- stats::setNames(rep("you named it in `latent`", length(latent)), latent)

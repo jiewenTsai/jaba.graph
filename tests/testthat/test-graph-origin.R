@@ -18,7 +18,7 @@ ograph <- function(model, data = odata()) {
 origin <- function(model, data = odata()) graph_origin(ograph(model, data))
 ml <- function(model, data = odata()) fit(ograph(model, data), graph_method("ecm", "ml"))
 says <- function(e) tryCatch({ e; "" }, error = conditionMessage)
-registerS3method("fit_graph", "jaba_method_ecm", function(method, g) graph_marked_model(g, method$integral), envir = asNamespace("jaba.ir"))
+registerS3method("fit_graph", "jaba_method_ecm", function(method, g) graph_marked_model(g, method$integral), envir = asNamespace("jaba.graph"))
 # 照印出來的寫法改模型
 repaired <- function(model, fix) {
   for (line in lapply(fix, str2lang)) {

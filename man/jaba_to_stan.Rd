@@ -4,10 +4,10 @@
 \alias{write_pymc_data}
 \title{Translate a jaba model into Stan or PyMC code}
 \usage{
-jaba_to_stan(model, data, noncentered = TRUE, strict = getOption("jaba.ir.strict", TRUE))
+jaba_to_stan(model, data, noncentered = TRUE, strict = getOption("jaba.graph.strict", TRUE))
 
 jaba_to_pymc(model, data, noncentered = TRUE, data_file = "data.json",
-  strict = getOption("jaba.ir.strict", TRUE))
+  strict = getOption("jaba.graph.strict", TRUE))
 
 write_pymc_data(data, path)
 }

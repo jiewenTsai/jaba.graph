@@ -13,13 +13,13 @@ ir_dist_support <- function(dist) {
   if (dist %in% c("dpois", "dzipois", "dbin", "dnegbin")) return(c(0, Inf))
   if (dist %in% c("dcat", "dcatlogit")) return(c(1, Inf))
   if (startsWith(dist, "d_")) {
-    sup <- getOption("jaba.ir.custom_dists_support", list())[[substring(dist, 3)]]
+    sup <- getOption("jaba.graph.custom_dists_support", list())[[substring(dist, 3)]]
     if (is.numeric(sup) && length(sup) == 2L) return(as.numeric(sup))
   }
   c(-Inf, Inf)
 }
 
-# 純量／向量的邊界雙射原語（供 jaba.ir、jaba、jaba.torch 共用）
+# 純量／向量的邊界雙射原語（供 jaba.graph、jaba、jaba.torch 共用）
 ir_to_free <- function(x, support) {
   lo <- support[1L]
   hi <- support[2L]

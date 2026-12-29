@@ -1,5 +1,5 @@
 # Language-agnostic JSON Schema v1.0 + binary Fortran-order data exporter for certified GLLVAM graphs.
-# Lives in jaba.ir so downstream backends (e.g. jaba.torch persistent PyTorch worker) consume a
+# Lives in jaba.graph so downstream backends (e.g. jaba.torch persistent PyTorch worker) consume a
 # stable, zero-`:::` public specification directly from graph_gllvam_view().
 
 spec_ast_to_json <- function(expr) {

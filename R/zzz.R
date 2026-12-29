@@ -1,5 +1,5 @@
 # jaba.rtmb（RTMB 套件，2026-12-24 前叫 jaba）自己的物件：使用者登記表 .jaba_reg、密度表 vec_dist、函數表 vec_fun。
-# 從 jaba 拆出 jaba.ir 時（2026-12-10）這些留在 jaba，jaba.ir 直接寫名稱找不到（2026-12-21 修正）。
+# 從 jaba 拆出 jaba.graph 時（2026-12-10）這些留在 jaba，jaba.graph 直接寫名稱找不到（2026-12-21 修正）。
 # jaba 的命名空間已載入時從那裡取；沒有時回傳 NULL，由呼叫端決定怎麼辦
 jaba_side <- function(name) {
   if (!isNamespaceLoaded("jaba.rtmb")) return(NULL)

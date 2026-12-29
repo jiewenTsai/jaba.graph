@@ -32,19 +32,19 @@ test_that("spec_canonical_prior_args handles mixed named/positional args and inv
   id_fn <- function(e) e
 
   # Mixed named + positional: student_t(df = 3, 0, 2) -> (3, 0, 2), NOT (3, 2, 1)
-  res_t <- jaba.ir:::spec_canonical_prior_args("student_t", list(df = 3, 0, 2), id_fn)
+  res_t <- jaba.graph:::spec_canonical_prior_args("student_t", list(df = 3, 0, 2), id_fn)
   expect_equal(vapply(res_t, `[[`, numeric(1), "val"), c(3, 0, 2))
 
   # Reversed named inv_gamma(scale = 2, shape = 5) -> (alpha=5, beta=2)
-  res_ig <- jaba.ir:::spec_canonical_prior_args("inv_gamma", list(scale = 2, shape = 5), id_fn)
+  res_ig <- jaba.graph:::spec_canonical_prior_args("inv_gamma", list(scale = 2, shape = 5), id_fn)
   expect_equal(vapply(res_ig, `[[`, numeric(1), "val"), c(5, 2))
 
   # pc_sd(alpha = 0.05, u = 2) -> (u=2, alpha=0.05)
-  res_pc <- jaba.ir:::spec_canonical_prior_args("pc_sd", list(alpha = 0.05, u = 2), id_fn)
+  res_pc <- jaba.graph:::spec_canonical_prior_args("pc_sd", list(alpha = 0.05, u = 2), id_fn)
   expect_equal(vapply(res_pc, `[[`, numeric(1), "val"), c(2, 0.05))
 
   # uniform(lower = -2, upper = 3) preserves lower/upper
-  res_u <- jaba.ir:::spec_canonical_prior_args("uniform", list(lower = -2, upper = 3), id_fn)
+  res_u <- jaba.graph:::spec_canonical_prior_args("uniform", list(lower = -2, upper = 3), id_fn)
   expect_equal(vapply(res_u, `[[`, numeric(1), "val"), c(-2, 3))
 })
 

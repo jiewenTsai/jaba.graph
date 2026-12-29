@@ -7,18 +7,18 @@ generics::fit
 
 #' Fit a graph
 #'
-#' `fit(g, method)` computes one target in one way. The method is a call such as `jaba::ecm()` or `jaba::gibbs()`, and says
+#' `fit(g, method)` computes one target in one way. The method is a call such as `jaba.rcpp::ecm()` or `jaba.rcpp::gibbs()`, and says
 #' which engine does the work. The fit stops when the graph does not say how to treat a variable that has a value for every
 #' person or item, and prints the lines you can run instead.
 #'
 #' @param object A graph from [jaba_graph()], after [integrate_out()] and the other actions.
-#' @param method A method, for example `jaba::ecm()`.
+#' @param method A method, for example `jaba.rcpp::ecm()`.
 #' @param ... Not used.
 #' @return The fit of the engine.
 #' @export
 fit.jaba_graph <- function(object, method, ...) {
   if (missing(method) || !inherits(method, "jaba_method")) {
-    stop("fit(): give a method, for example fit(g, jaba::ecm())", call. = FALSE)
+    stop("fit(): give a method, for example fit(g, jaba.rcpp::ecm())", call. = FALSE)
   }
   if (...length() > 0L) stop(sprintf("fit(): the settings go inside the method: fit(g, %s(...))", method$name), call. = FALSE)
   name <- substitute(object)

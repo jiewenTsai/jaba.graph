@@ -104,14 +104,14 @@ test_that("a small model translates: supports, non-centering, keywords, abs, pow
   expect_match(py$code, "b[item_idx] ** 2.0", fixed = TRUE)
 })
 
-test_that("strict follows jaba.ir.strict, and write_pymc_data drops NA columns", {
+test_that("strict follows jaba.graph.strict, and write_pymc_data drops NA columns", {
   dat <- small_irt()
   m_old <- structure(list(expr = quote({
     a ~ normal(0, 1)
     y ~ bernoulli(p = inv_logit(a), observed = TRUE)
   })), class = "jaba_dsl")
   expect_error(jaba_to_stan(m_old, dat), "plogis")
-  old <- options(jaba.ir.strict = FALSE)
+  old <- options(jaba.graph.strict = FALSE)
   on.exit(options(old), add = TRUE)
   expect_match(jaba_to_stan(m_old, dat)$code, "y ~ bernoulli")
   options(old)

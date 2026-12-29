@@ -153,7 +153,7 @@ test_that("ir_logjoint() stops for what it cannot evaluate", {
   tab <- ir_logjoint(ir, v, by = "row")
   expect_identical(tab$node, c("b", "s", "y[1]", "y[2]", "y[3]"))
   expect_equal(sum(tab$logdens), ir_logjoint(ir, v))
-  old <- options(jaba.ir.custom_dists = list(mine = "a"))
+  old <- options(jaba.graph.custom_dists = list(mine = "a"))
   on.exit(options(old))
   ir2 <- build(jaba_model({
     y ~ mine(1, observed = TRUE)

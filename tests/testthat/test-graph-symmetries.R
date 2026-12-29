@@ -33,7 +33,7 @@ test_that("solve_lsap_min matches brute force for K = 1..5", {
     for (rep_i in 1:15) {
       C <- matrix(stats::rnorm(K * K, mean = if (rep_i %% 3 == 0) -2 else 5, sd = 3), K, K)
       if (rep_i == 1L) C[] <- round(C) # test ties
-      sol <- jaba.ir:::solve_lsap_min(C)
+      sol <- jaba.graph:::solve_lsap_min(C)
       expect_equal(sort(sol), seq_len(K))
       sol_cost <- sum(C[cbind(seq_len(K), sol)])
       bf_costs <- apply(perms, 1L, function(p) sum(C[cbind(seq_len(K), p)]))

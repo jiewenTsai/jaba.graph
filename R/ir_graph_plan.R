@@ -535,7 +535,7 @@ ir_decl_single_elem_map <- function(ir, k, v, expanded_args = NULL) {
 
 # ---- 4. 靜態稀疏型樣 ir_sparsity_pattern() ----
 
-# 計算變數級別（或區塊／元素級別）靜態共現鄰接矩陣（供 lumos::colour_make 與 jaba::marginal_pattern 共用）
+# 計算變數級別（或區塊／元素級別）靜態共現鄰接矩陣（供 lumos::colour_make 與 jaba.rcpp::marginal_pattern 共用）
 ir_sparsity_pattern <- function(ir, vars = NULL, active_decls = NULL) {
   if (is.null(vars)) vars <- ir_unknown_vars(ir)
   p <- length(vars)

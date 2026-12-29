@@ -9,7 +9,7 @@
 \arguments{
 \item{object}{A graph from \code{\link[=jaba_graph]{jaba_graph()}}, after \code{\link[=integrate_out]{integrate_out()}} and the other actions.}
 
-\item{method}{A method, for example \code{jaba::ecm()}.}
+\item{method}{A method, for example \code{jaba.rcpp::ecm()}.}
 
 \item{...}{Not used.}
 }
@@ -17,7 +17,7 @@
 The fit of the engine.
 }
 \description{
-\code{fit(g, method)} computes one target in one way. The method is a call such as \code{jaba::ecm()} or \code{jaba::gibbs()}, and says
+\code{fit(g, method)} computes one target in one way. The method is a call such as \code{jaba.rcpp::ecm()} or \code{jaba.rcpp::gibbs()}, and says
 which engine does the work. The fit stops when the graph does not say how to treat a variable that has a value for every
 person or item, and prints the lines you can run instead.
 }

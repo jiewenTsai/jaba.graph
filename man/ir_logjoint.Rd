@@ -36,7 +36,7 @@ Rows whose observed value is \code{NA} count as 0 when no other row reads that v
 The function covers the distributions of \code{dsl_dists}. It stops, with the
 name of the row, when a value is missing, when an argument has the wrong
 length or is not a number, and for a distribution or function that it does
-not know (for example one declared in \code{options(jaba.ir.custom_dists = )},
+not know (for example one declared in \code{options(jaba.graph.custom_dists = )},
 whose density is known only to the engine).
 }
 \examples{

@@ -128,7 +128,7 @@
 #' dat <- list(y = y, line = sm$line, wiggle = sm$wiggle, K = sm$K)
 #' \dontrun{
 #' # needs the package jaba
-#' fit <- jaba::cond_ecm(jaba::cond_model(m1, dat))
+#' fit <- jaba.rcpp::cond_ecm(jaba.rcpp::cond_model(m1, dat))
 #' cv <- smooth_curve(fit, sm)
 #' matplot(cv$x, cv[c("curve", "lower", "upper")], type = "l", lty = c(1, 2, 2), col = 1,
 #'   xlab = "age", ylab = "curve")

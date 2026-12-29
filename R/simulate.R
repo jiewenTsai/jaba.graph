@@ -107,7 +107,7 @@ sim_within <- function(draw, n, lower, upper, v) {
 # 順著圖走一次。values 是各變數現在的值，given 是不抽也不重算的變數。
 # draw：每個分布放什麼值。抽樣用 sim_draws，預測用 sim_means
 sim_draws <- function(dist, v) {
-  own <- getOption("jaba.ir.custom_rand", list())[[sub("^d_", "", dist)]]
+  own <- getOption("jaba.graph.custom_rand", list())[[sub("^d_", "", dist)]]
   if (!is.null(own)) return(list(run = own, whole = TRUE))
   if (!is.null(sim_dists[[dist]])) return(list(run = sim_dists[[dist]], whole = TRUE))
   if (!is.null(sim_dists_row[[dist]])) return(list(run = \(n, a) sim_dists_row[[dist]](a), whole = FALSE))

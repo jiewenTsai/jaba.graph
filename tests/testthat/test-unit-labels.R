@@ -59,7 +59,7 @@ test_that("independent_1d needs one block per element", {
     v <- pl$gp$elim_tree$vars
     hand <- nrow(blocks_by_hand(pl$ir, v)[rowSums(blocks_by_hand(pl$ir, v)) > 0, , drop = FALSE])
     expect_identical(ir_unit_labels(pl$ir, v)$n_unit, hand)
-    expect_identical(length(unique(jaba.ir:::ir_latent_blocks(pl$ir, v))), hand)
+    expect_identical(length(unique(jaba.graph:::ir_latent_blocks(pl$ir, v))), hand)
     expect_identical(pl$gp$elim_tree$kind == "independent_1d", hand == 5L)
   }
   # 分段定義的決定性節點：宣告層看不出來，改算連通塊

@@ -790,15 +790,15 @@ graph_gllvam_validate <- function(view, method = NULL) {
     mname <- method$name %||% "method"
     if (!is.null(caps$max_d_theta) && is.finite(caps$max_d_theta) &&
         !isTRUE(cnt$is_bifactor) && cnt$d_theta > caps$max_d_theta) {
-      errs <- c(errs, sprintf("%s() requires d_theta <= %d (got %d); use gvaq(), gva(), iwvi(), or jaba::gibbs().",
+      errs <- c(errs, sprintf("%s() requires d_theta <= %d (got %d); use gvaq(), gva(), iwvi(), or jaba.rcpp::gibbs().",
                               mname, as.integer(caps$max_d_theta), as.integer(cnt$d_theta)))
     }
     if (!is.null(caps$max_C) && is.finite(caps$max_C) && cnt$C_classes > caps$max_C) {
-      errs <- c(errs, sprintf("%s() requires discrete classes C <= %d (got %d); use jaba::gibbs().",
+      errs <- c(errs, sprintf("%s() requires discrete classes C <= %d (got %d); use jaba.rcpp::gibbs().",
                               mname, as.integer(caps$max_C), as.integer(cnt$C_classes)))
     }
     if (!is.null(caps$max_dim_h) && is.finite(caps$max_dim_h) && cnt$dim_h > caps$max_dim_h) {
-      errs <- c(errs, sprintf("%s() requires dim(h) <= %d (got %d); use jaba::gibbs().",
+      errs <- c(errs, sprintf("%s() requires dim(h) <= %d (got %d); use jaba.rcpp::gibbs().",
                               mname, as.integer(caps$max_dim_h), as.integer(cnt$dim_h)))
     }
   }
@@ -806,7 +806,7 @@ graph_gllvam_validate <- function(view, method = NULL) {
     stop(paste(c(
       "Graph is not eligible for this GLLVAM backend:",
       errs,
-      "Fallback: run fit(g, jaba::gibbs()) (or fit(g, jaba::ecm()) for point estimation)."
+      "Fallback: run fit(g, jaba.rcpp::gibbs()) (or fit(g, jaba.rcpp::ecm()) for point estimation)."
     ), collapse = "\n"), call. = FALSE)
   }
   invisible(TRUE)

@@ -1,10 +1,10 @@
-# jaba.ir
+# jaba.graph
 
 **Unified model DSL, graph intermediate representation (IR), GLLVAM exporter, and post-processing interface for the `jaba` ecosystem.**
 
 Version: 0.8.1. Status: under active development (not yet on CRAN).
 
-`jaba.ir` defines one declarative probabilistic model syntax (`jaba_model()`, `jaba_graph()`) and compiles it into a backend-agnostic graph IR shared by every inference engine in the **jaba Big 5** family: [`jaba.torch`](https://github.com/jiewenTsai/jaba.torch) / [`pyjaba`](https://github.com/jiewenTsai/pyjaba), [`jaba.nuts`](https://github.com/jiewenTsai/jaba.nuts), and [`jaba`](https://github.com/jiewenTsai/jaba).
+`jaba.graph` defines one declarative probabilistic model syntax (`jaba_model()`, `jaba_graph()`) and compiles it into a backend-agnostic graph IR shared by every inference engine in the **jaba Big 5** family: [`jaba.torch`](https://github.com/jiewenTsai/jaba.torch) / [`pyjaba`](https://github.com/jiewenTsai/pyjaba), [`jaba.nuts`](https://github.com/jiewenTsai/jaba.nuts), and [`jaba`](https://github.com/jiewenTsai/jaba).
 
 ## Key Features
 
@@ -30,13 +30,13 @@ Version: 0.8.1. Status: under active development (not yet on CRAN).
 
 ```r
 # install.packages("remotes")
-remotes::install_github("jiewenTsai/jaba.ir")
+remotes::install_github("jiewenTsai/jaba.graph")
 ```
 
 ## Quick Start
 
 ```r
-library(jaba.ir)
+library(jaba.graph)
 
 m <- jaba_model({
   a     ~ lognormal(0, 0.5, dim = J)
@@ -51,20 +51,20 @@ g <- jaba_graph(m, data)
 # Fit the exact same graph across any Big 5 backend:
 fit_cvb  <- fit(g, jaba.torch::cvb())                 # 3-layer PyTorch AGHQ + Laplace/Louis-GGN + PSIS
 fit_nuts <- fit(g, jaba.nuts::nuts(laplace = TRUE))   # RTMB sparse Laplace + tmbstan HMC
-fit_ecm  <- fit(g, jaba::ecm())                       # Rcpp Gauss-Hermite ECM
-fit_mcmc <- fit(g, jaba::gibbs())                     # Rcpp blocked Gibbs fallback
+fit_ecm  <- fit(g, jaba.rcpp::ecm())                       # Rcpp Gauss-Hermite ECM
+fit_mcmc <- fit(g, jaba.rcpp::gibbs())                     # Rcpp blocked Gibbs fallback
 ```
 
 ## The `jaba` Big 5 Ecosystem
 
 | Package | Language | Role |
 |---|---|---|
-| **[jaba.ir](https://github.com/jiewenTsai/jaba.ir)** | R | **This package.** Shared model DSL, `jaba_graph()`, 5-slot GLLVAM view/spec exporter, and post-processing generics. |
-| **[pyjaba](https://github.com/jiewenTsai/pyjaba)** | Python | Standalone float64 PyTorch + SciPy 3-layer GLLVAM & MADL inference engine (`cvb`, `gva`, `iwvi`), `jaba.ir`-compatible DSL, native `torch.nn.Module` API, and 5 extension registries. |
+| **[jaba.graph](https://github.com/jiewenTsai/jaba.graph)** | R | **This package.** Shared model DSL, `jaba_graph()`, 5-slot GLLVAM view/spec exporter, and post-processing generics. |
+| **[pyjaba](https://github.com/jiewenTsai/pyjaba)** | Python | Standalone float64 PyTorch + SciPy 3-layer GLLVAM & MADL inference engine (`cvb`, `gva`, `iwvi`), `jaba.graph`-compatible DSL, native `torch.nn.Module` API, and 5 extension registries. |
 | **[jaba.torch](https://github.com/jiewenTsai/jaba.torch)** | R | Thin R bridge (`cmdstanr`-style) running a fork-safe persistent Python worker synced from `pyjaba` (`cvb()`, `gva()`, `iwvi()`). |
 | **[jaba.nuts](https://github.com/jiewenTsai/jaba.nuts)** | R | Lightweight direct `jaba_graph()` → `RTMB` → `tmbstan` HMC/NUTS backend (`laplace = FALSE/TRUE`) covering both GLLVAM and general models. |
 | **[jaba](https://github.com/jiewenTsai/jaba)** | R / Rcpp | Self-contained C++ `gibbs()` (universal MCMC fallback) and `ecm()` (MAP/ML/CML) engine plus psychometric scoring, SE, and diagnostic tools. |
 
 ## License
 
-`jaba.ir` is free software under the GNU General Public License, version 3 or later (`GPL (>= 3)`); see [LICENSE.md](LICENSE.md). Copyright (C) 2026 Jie-Wen Tsai.
+`jaba.graph` is free software under the GNU General Public License, version 3 or later (`GPL (>= 3)`); see [LICENSE.md](LICENSE.md). Copyright (C) 2026 Jie-Wen Tsai.

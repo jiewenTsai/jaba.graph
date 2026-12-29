@@ -13,20 +13,20 @@ crossed <- function(two = TRUE) {
 }
 
 test_that("the sample size is the number of units, the largest one when units are crossed", {
-  expect_identical(jaba.ir:::graph_nobs(crossed(FALSE)), list(n = 30L, what = "person"))
-  expect_identical(jaba.ir:::graph_nobs(crossed()), list(n = 30L, what = "person"))
+  expect_identical(jaba.graph:::graph_nobs(crossed(FALSE)), list(n = 30L, what = "person"))
+  expect_identical(jaba.graph:::graph_nobs(crossed()), list(n = 30L, what = "person"))
   g <- crossed()
   g$actions <- list()
-  expect_identical(jaba.ir:::graph_nobs(g), list(n = 180L, what = "observed values"))
+  expect_identical(jaba.graph:::graph_nobs(g), list(n = 180L, what = "observed values"))
 })
 
 test_that("crossed variables use laplace(), nested ones do not", {
   m <- graph_method("ecm", "ml")
-  expect_message(new <- jaba.ir:::graph_default_crossed(crossed(), m), "`th` and `b` are integrated with laplace(), because they are crossed", fixed = TRUE)
+  expect_message(new <- jaba.graph:::graph_default_crossed(crossed(), m), "`th` and `b` are integrated with laplace(), because they are crossed", fixed = TRUE)
   expect_identical(new$integral, list(th = laplace(), b = laplace()))
-  expect_identical(jaba.ir:::graph_default_crossed(crossed(FALSE), m), m)
+  expect_identical(jaba.graph:::graph_default_crossed(crossed(FALSE), m), m)
   m$integral <- list(th = quadrature())
-  expect_error(jaba.ir:::graph_default_crossed(crossed(), m), "ecm(objective = \"ml\", integral = list(th = laplace(), b = laplace()))", fixed = TRUE)
+  expect_error(jaba.graph:::graph_default_crossed(crossed(), m), "ecm(objective = \"ml\", integral = list(th = laplace(), b = laplace()))", fixed = TRUE)
   d <- list(N = 30, G = 5, person = rep(1:30, 6), school = rep_len(1:5, 30), y = rep_len(c(0, 1, 1), 180))
   nested <- jaba_graph(jaba_model({
     su ~ half_normal(2)
@@ -34,11 +34,11 @@ test_that("crossed variables use laplace(), nested ones do not", {
     th ~ normal(u[school], 1, dim = N)
     y ~ bernoulli(logit = th[person], observed = TRUE)
   }), d) |> integrate_out(th, u)
-  expect_identical(jaba.ir:::graph_default_crossed(nested, graph_method("ecm", "ml")), graph_method("ecm", "ml"))
+  expect_identical(jaba.graph:::graph_default_crossed(nested, graph_method("ecm", "ml")), graph_method("ecm", "ml"))
 })
 
 test_that("cutpoints that are only data must increase in every row that is used", {
-  cuts <- \(M) jaba.ir:::graph_ir(jaba_graph(jaba_model({
+  cuts <- \(M) jaba.graph:::graph_ir(jaba_graph(jaba_model({
     th ~ normal(0, 1, dim = N)
     y ~ ordered_logistic(th[person], M[item, ], observed = TRUE)
   }), c(list(N = 4, M = M, y = rep_len(1:4, 12)), as.list(expand.grid(person = 1:4, item = 1:3)))))

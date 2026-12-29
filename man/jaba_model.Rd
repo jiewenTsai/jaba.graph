@@ -16,7 +16,7 @@ dsl_translate(
   data,
   coords = NULL,
   inference = NULL,
-  strict = getOption("jaba.ir.strict", TRUE)
+  strict = getOption("jaba.graph.strict", TRUE)
 )
 }
 \arguments{
@@ -104,7 +104,7 @@ An expression is evaluated row by row, so the functions in it must work on one v
   An index with one value per row stays one value per row in them: \code{sum(X[row, ] * b)} is a sum for every row,
   and \code{sum(a[p])} stops. For the sum over all rows, name the vector first: \code{v <- a[p]}, then \code{sum(v)}.
 \item Your own function, when it works on one value at a time. Register it before you fit, so that every engine finds it:
-  \code{options(jaba.ir.custom_funs = list(softplus = function(x) log1p(exp(x))))}. It is tried on a few numbers
+  \code{options(jaba.graph.custom_funs = list(softplus = function(x) log1p(exp(x))))}. It is tried on a few numbers
   first; a function that mixes rows stops.
 \item \code{round()}, \code{signif()}, \code{floor()}, \code{ceiling()}, \code{trunc()}, \code{as.integer()},
   \code{\%\%} and \code{\%/\%} of data or of a discrete variable. Of a continuous unknown they stop: the result jumps,

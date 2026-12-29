@@ -59,7 +59,7 @@ test_that("functions of the user keep working; the ones that mix rows stop", {
     b ~ normal(0, 1)
     y ~ normal(shift(b * x), 1, observed = TRUE)
   }), d8), "element by element")
-  old <- options(jaba.ir.custom_funs = list(regf = function(a, k) a^2 + k, scalar_only = function(a) if (a > 0) a else 0))
+  old <- options(jaba.graph.custom_funs = list(regf = function(a, k) a^2 + k, scalar_only = function(a) if (a > 0) a else 0))
   on.exit(options(old))
   m3 <- jaba_model({
     b ~ normal(0, 1)
@@ -354,7 +354,7 @@ test_that("max() of two vectors in a vector argument stops and names pmax()", {
 })
 
 test_that("stukel() is increasing and logistic at 0 for every sign of its parameters", {
-  f <- jaba.ir:::ir_builtin_funs$stukel
+  f <- jaba.graph:::ir_builtin_funs$stukel
   x <- seq(-3, 3, 0.05)
   expect_equal(f(x, 0, 0), plogis(x))
   for (a in c(-0.5, 0.3)) for (b in c(-0.5, 0.3)) {

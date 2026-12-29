@@ -1,4 +1,4 @@
-test_that("jaba.ir: DSL, ir_compile, ir_layer, transform_plan, ir_validate, and ir_to_rtmb work with zero RTMB/torch", {
+test_that("jaba.graph: DSL, ir_compile, ir_layer, transform_plan, ir_validate, and ir_to_rtmb work with zero RTMB/torch", {
   m <- jaba_model({
     mu ~ normal(0, 5)
     sigma ~ half_normal(2)

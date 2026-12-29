@@ -91,9 +91,9 @@ dsl_fold_env <- function(ctx) {
   list2env(as.list(ctx$env, all.names = TRUE), parent = funs)
 }
 
-# 使用者的函數：options(jaba.ir.custom_funs = )、jaba.rtmb 登記的、或模式所在環境裡的函數（R 內建套件的不算）
+# 使用者的函數：options(jaba.graph.custom_funs = )、jaba.rtmb 登記的、或模式所在環境裡的函數（R 內建套件的不算）
 dsl_user_fun <- function(fn, ctx) {
-  f <- getOption("jaba.ir.custom_funs", list())[[fn]]
+  f <- getOption("jaba.graph.custom_funs", list())[[fn]]
   if (is.null(f) && !fn %in% names(ir_builtin_funs)) f <- (jaba_table("fun") %||% list())[[fn]]
   if (is.null(f) && is.environment(ctx$fun_env)) {
     f <- get0(fn, envir = ctx$fun_env, mode = "function")
@@ -193,7 +193,7 @@ dsl_check_funs <- function(e, ctx, where, in_red = FALSE, in_idx = FALSE) {
   if (length(unknown) == 0L && !by_row && !(in_red && in_idx)) return(dsl_fold(e, ctx, where, fn))
   exists_fn <- exists(fn, mode = "function", envir = asNamespace("stats"))
   if (!exists_fn) {
-    stop(sprintf("jaba_model: `%s` uses `%s()`, which is not a known function; register your own with options(jaba.ir.custom_funs = list(%s = %s))",
+    stop(sprintf("jaba_model: `%s` uses `%s()`, which is not a known function; register your own with options(jaba.graph.custom_funs = list(%s = %s))",
       where, fn, fn, fn), call. = FALSE)
   }
   why <- if (length(unknown) > 0L) {

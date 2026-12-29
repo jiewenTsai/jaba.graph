@@ -1,7 +1,7 @@
 # 轉譯核心：把 jaba_model() 寫的模式轉成 Stan（cmdstanr）與 PyMC 程式碼（2026-12-21 由原型 jaba2ppl 併入；
 # 原型與驗證在 lab20261214/work20261221_codegen/，評估見 jaba.torch 實驗日誌 TE340）
 #
-# 做法：直接用 jaba.ir 的敘述剖析器 dsl_statement() / dsl_order()，在「向量化敘述」層級轉譯，
+# 做法：直接用 jaba.graph 的敘述剖析器 dsl_statement() / dsl_order()，在「向量化敘述」層級轉譯，
 # 不走展開到逐元素的圖 IR（那一層已經展成 N 列，轉出來的程式會很長）。
 #
 #   out <- jaba_to_stan(model, data)    # list(code, data)

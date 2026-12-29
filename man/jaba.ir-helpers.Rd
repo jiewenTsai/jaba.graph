@@ -1,4 +1,4 @@
-\name{jaba.ir-helpers}
+\name{jaba.graph-helpers}
 \alias{\%||\%}
 \alias{dsl_dists}
 \alias{dsl_dist_table}

@@ -10,7 +10,7 @@
 \alias{graph_with}
 \title{For packages that fit graphs}
 \usage{
-graph_method(name, objective = NULL, integral = NULL, args = list())
+graph_method(name, objective = NULL, integral = NULL, args = list(), capabilities = NULL)
 
 fit_graph(method, g)
 
@@ -32,6 +32,8 @@ graph_with(g, do)
 \item{integral}{\code{NULL}, one integration method, or a named list of them.}
 
 \item{args}{Named list of the other settings.}
+
+\item{capabilities}{Optional named list declaring backend capability budgets.}
 
 \item{method}{A method from \code{graph_method()}.}
 

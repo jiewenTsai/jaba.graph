@@ -1,5 +1,7 @@
 \name{ir_compile}
 \alias{ir_compile}
+\alias{ir_compile_decls}
+\alias{dsl_rename_funs}
 \alias{bugs_ir}
 \alias{ir_layer}
 \alias{ir_validate}
@@ -10,6 +12,8 @@ Compiles a model AST into the graph-level IR, partitions variables into estimati
 }
 \usage{
 ir_compile(code, data = list(), inits = list())
+ir_compile_decls(code, data = list(), inits = list())
+dsl_rename_funs(e, in_red = FALSE, strict = TRUE)
 bugs_ir(code, data = list(), inits = list())
 ir_layer(
   ir,
@@ -21,13 +25,17 @@ ir_layer(
   log_par = character(),
   pd_par = character(),
   ordered_par = list(),
-  bayes = FALSE
+  bayes = FALSE,
+  allow_discrete_layer2 = FALSE
 )
 transform_values(ir, p, values = ir$values, with_jacobian = TRUE)
 ir_validate(ir, layer = TRUE)
 }
 \arguments{
 \item{code}{A quoted \code{\{ ... \}} AST block.}
+\item{e}{An R call/expression passed to \code{dsl_rename_funs()}.}
+\item{in_red}{Logical; whether \code{e} lies inside a reduction call.}
+\item{strict}{Logical; enforce canonical R link function names.}
 \item{data}{Named list of data and constants.}
 \item{inits}{Named list of starting values.}
 \item{ir}{A compiled IR object returned by \code{ir_compile()}.}
@@ -35,6 +43,7 @@ ir_validate(ir, layer = TRUE)
 \item{log_par, pd_par}{Character vectors of positive-constrained (\code{log}) and positive-definite matrix (\code{pd}) parameters in \code{fixed}.}
 \item{ordered_par}{Character vector or named list specifying strictly ascending (\code{ordered}) parameters and optional axis/blocks metadata (e.g. \code{tr$ordered}).}
 \item{bayes}{Logical; whether priors on \code{fixed} parameters enter the objective.}
+\item{allow_discrete_layer2}{Logical; permit discrete parameters in Layer 2 (default \code{FALSE}).}
 \item{p}{Named numeric vector of unconstrained parameter values.}
 \item{values}{Optional list of current IR variable values.}
 \item{with_jacobian}{Logical; \code{FALSE} leaves the log-Jacobian of the transforms out (it is returned as 0).}

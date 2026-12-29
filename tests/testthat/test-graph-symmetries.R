@@ -143,7 +143,6 @@ test_that("graph_symmetries detects exact symmetries with zero false positives",
   s_efa_free <- graph_symmetries(jaba_graph(m_efa_free, d_efa))
   expect_length(s_efa_free, 1L)
   expect_equal(s_efa_free[[1L]]$type, "procrustes")
-  expect_false(s_efa_free[[1L]]$center)
 
   m_efa_zero <- jaba_model({
     nu ~ normal(0, 3, dim = J)
@@ -157,7 +156,7 @@ test_that("graph_symmetries detects exact symmetries with zero false positives",
   expect_equal(s_efa_zero[[1L]]$type, "sign")
   expect_length(s_efa_zero[[1L]]$factors, 2L)
 
-  # 6. LSIRM -> procrustes (center = TRUE), theta NOT flagged
+  # 6. LSIRM -> procrustes, theta NOT flagged
   d_ls <- c(list(N = 20, J = 6, y = rep(c(0L, 1L), 60)), as.list(expand.grid(person = 1:20, item = 1:6)))
   m_ls <- jaba_model({
     b ~ normal(0, 2, dim = J)
@@ -171,7 +170,6 @@ test_that("graph_symmetries detects exact symmetries with zero false positives",
   s_ls <- graph_symmetries(jaba_graph(m_ls, d_ls))
   expect_length(s_ls, 1L)
   expect_equal(s_ls[[1L]]$type, "procrustes")
-  expect_true(s_ls[[1L]]$center)
   expect_equal(s_ls[[1L]]$anchors, "w")
   expect_equal(s_ls[[1L]]$latents, "z")
 
@@ -308,13 +306,13 @@ test_that("align_draws fixes label-switching (K=2, K=3, nested MLCA, discrete z,
   expect_gt(max(apply(bad_aligned[, sprintf("mu[%d]", 1:(J * 3L))], 2L, sym_split_rhat, chains = 2L)), 1.8)
 })
 
-test_that("align_draws fixes orthogonal Procrustes rotation (EFA & centered LSIRM) and coupled sign flips (SEM & CFA)", {
+test_that("align_draws fixes orthogonal Procrustes rotation (LSIRM) and coupled sign flips (SEM & CFA)", {
   set.seed(99)
   S_ch <- 150L
   J <- 6L
   N <- 10L
 
-  # 1. Centered LSIRM 2D rotation + reflection + translation shift
+  # 1. LSIRM 2D rotation + reflection. A shift is not a symmetry: the priors of z and w have mean 0
   d_ls <- c(list(N = N, J = J, y = rep(c(0L, 1L), N * J / 2)), as.list(expand.grid(person = 1:N, item = 1:J)))
   m_ls <- jaba_model({
     b ~ normal(0, 2, dim = J)
@@ -332,14 +330,13 @@ test_that("align_draws fixes orthogonal Procrustes rotation (EFA & centered LSIR
   # Orthogonal reflection + rotation matrix R
   th <- 1.1
   R_rot <- matrix(c(cos(th), sin(th), sin(th), -cos(th)), 2L, 2L)
-  shift <- c(0.8, -0.6)
 
-  mk_ls <- function(R, sh) {
+  mk_ls <- function(R) {
     W <- matrix(0, S_ch, J * 2L)
     Z <- matrix(0, S_ch, N * 2L)
     for (s in seq_len(S_ch)) {
-      ws <- sweep((w_true + matrix(rnorm(J * 2L, 0, 0.05), J, 2L)) %*% R, 2L, sh, `+`)
-      zs <- sweep((z_true + matrix(rnorm(N * 2L, 0, 0.05), N, 2L)) %*% R, 2L, sh, `+`)
+      ws <- (w_true + matrix(rnorm(J * 2L, 0, 0.05), J, 2L)) %*% R
+      zs <- (z_true + matrix(rnorm(N * 2L, 0, 0.05), N, 2L)) %*% R
       W[s, ] <- as.vector(ws)
       Z[s, ] <- as.vector(zs)
     }
@@ -347,7 +344,7 @@ test_that("align_draws fixes orthogonal Procrustes rotation (EFA & centered LSIR
     colnames(m) <- c(sprintf("w[%d]", 1:(J * 2L)), sprintf("z[%d]", 1:(N * 2L)))
     m
   }
-  ls_raw <- rbind(mk_ls(diag(2), c(0, 0)), mk_ls(R_rot, shift))
+  ls_raw <- rbind(mk_ls(diag(2)), mk_ls(R_rot))
   expect_gt(max(apply(ls_raw[, 1:(J * 2L)], 2L, sym_split_rhat, chains = 2L)), 1.8)
   ls_al <- align_draws(g_ls, ls_raw, chains = 2L)
   expect_lt(max(apply(ls_al[, 1:(J * 2L)], 2L, sym_split_rhat, chains = 2L)), 1.05)
@@ -423,4 +420,189 @@ test_that("align_draws fixes orthogonal Procrustes rotation (EFA & centered LSIR
   cfa_al <- align_draws(g_cfa, cfa_raw, chains = 2L)
   expect_lt(max(apply(cfa_al, 2L, sym_split_rhat, chains = 2L)), 1.05)
   expect_equal(mean(cfa_al[, "Phi[1,2]"]), 0.5, tolerance = 0.05)
+})
+
+# 對齊前後的對數聯合密度。對稱的定義就是它不變，所以對每一個模型都要成立
+sym_joint_change <- function(m, d, draw, S = 8L) {
+  g <- jaba_graph(m, d)
+  ir <- jaba.graph:::graph_ir(g)
+  set.seed(1)
+  x <- lapply(seq_len(S), \(s) draw())
+  flat <- \(v) stats::setNames(as.vector(v[[1L]]), if (length(v[[1L]]) == 1L) names(v) else sprintf("%s[%d]", names(v), seq_along(v[[1L]])))
+  mat <- do.call(rbind, lapply(x, \(v) unlist(unname(lapply(names(v), \(n) flat(v[n]))))))
+  out <- align_draws(g, mat, chains = 2L)
+  after <- lapply(seq_len(S), \(s) utils::relist(unname(out[s, ]), x[[s]]))
+  joint <- \(v) vapply(v, \(one) ir_logjoint(ir, one), 1)
+  list(change = max(abs(joint(after) - joint(x))), groups = attr(out, "alignment")$n_groups,
+    swapped = attr(out, "alignment")$n_swapped_draws)
+}
+
+sym_case_data <- function() {
+  set.seed(4)
+  c(as.list(expand.grid(item = 1:5, person = 1:6)), list(P = 6, J = 5, y = rnorm(30), y2 = rnorm(30), yb = rbinom(30, 1, 0.5),
+    xp = rnorm(6), anc = rnorm(3), al = c(1, 1), k01 = c(0, 1), sc = c(0.5, 2), sdc = matrix(c(0.5, 2), 5, 2, byrow = TRUE), lo = c(-1, 0, 1, -2, 0)))
+}
+sym_p <- function() { p <- exp(rnorm(2)); p / sum(p) }
+sym_z <- function() sample(2L, 6, TRUE)
+
+test_that("align_draws() leaves the log joint density of every model unchanged", {
+  d <- sym_case_data()
+  mix <- \(...) function() c(list(mu = rnorm(2), z = sym_z()), list(...) |> lapply(\(f) f()))
+  efa <- \(...) function() c(list(th = matrix(rnorm(12), 6), a = matrix(rnorm(10), 5)), list(...) |> lapply(\(f) f()))
+  one <- \() rnorm(1)
+  # 看起來像對稱，其實不是：類別或因素的一部分還用在別的地方，或先驗不對稱
+  cases <- list(
+    "class covariate" = list(jaba_model({
+      g0 ~ normal(0, 1); g1 ~ normal(0, 1); mu ~ normal(0, 1, dim = 2)
+      z ~ categorical(logit = k01 * (g0 + g1 * xp), dim = P)
+      y ~ normal(mu[z[person]], 1) |> manifest()
+    }), mix(g0 = one, g1 = one)),
+    "known class SD" = list(jaba_model({
+      p ~ dirichlet(al); mu ~ normal(0, 1, dim = 2); z ~ categorical(p, dim = P)
+      y ~ normal(mu[z[person]], sc[z[person]]) |> manifest()
+    }), mix(p = sym_p)),
+    "anchored class mean" = list(jaba_model({
+      p ~ dirichlet(al); mu ~ normal(0, 1, dim = 2); z ~ categorical(p, dim = P)
+      y ~ normal(mu[z[person]], 1) |> manifest()
+      anc ~ normal(mu[1], 0.1) |> manifest()
+    }), mix(p = sym_p)),
+    "class as a number" = list(jaba_model({
+      p ~ dirichlet(al); mu ~ normal(0, 1, dim = 2); dl ~ normal(0, 1); z ~ categorical(p, dim = P)
+      y ~ normal(mu[z[person]] + dl * z[person], 1) |> manifest()
+    }), mix(p = sym_p, dl = one)),
+    "class probability in the outcome" = list(jaba_model({
+      p ~ dirichlet(al); mu ~ normal(0, 1, dim = 2); z ~ categorical(p, dim = P)
+      y ~ normal(mu[z[person]] + p[1], 1) |> manifest()
+    }), mix(p = sym_p)),
+    "unknown prior means" = list(jaba_model({
+      p ~ dirichlet(al); m0 ~ normal(0, 1, dim = 2); mu ~ normal(m0, 0.5, dim = 2); z ~ categorical(p, dim = P)
+      y ~ normal(mu[z[person]], 1) |> manifest()
+    }), mix(p = sym_p, m0 = \() rnorm(2))),
+    "SEM with intercept" = list(jaba_model({
+      t1 ~ normal(0, 1, dim = P); r ~ normal(0, 1); i0 ~ normal(0, 1); t2 ~ normal(i0 + r * t1, 0.5, dim = P)
+      a ~ normal(0, 1, dim = J); c1 ~ normal(0, 1, dim = J)
+      y ~ normal(a[item] * t1[person], 1) |> manifest()
+      y2 ~ normal(c1[item] * t2[person], 1) |> manifest()
+    }), \() list(t1 = rnorm(6), r = rnorm(1), i0 = rnorm(1), t2 = rnorm(6), a = rnorm(5), c1 = rnorm(5))),
+    "growth" = list(jaba_model({
+      t1 ~ normal(0, 1, dim = P); t2 ~ normal(t1, 0.5, dim = P)
+      a ~ normal(0, 1, dim = J); c1 ~ normal(0, 1, dim = J)
+      y ~ normal(a[item] * t1[person], 1) |> manifest()
+      y2 ~ normal(c1[item] * t2[person], 1) |> manifest()
+    }), \() list(t1 = rnorm(6), t2 = rnorm(6), a = rnorm(5), c1 = rnorm(5))),
+    "factor in the SD" = list(jaba_model({
+      th ~ normal(0, 1, dim = P); a ~ normal(0, 1, dim = J)
+      y ~ normal(a[item] * th[person], exp(th[person])) |> manifest()
+    }), \() list(th = rnorm(6), a = rnorm(5))),
+    "loading in another outcome" = list(jaba_model({
+      th ~ normal(0, 1, dim = P); a ~ normal(0, 1, dim = J)
+      y ~ normal(a[item] * th[person], 1) |> manifest()
+      y2 ~ normal(a[item], 1) |> manifest()
+    }), \() list(th = rnorm(6), a = rnorm(5))),
+    "EFA, double exponential loadings" = list(jaba_model({
+      th ~ normal(0, 1, dim = c(P, 2)); a ~ double_exponential(0, 1, dim = c(J, 2))
+      y ~ normal(a[item, 1] * th[person, 1] + a[item, 2] * th[person, 2], 1) |> manifest()
+    }), efa()),
+    "EFA, Student t loadings" = list(jaba_model({
+      th ~ normal(0, 1, dim = c(P, 2)); a ~ student_t(3, 0, 1, dim = c(J, 2))
+      y ~ normal(a[item, 1] * th[person, 1] + a[item, 2] * th[person, 2], 1) |> manifest()
+    }), efa()),
+    "EFA, loading SD per column" = list(jaba_model({
+      th ~ normal(0, 1, dim = c(P, 2)); a ~ normal(0, sdc, dim = c(J, 2))
+      y ~ normal(a[item, 1] * th[person, 1] + a[item, 2] * th[person, 2], 1) |> manifest()
+    }), efa()),
+    "EFA, factor in another outcome" = list(jaba_model({
+      th ~ normal(0, 1, dim = c(P, 2)); a ~ normal(0, 1, dim = c(J, 2)); r ~ normal(0, 1)
+      y ~ normal(a[item, 1] * th[person, 1] + a[item, 2] * th[person, 2], 1) |> manifest()
+      y2 ~ normal(r * th[person, 1], 1) |> manifest()
+    }), efa(r = one)),
+    "latent space" = list(jaba_model({
+      z ~ normal(0, 1, dim = c(P, 2)); w ~ normal(0, 1, dim = c(J, 2)); b ~ normal(0, 1, dim = J)
+      yb ~ bernoulli(logit = b[item] - sqrt((z[person, 1] - w[item, 1])^2 + (z[person, 2] - w[item, 2])^2)) |> manifest()
+    }), \() list(z = matrix(rnorm(12), 6), w = matrix(rnorm(10, 1), 5), b = rnorm(5)))
+  )
+  for (k in names(cases)) expect_lt(sym_joint_change(cases[[k]][[1L]], d, cases[[k]][[2L]])$change, 1e-8, label = k)
+})
+
+test_that("true symmetries are still found and leave the log joint density unchanged", {
+  d <- sym_case_data()
+  cases <- list(
+    mixture = list(jaba_model({
+      p ~ dirichlet(al); mu ~ normal(0, 1, dim = 2); z ~ categorical(p, dim = P)
+      y ~ normal(mu[z[person]], 1) |> manifest()
+    }), \() list(p = sym_p(), mu = rnorm(2), z = sym_z())),
+    "mixture, bounds by element" = list(jaba_model({
+      p ~ dirichlet(al); mu ~ normal(0, 1, dim = 2); z ~ categorical(p, dim = P); b ~ normal(1, 1, dim = J, lower = lo)
+      y ~ normal(b[item] + mu[z[person]], 1) |> manifest()
+    }), \() list(p = sym_p(), mu = rnorm(2), z = sym_z(), b = d$lo + rexp(5))),
+    EFA = list(jaba_model({
+      th ~ normal(0, 1, dim = c(P, 2)); a ~ normal(0, 1, dim = c(J, 2))
+      y ~ normal(a[item, 1] * th[person, 1] + a[item, 2] * th[person, 2], 1) |> manifest()
+    }), \() list(th = matrix(rnorm(12), 6), a = matrix(rnorm(10), 5))),
+    "signed 2PL" = list(jaba_model({
+      th ~ normal(0, 1, dim = P); a ~ normal(0, 1, dim = J); b ~ normal(0, 1, dim = J)
+      yb ~ bernoulli(logit = a[item] * (th[person] - b[item])) |> manifest()
+    }), \() list(th = rnorm(6), a = rnorm(5), b = rnorm(5))),
+    SEM = list(jaba_model({
+      t1 ~ normal(0, 1, dim = P); r ~ normal(0, 1); t2 ~ normal(r * t1, 0.5, dim = P)
+      a ~ normal(0, 1, dim = J); c1 ~ normal(0, 1, dim = J)
+      y ~ normal(a[item] * t1[person], 1) |> manifest()
+      y2 ~ normal(c1[item] * t2[person], 1) |> manifest()
+    }), \() list(t1 = rnorm(6), r = rnorm(1), t2 = rnorm(6), a = rnorm(5), c1 = rnorm(5)))
+  )
+  for (k in names(cases)) {
+    got <- sym_joint_change(cases[[k]][[1L]], d, cases[[k]][[2L]])
+    expect_lt(got$change, 1e-8, label = k)
+    expect_equal(got$groups, 1L, label = k)
+    expect_gt(got$swapped, 0L, label = k)
+  }
+})
+
+test_that("graph_symmetries() keeps the random numbers of the user, and gives nothing when the density is unknown", {
+  d <- sym_case_data()
+  m <- jaba_model({
+    th ~ normal(0, 1, dim = P); a ~ normal(0, 1, dim = J)
+    y ~ normal(a[item] * th[person], 1) |> manifest()
+  })
+  set.seed(7)
+  want <- runif(3)
+  set.seed(7)
+  expect_length(graph_symmetries(jaba_graph(m, d)), 1L)
+  expect_identical(runif(3), want)
+
+  old <- options(jaba.graph.custom_dists = list(my_normal = c("m", "s")))
+  on.exit(options(old))
+  m <- jaba_model({
+    th ~ normal(0, 1, dim = P); a ~ normal(0, 1, dim = J)
+    y ~ my_normal(a[item] * th[person], 1) |> manifest()
+  })
+  expect_length(graph_symmetries(jaba_graph(m, d)), 0L)
+})
+
+test_that("factor signs move with an lkj_corr() correlation", {
+  set.seed(8)
+  N <- 60
+  th <- matrix(rnorm(3 * N), N) %*% chol(matrix(c(1, 0.6, 0.3, 0.6, 1, 0.5, 0.3, 0.5, 1), 3))
+  d <- list(N = N, J = 6L, D = 3L, zero = c(0, 0, 0), person = rep(seq_len(N), 6), item = rep(1:6, each = N))
+  d$f <- rep(1:3, each = 2)[d$item]
+  d$y <- th[cbind(d$person, d$f)] + rnorm(6 * N, 0, 0.5)
+  g <- jaba_graph(jaba_model({
+    a ~ normal(0, 1, dim = J)
+    R ~ lkj_corr(2, dim = D)
+    th ~ multi_normal(zero, cov = R, dim = N)
+    y ~ normal(a[item] * th[person, f], 0.5) |> manifest()
+  }), d)
+  sy <- graph_symmetries(g)
+  expect_length(sy, 1L)
+  expect_length(sy[[1]]$factors, 3L)
+  # a chain with factor 2 turned round comes back, with both of its correlations
+  one <- function(s) {
+    R <- diag(s) %*% cor(th) %*% diag(s)
+    x <- c(rep(s, each = 2), R, th %*% diag(s))
+    m <- matrix(rep(x, each = 20), 20) + rnorm(20 * length(x), 0, 1e-3)
+    colnames(m) <- c(sprintf("a[%d]", 1:6), sprintf("R[%d,%d]", row(R), col(R)), sprintf("th[%d,%d]", row(th), col(th)))
+    m
+  }
+  al <- align_draws(g, rbind(one(c(1, 1, 1)), one(c(1, -1, 1))), chains = 2L)
+  expect_equal(colMeans(al[21:40, ]), colMeans(al[1:20, ]), tolerance = 0.01)
 })

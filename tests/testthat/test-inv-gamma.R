@@ -20,36 +20,24 @@ test_that("inv_gamma() takes dim = and named arguments like gamma()", {
   expect_match(code, "dinvgamma(shape = 3, rate = 1/2)", fixed = TRUE)
 })
 
-test_that("the IR row density of inv_gamma() equals Stan's inv_gamma density", {
-  skip_if_not_installed("jaba.rtmb")
-  ns <- asNamespace("jaba.rtmb")
-  skip_if(is.null(get0("vec_dist", ns)$dinvgamma), "jaba has no dinvgamma density")
-  m <- jaba_model({
-    s2 ~ inv_gamma(3, 2)
-    y ~ normal(0, sqrt(s2), observed = TRUE)
-  })
-  tr <- dsl_translate(m, list(y = c(-0.5, 0.3, 1.2)))
-  ir <- ir_compile(tr$code, list(y = c(-0.5, 0.3, 1.2)))
-  g <- ir_var_rows(ir, "s2")
-  stan_inv_gamma <- \(x, alpha, beta) alpha * log(beta) - lgamma(alpha) - (alpha + 1) * log(x) - beta / x
-  for (x in c(0.2, 1, 3.7)) {
-    values <- ir$values
-    values$s2 <- x
-    expect_equal(ir_row_logdens(ir, g, values), stan_inv_gamma(x, 3, 2), tolerance = 1e-12)
-  }
-})
 
-test_that("jaba_to_stan() and jaba_to_pymc() map inv_gamma()", {
-  m <- jaba_model({
-    s2 ~ inv_gamma(3, 2)
-    mu ~ normal(0, 1)
-    y ~ normal(mu, sqrt(s2), observed = TRUE)
-  })
+test_that("ir_logjoint() uses the documented inv_gamma() and double_exponential() densities", {
+  lj <- function(m, d, v) {
+    ir <- ir_compile(dsl_translate(m, d)$code, d)
+    ir_logjoint(ir, v)
+  }
   d <- list(y = c(-0.5, 0.3, 1.2))
-  st <- jaba_to_stan(m, d)$code
-  expect_match(st, "real<lower=0> s2;", fixed = TRUE)
-  expect_match(st, "s2 ~ inv_gamma(3", fixed = TRUE)
-  py <- jaba_to_pymc(m, d)
-  py <- if (is.list(py)) py$code else py
-  expect_match(py, "pm.InverseGamma(\"s2\", alpha=3", fixed = TRUE)
+  m1 <- jaba_model({
+    s2 ~ inv_gamma(3, 2)
+    y ~ normal(0, sqrt(s2)) |> manifest()
+  })
+  m2 <- jaba_model({
+    b ~ double_exponential(0.3, 0.7)
+    y ~ normal(b, 1) |> manifest()
+  })
+  for (x in c(0.2, 1, 3.7)) {
+    expect_equal(lj(m1, d, list(s2 = x)),
+                 3 * log(2) - lgamma(3) - 4 * log(x) - 2 / x + sum(dnorm(d$y, 0, sqrt(x), log = TRUE)))
+    expect_equal(lj(m2, d, list(b = x)), -abs(x - 0.3) / 0.7 - log(1.4) + sum(dnorm(d$y, x, 1, log = TRUE)))
+  }
 })

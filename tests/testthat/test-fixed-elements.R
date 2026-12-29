@@ -2,7 +2,6 @@
 fx <- function(model, data) {
   tr <- dsl_translate(model, data)
   ir <- ir_compile(tr$code, c(data, tr$constants))
-  expect_true(ir_validate(ir, layer = FALSE))
   list(tr = tr, ir = ir, lp = \(...) ir_logjoint(ir, list(...)))
 }
 ln <- \(x, m = 0, s = 1) sum(dnorm(x, m, s, log = TRUE))
@@ -280,9 +279,6 @@ test_that("a variable fixed completely is a constant; it is not an unknown of ot
   expect_match(a$tr$held$tau$note, "holds the value of `tau`", fixed = TRUE)
   expect_false("tau" %in% ir_unknown_vars(a$ir))
   # tau 由 fix() 給值時，u 的估計法和估計 tau 時一樣；直接寫數字則不是
-  lay <- ir_auto_layers(a$ir, names(d))
-  expect_true("u" %in% c(lay$sr, lay$random))
-  expect_match(lay$why[["u"]], "tau, which fix() holds", fixed = TRUE)
   # 整個向量固定
   b <- fx(jaba_model({
     tau ~ half_normal(3)
@@ -334,172 +330,6 @@ test_that("print(), the graph and ir_validate() show or check the fixed elements
   expect_identical(nd$role[nd$id == "u_fixed"], "obs")
   expect_match(ir_mermaid(a$ir), "8 of 12 fixed", fixed = TRUE)
   expect_match(ir_dot(a$ir), "8 of 12 fixed", fixed = TRUE)
-  ly <- ir_layer(a$ir, c(d, a$tr$constants), random = "u")
-  expect_true(ir_validate(ly))
-  ly$layer$idx$u <- 1:12
-  expect_error(ir_validate(ly), "estimate elements of `u` that fix() holds", fixed = TRUE)
-})
-
-test_that("jaba_to_stan() and jaba_to_pymc() follow the same rule or stop", {
-  dt <- c(d, list(tl = c("a", "a", rep(NA, 10)), f1 = replace(fv, 1:8, c(5, 5, 1:6))))
-  tr <- \(e, f) f(eval(call("jaba_model", e)), dt)
-  has <- \(x, ...) for (p in c(...)) expect_match(x$code, p, fixed = TRUE)
-  e <- quote({
-    tau ~ half_normal(3)
-    u ~ normal(m12, tau, dim = J) |> fix(f1)
-    y ~ normal(u[g], 1)
-  })
-  s <- tr(e, jaba_to_stan)
-  has(s, "u_free ~ normal((m12)[u_free_idx], tau);")
-  expect_false(grepl("u_fixed", s$code))
-  p <- tr(e, jaba_to_pymc)
-  has(p, "pm.Normal(\"u_free\", mu=(data_m12)[u_free_idx], sigma=tau, shape=4)")
-  expect_false(grepl("u_fixed", p$code))
-  e[[3]] <- quote(u ~ normal(m12, tau, dim = J) |> fix(f1, as_data = TRUE))
-  s <- tr(e, jaba_to_stan)
-  has(s, "u_free ~ normal((m12)[u_free_idx], tau);", "u_fixed ~ normal((m12)[u_held_idx], tau);", "vector[n_held_u] u_fixed;")
-  expect_equal(as.numeric(s$data$u_fixed), dt$f1[1:8])
-  p <- tr(e, jaba_to_pymc)
-  has(p, "pm.Normal(\"u_fixed\", mu=(data_m12)[u_held_idx], sigma=tau, observed=u_fixed)")
-  expect_equal(as.numeric(p$data$u_held_idx), 0:7)
-  # 同一個標籤只算一次
-  e[[3]] <- quote(u ~ normal(0, tau, dim = J) |> fix(f1, as_data = TRUE) |> tie(tl))
-  expect_equal(as.numeric(tr(e, jaba_to_stan)$data$u_fixed), c(5, 1:6))
-  # 全部固定
-  e[[3]] <- quote(u ~ normal(0, tau, dim = J) |> fix(m12))
-  s <- tr(e, jaba_to_stan)
-  has(s, "vector[J] u = u_fix_val;")
-  expect_false(grepl("[^a]u ~|u_free", s$code))
-  has(tr(e, jaba_to_pymc), "pt.as_tensor_variable(u_fix_val)")
-  e[[2]] <- quote(tau ~ half_normal(3) |> fix(2))
-  has(tr(e, jaba_to_stan), "real tau = tau_fix_val;")
-  # 截斷在 PyMC 裡留著
-  e[[3]] <- quote(u ~ normal(0, tau, dim = J, lower = -1) |> fix(f1))
-  has(tr(e, jaba_to_pymc), "pm.Truncated(\"u_free\"")
-  # tau 未知時截斷的機率不是常數，Stan 要寫出來，固定的值也一樣
-  e[[2]] <- quote(tau ~ half_normal(3))
-  e[[3]] <- quote(u ~ normal(m12, tau, dim = J, lower = -1, upper = up) |> fix(f1, as_data = TRUE))
-  dt$up <- 7:18
-  s <- tr(e, jaba_to_stan)
-  has(s, "vector<lower=-1.0, upper=(to_vector(up))[u_free_idx]>[n_free_u] u_free;",
-    "for (i in 1:n_free_u) u_free[i] ~ normal(each_u3[i], tau) T[-1.0, each_u4[i]];",
-    "for (i in 1:n_held_u) u_fixed[i] ~ normal(each_u[i], tau) T[-1.0, each_u2[i]];")
-  has(tr(e, jaba_to_pymc), "upper=(data_up)[u_held_idx], observed=u_fixed)", "upper=(data_up)[u_free_idx], shape=4)")
-  for (f in list(jaba_to_stan, jaba_to_pymc)) {
-    e[[3]] <- quote(u ~ normal(0, tau, dim = J) |> ordered() |> fix(m12) |> tie(tl))
-    expect_error(tr(e, f), "with ordered() on `u` is not written", fixed = TRUE)
-    e[[3]] <- quote(u ~ multi_normal(m12, S, dim = J) |> fix(f1))
-    expect_error(tr(e, f), "multi_normal()` is not written", fixed = TRUE)
-  }
-})
-
-test_that("fix() on a discrete variable that is summed over stops with what to write", {
-  a <- fx(jaba_model({
-    z ~ categorical(c(0.3, 0.7), dim = J) |> fix(z0)
-    mu ~ normal(0, 2, dim = 2)
-    y ~ normal(mu[z[g]], 1, observed = TRUE)
-  }), c(d, list(z0 = c(1, 2, rep(NA, 10)))))
-  expect_error(ir_layer(a$ir, d, fixed = "mu", marginalize = "z"), "Give the known classes in `data` as `z`", fixed = TRUE)
-})
-
-test_that("the writers do not use a name that the data or the model has", {
-  dt <- list(J = 4L, y = c(1, 2, 3, 5), known = 1:4, part = c(NA, 2, NA, 4), u_fixed = c(10, 20, 30, 40))
-  # 資料裡已經有 u_fixed，而且概似讀它
-  m <- jaba_model({
-    s ~ half_normal(1)
-    u ~ normal(0, s, dim = J) |> fix(known, as_data = TRUE)
-    y ~ normal(u + u_fixed, 1, observed = TRUE)
-  })
-  st <- jaba_to_stan(m, dt)
-  py <- jaba_to_pymc(m, dt)
-  for (r in list(st, py)) {
-    expect_equal(as.numeric(r$data$u_fixed), dt$u_fixed)
-    expect_equal(as.numeric(r$data$u_fixed2), 1:4)
-  }
-  expect_match(st$code, "u_fixed2 ~ normal(0.0, s);", fixed = TRUE)
-  expect_match(st$code, "y ~ normal(u + to_vector(u_fixed), 1.0);", fixed = TRUE)
-  expect_match(py$code, "pm.Normal(\"u_fixed2\", mu=0.0, sigma=s, observed=u_fixed2)", fixed = TRUE)
-  expect_match(py$code, "mu=u + data_u_fixed", fixed = TRUE)
-  # 固定值自己叫 u_fixed，別處沒有讀
-  m2 <- jaba_model({
-    s ~ half_normal(1)
-    u ~ normal(0, s, dim = J) |> fix(u_fixed, as_data = TRUE)
-    y ~ normal(u, 1, observed = TRUE)
-  })
-  expect_equal(as.numeric(jaba_to_pymc(m2, dt)$data$u_fixed2), dt$u_fixed)
-  # 其他自己產生的名稱
-  own <- c("u_fix_val", "u_free_idx", "u_held_idx", "u_src_idx", "u_free", "n_free_u")
-  m3 <- jaba_model({
-    s ~ half_normal(1)
-    u ~ normal(0, s, dim = J) |> fix(part, as_data = TRUE) |> tie(c("a", NA, "a", NA))
-    y ~ normal(u + u_fix_val + u_free_idx + u_held_idx + u_src_idx + u_free + n_free_u, 1, observed = TRUE)
-  })
-  d3 <- c(dt, stats::setNames(lapply(1:5, \(k) k * 10 + 1:4), own[1:5]), list(n_free_u = 7))
-  for (f in list(jaba_to_stan, jaba_to_pymc)) {
-    r <- f(m3, d3)
-    for (v in own) expect_equal(as.numeric(r$data[[v]]), as.numeric(d3[[v]]), info = v)
-    expect_true(all(c("u_fix_val2", "u_free_idx2", "u_src_idx2") %in% names(r$data)))
-  }
-  # 模式裡的變數叫 u_free
-  m4 <- jaba_model({
-    u_free ~ normal(0, 1)
-    u ~ normal(u_free, 1, dim = J) |> fix(part)
-    y ~ normal(u, 1, observed = TRUE)
-  })
-  expect_match(jaba_to_stan(m4, dt)$code, "u_free2 ~ normal(u_free, 1.0);", fixed = TRUE)
-  expect_match(jaba_to_pymc(m4, dt)$code, "u_free2 = pm.Normal(\"u_free2\", mu=u_free", fixed = TRUE)
-  # 沒有換名稱的地方：名稱重複時停，不蓋掉
-  m5 <- jaba_model({
-    s ~ half_normal(1)
-    u_y <- 2 * s
-    y ~ asymmetric_laplace(0, u_y, 0.5, observed = TRUE)
-  })
-  expect_error(jaba_to_pymc(m5, dt), "needs the name `u_y`", fixed = TRUE)
-  m6 <- jaba_model({
-    s ~ half_normal(1)
-    mu_y ~ normal(0, s)
-    y ~ normal(mu_y + known, s, observed = TRUE) |> censor(upper = 4)
-  })
-  expect_error(jaba_to_stan(m6, dt), "needs the name `mu_y`", fixed = TRUE)
-})
-
-test_that("the writers take one SD or mean per row or column of a matrix with fix()", {
-  Lf <- matrix(c(1, NA, NA, 0, NA, NA), 3, 2)
-  dt <- list(I = 3L, K = 2L, i = rep(1:3, 2), k = rep(1:2, each = 3), y = rnorm(6), Lf = Lf, M = matrix(1:6 / 10, 3))
-  m <- jaba_model({
-    s ~ half_normal(1, dim = K)
-    b ~ normal(0, 1, dim = I)
-    L ~ normal(b, s, dim = c(I, K)) |> fix(Lf, as_data = TRUE)
-    y ~ normal(L[i, k], 1, observed = TRUE)
-  })
-  st <- jaba_to_stan(m, dt)
-  expect_match(st$code, "L_free ~ normal((b)[L_free_r], (s)[L_free_c]);", fixed = TRUE)
-  expect_match(st$code, "L_fixed ~ normal((b)[L_held_r], (s)[L_held_c]);", fixed = TRUE)
-  expect_equal(as.numeric(st$data$L_held_c), c(1, 2))
-  py <- jaba_to_pymc(m, dt)
-  expect_match(py$code, "mu=(b)[L_free_r], sigma=(s)[L_free_c], shape=4)", fixed = TRUE)
-  expect_equal(as.numeric(py$data$L_free_r), c(1, 2, 1, 2))
-  m2 <- jaba_model({
-    s ~ half_normal(1)
-    L ~ normal(M, s, dim = c(I, K)) |> fix(Lf)
-    y ~ normal(L[i, k], 1, observed = TRUE)
-  })
-  expect_match(jaba_to_stan(m2, dt)$code, "normal(gather2(M, L_free_r, L_free_c), s)", fixed = TRUE)
-  expect_match(jaba_to_pymc(m2, dt)$code, "mu=(data_M)[L_free_r, L_free_c]", fixed = TRUE)
-  # 兩軸一樣長：和 dsl_translate() 一樣，要有軸名
-  m3 <- jaba_model({
-    s ~ half_normal(1, dim = K)
-    L ~ normal(0, s, dim = c(K, K)) |> fix(matrix(NA, 2, 2))
-    y ~ normal(L[k, k], 1, observed = TRUE)
-  })
-  m4 <- jaba_model({
-    s ~ half_normal(1, dim = c(row = K))
-    L ~ normal(0, s, dim = c(row = K, col = K))
-    y ~ normal(L[k, k], 1, observed = TRUE)
-  })
-  for (f in list(jaba_to_stan, jaba_to_pymc, dsl_translate)) expect_error(f(m3, dt), "axis|axes")
-  expect_match(jaba_to_pymc(m4, dt)$code, "sigma=(s)[:, None]", fixed = TRUE)
-  expect_match(jaba_to_stan(m4, dt)$code, "to_vector(L) ~ normal(0.0, to_vector(rep_matrix(s, 2)));", fixed = TRUE)
 })
 
 test_that("held$unknown looks at the elements that the prior of the fixed elements reads", {
@@ -539,4 +369,13 @@ test_that("multi_normal(sd =, corr =): mean() and sum() in sd are over the whole
   }), list(Y = Y, S = S))
   sg <- exp(m - mean(m))
   expect_equal(a$lp(m = m), ln(m) + sum(apply(Y, 1, lmvn, 0, diag(sg) %*% S %*% diag(sg))))
+})
+
+test_that("one SD per row or column of a square matrix needs an axis name", {
+  m <- jaba_model({
+    s ~ half_normal(1, dim = K)
+    L ~ normal(0, s, dim = c(K, K)) |> fix(matrix(NA, 2, 2))
+    y ~ normal(L[k, k], 1, observed = TRUE)
+  })
+  expect_error(dsl_translate(m, list(K = 2L, k = 1:2, y = c(0, 1))), "axis|axes")
 })

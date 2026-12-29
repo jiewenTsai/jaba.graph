@@ -184,14 +184,6 @@ ir_check_defined <- function(ir, inits = list()) {
 # 圖沒有改過就不再檢查：記下檢查過的那幾個欄位，下次用 identical() 比。同一份物件只比位址，不花時間
 ir_graph_fields <- c("decls", "vars", "order", "gid0", "def", "reads", "edges", "row_decl", "row_stoch", "row_obs")
 
-ir_check_graph_once <- function(ir) {
-  now <- unclass(ir)[intersect(ir_graph_fields, names(ir))]
-  if (is.environment(ir$cache) && identical(ir$cache$checked, now)) return(invisible(TRUE))
-  ir_check_graph(ir)
-  ir_check_cycles(ir)
-  ir_graph_checked(ir)
-}
-
 ir_graph_checked <- function(ir) {
   if (is.environment(ir$cache)) assign("checked", unclass(ir)[ir_graph_fields], envir = ir$cache)
   invisible(TRUE)
@@ -276,23 +268,3 @@ ir_check_graph <- function(ir, reads = TRUE) {
   invisible(TRUE)
 }
 
-# 分層的列角色和「進不進目標函數」一致（邊際化的變數另外加總，不看）
-ir_check_layer_rows <- function(ir) {
-  l <- ir$layer
-  if (is.null(l$row_layer) || is.null(l$row_in_obj)) return(invisible(TRUE))
-  if (length(l$row_layer) != ir_n_rows(ir) || any((l$row_layer == "out") == l$row_in_obj & l$row_layer != "marginalize")) {
-    stop("jaba.graph: the IR is damaged: `layer$row_layer` does not match `layer$row_in_obj`", call. = FALSE)
-  }
-  invisible(TRUE)
-}
-
-# 分層裡要估計的變數：要估計的元素不能是 fix() 固定的元素（它們沒有先驗，也不該動）
-ir_check_held <- function(ir) {
-  idx <- ir$layer$idx
-  for (v in intersect(names(ir$held), names(idx))) {
-    if (length(intersect(idx[[v]], ir$held[[v]])) > 0L) {
-      stop(sprintf("jaba.graph: the IR is damaged: the layers estimate elements of `%s` that fix() holds", v), call. = FALSE)
-    }
-  }
-  invisible(TRUE)
-}

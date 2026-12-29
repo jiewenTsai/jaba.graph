@@ -47,17 +47,3 @@ test_that("graph_method() legacy capability facade preserves frozen jaba.rtmb co
   expect_equal(cv$capabilities$max_d_theta, 6L)
 })
 
-test_that("ir_layer() keeps default error on discrete + random (protecting frozen jaba.rtmb) unless opted in", {
-  d <- list(y = rbinom(20, 1L, 0.5), person = rep(1:5, each = 4), item = rep(1:4, 5), N = 5L, J = 4L)
-  m <- jaba_model({
-    z ~ categorical(c(0.5, 0.5), dim = N)
-    b ~ normal(0, 2, dim = c(J, 2))
-    y ~ bernoulli(logit = b[item, z[person]], observed = TRUE)
-  })
-  tr <- dsl_translate(m, d)
-  d2 <- d; d2[names(tr$data)] <- tr$data; d2[names(tr$constants)] <- tr$constants
-  ir <- ir_compile(tr$code, d2)
-  expect_error(ir_layer(ir, d2, random = "b", marginalize = "z"), "marginalize:")
-  ir_ok <- ir_layer(ir, d2, random = "b", marginalize = "z", allow_discrete_layer2 = TRUE)
-  expect_false(is.null(ir_ok$layer))
-})

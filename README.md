@@ -11,7 +11,7 @@ Version: 0.8.1. Status: under active development (not yet on CRAN).
 - **Declarative Model DSL & Explicit Graph Actions (`jaba_model()`, `jaba_graph()`)**
   - Clean vectorized R syntax tailored for psychometric latent-variable modeling with composable pipe modifiers (`|> latent()`, `|> manifest()`, `|> fix()`, `|> tie()`, `|> ordered()`, `|> cut()`, `|> censor()`).
   - Explicit inference actions on graphs without cluttering model equations: `integrate_out()`, `profile_out()`, `condition_out()`, and `cut_from()`.
-  - Unified `fit(g, method)` dispatcher with capability validation (`cvb()`, `gva()`, `iwvi()`, `nuts()`, `gibbs()`, `ecm()`) and automatic multi-chain symmetry alignment (`graph_symmetries()`, `align_draws()`).
+  - Unified `fit(g, method)` dispatcher with capability validation (`cvb()`, `iwvi()`, `nuts()`, `gibbs()`, `ecm()`) and automatic multi-chain symmetry alignment (`graph_symmetries()`, `align_draws()`).
   - Strict mode (`strict = TRUE` by default): requires explicit `|> manifest()` (or legacy `observed = TRUE`), closed lexical scope (`data` + `coords`), canonical R link functions, and `|> ordered()` on free cutpoints of `ordered_logistic()` / `ordered_probit()`.
 - **5-Slot GLLVAM View & Binary Spec Exporter (`graph_gllvam_view()`, `graph_gllvam_spec()`)**
   - Certifies graphs into the canonical 3-layer GLLVAM structure (Layer 1 unit-level continuous/discrete latents, Layer 2 high-dimensional parameters, Layer 3 hyperparameters, plus observed outcomes and sparse Hessian edges).
@@ -60,10 +60,14 @@ fit_mcmc <- fit(g, jaba.rcpp::gibbs())                     # Rcpp blocked Gibbs 
 | Package | Language | Role |
 |---|---|---|
 | **[jaba.graph](https://github.com/jiewenTsai/jaba.graph)** | R | **This package.** Shared model DSL, `jaba_graph()`, 5-slot GLLVAM view/spec exporter, and post-processing generics. |
-| **[pyjaba](https://github.com/jiewenTsai/pyjaba)** | Python | Standalone float64 PyTorch + SciPy 3-layer GLLVAM & MADL inference engine (`cvb`, `gva`, `iwvi`), `jaba.graph`-compatible DSL, native `torch.nn.Module` API, and 5 extension registries. |
-| **[jaba.torch](https://github.com/jiewenTsai/jaba.torch)** | R | Thin R bridge (`cmdstanr`-style) running a fork-safe persistent Python worker synced from `pyjaba` (`cvb()`, `gva()`, `iwvi()`). |
+| **[pyjaba](https://github.com/jiewenTsai/pyjaba)** | Python | Standalone float64 PyTorch + SciPy 3-layer GLLVAM & MADL inference engine (`cvb`, `iwvi`), `jaba.graph`-compatible DSL, native `torch.nn.Module` API, and 5 extension registries. |
+| **[jaba.torch](https://github.com/jiewenTsai/jaba.torch)** | R | Thin R bridge (`cmdstanr`-style) running a fork-safe persistent Python worker synced from `pyjaba` (`cvb()`, `iwvi()`). |
 | **[jaba.nuts](https://github.com/jiewenTsai/jaba.nuts)** | R | Lightweight direct `jaba_graph()` → `RTMB` → `tmbstan` HMC/NUTS backend (`laplace = FALSE/TRUE`) covering both GLLVAM and general models. |
 | **[jaba](https://github.com/jiewenTsai/jaba)** | R / Rcpp | Self-contained C++ `gibbs()` (universal MCMC fallback) and `ecm()` (MAP/ML/CML) engine plus psychometric scoring, SE, and diagnostic tools. |
+
+## Theory
+
+[THEORY.md](THEORY.md): the one rule behind the engines, which part each engine replaces by a point value, and what was checked.
 
 ## License
 

@@ -1,5 +1,13 @@
 # jaba.graph (development version)
 
+- The layer and transform planning that only the archived `jaba.rtmb` used (`ir_layer()`, `ir_auto_layers()`, `ir_validate()`,
+  `transform_values()` and their helpers) moved to jaba.legacy, with `graph_default_grid()` and `graph_feature_bitset()`.
+- `jaba_to_stan()`, `jaba_to_pymc()` and `write_pymc_data()` moved to the jaba.legacy archive. `jaba.nuts` samples the same graph.
+- `graph_symmetries()` reported symmetries that the model does not have, and `align_draws()` then changed the posterior: a class
+  covariate, a known SD per class, a structural path with an intercept, loadings with a prior that is not rotation invariant, the
+  centring of a latent space. A symmetry is now a rewrite of the unknown variables that leaves the log joint density of the graph
+  unchanged: `ir_logjoint()` is evaluated before and after, and the rest is dropped. When the density cannot be evaluated no symmetry
+  is reported. The check takes about 5 seconds with 30,000 responses.
 - `jaba_graph(model, data)`: the model and its data as one graph. `print()` shows it as a tree, one tree for every
   observed variable and one line for every statement as you wrote it; `print(operations = TRUE)` has one branch per
   operation. `as.data.frame()` gives one row per node: its values, how many are observed, the index columns it uses and

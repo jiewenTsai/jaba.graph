@@ -181,9 +181,6 @@ ir_compile <- function(code, data = list(), inits = list()) {
   ir_expand_rows(ir_compile_decls(code, data = data, inits = inits), data = data, inits = inits)
 }
 
-# 內部舊名相容別名
-bugs_ir <- ir_compile
-
 # 序位反應的切點全部是資料時，逐列看值是不是遞增。不遞增的話有的類別機率是負的，概似會變成 0 或 NaN
 ir_check_data_cuts <- function(ir, env, targets) {
   for (k in seq_along(ir$decls)) {
@@ -418,15 +415,6 @@ ir_collect_reads <- function(decls, vars, gid0) {
   list2DF(list(var = rep(names(by_var), n_by_var),
     elem = as.integer(unlist(lapply(by_var, `[[`, "elem"), use.names = FALSE)),
     row = as.integer(unlist(lapply(by_var, `[[`, "row"), use.names = FALSE))))
-}
-
-# 列所屬的宣告
-ir_row_decl <- function(ir, gid) findInterval(gid - 1L, ir$gid0)
-
-# 宣告層的邊（不含自己到自己）
-ir_decl_edges <- function(ir) {
-  e <- data.frame(from = ir_row_decl(ir, ir$edges$from), to = ir_row_decl(ir, ir$edges$to))
-  unique(e[e$from != e$to, , drop = FALSE])
 }
 
 # 宣告的計算順序：決定性宣告依彼此相依的拓撲順序（強連通分量攤平），隨機宣告放最後
@@ -820,13 +808,6 @@ ir_neighbours <- function(ir, rows, dir = "down", with_from = FALSE) {
   if (with_from) list(from = rep(rows, n), to = to, n = n) else to
 }
 
-# 同樣的內容，每列一個向量的清單
-ir_adjacency <- function(ir, dir) {
-  x <- ir_neighbour_index(ir, dir)
-  n <- ir_n_rows(ir)
-  split(x$to, factor(rep(seq_len(n), diff(x$at)), levels = seq_len(n)))
-}
-
 # 下游（同 nimble 的 getDependencies）：從 seed 列出發，經過決定性列往下，碰到隨機列就停（隨機列本身算）。
 # first：直接讀到起點的列（起點是沒有宣告的變數元素時用，例如沒有先驗的參數）
 # through_stoch = TRUE：碰到隨機列也繼續往下（整個下游）
@@ -846,26 +827,6 @@ ir_dependents <- function(ir, seed, first = integer(), self = TRUE, stoch_only =
   if (!self) out <- setdiff(out, seed)
   if (stoch_only) out <- out[ir$row_stoch[out]]
   out
-}
-
-# 變數 vars 的下游：它們的列，以及讀到它們的列往下
-ir_var_dependents <- function(ir, vars, ...) {
-  ir_dependents(ir, ir_var_rows(ir, vars), ir_var_readers(ir, vars), ...)
-}
-
-# 隨機的父列（同 nimble 的 getParents(stochOnly = TRUE)）：往上經過決定性列，碰到隨機列就停
-ir_stoch_parents <- function(ir, rows) {
-  seen <- logical(ir_n_rows(ir))
-  out <- integer()
-  frontier <- unique(rows)
-  while (length(frontier) > 0) {
-    ups <- ir_neighbours(ir, frontier, "up")
-    ups <- unique(ups[!seen[ups]])
-    seen[ups] <- TRUE
-    out <- c(out, ups[ir$row_stoch[ups]])
-    frontier <- ups[!ir$row_stoch[ups]]
-  }
-  sort(unique(out))
 }
 
 # 一組列內部的相依深度：沒有組內父列的是第 1 層，其餘是組內父列最深一層 + 1（最長路徑）
@@ -1008,46 +969,6 @@ ir_row_param <- function(ir, g, name, values = ir$values) {
   if (length(val) == 0) NA_real_ else val
 }
 
-# 隨機列 g 在 values 下的對數密度（同 nimble 對單一節點的 calculate()；不含截斷）
-ir_row_logdens <- function(ir, g, values = ir$values) {
-  d <- ir$decls[[ir$row_decl[g]]]
-  arg_names <- names(ir_dist_args(d))
-  args <- lapply(stats::setNames(arg_names, arg_names), \(nm) ir_row_param(ir, g, nm, values))
-  x <- values[[d$target]][ir_row_elems(ir, g)]
-  vd <- jaba_table("dist")
-  if (is.null(vd[[d$dist]])) {
-    stop(sprintf("jaba.graph: the log density of a %s() row needs the jaba.rtmb package (its density table)", d$dist), call. = FALSE)
-  }
-  sum(do.call(vd[[d$dist]], c(list(x), args)))
-}
-
-# 變數 vars 往下（經過隨機列也繼續）碰到的資料列（同 nimble 的 getDependencies(dataOnly = TRUE, downstream = TRUE)）
-ir_data_dependents <- function(ir, vars, elems = NULL) {
-  seed <- ir_var_rows(ir, vars, elems)
-  rows <- ir_dependents(ir, seed, ir_var_readers(ir, vars, elems), through_stoch = TRUE)
-  rows[ir$row_obs[rows]]
-}
-
-# 資料元素的個數（同 nimble 的 getNodeNames(dataOnly = TRUE, returnScalarComponents = TRUE)）
-ir_n_data_elems <- function(ir) {
-  sum(vapply(names(ir$def), \(v) {
-    d <- ir$def[[v]]
-    sum(!is.na(d) & ir$row_obs[d], na.rm = TRUE)
-  }, numeric(1)))
-}
-
-# 元素名稱（"b[2]"、"S[1, 2]"、"a"）→ 變數與位置
-ir_parse_elem <- function(ir, name) {
-  v <- sub("\\[.*$", "", name)
-  if (is.null(ir$vars[[v]])) return(NULL)
-  if (!grepl("[", name, fixed = TRUE)) return(list(var = v, elem = 1L))
-  sub_txt <- sub("^[^[]+\\[(.*)\\]$", "\\1", name)
-  sub_val <- as.integer(trimws(strsplit(sub_txt, ",")[[1]]))
-  dims <- ir$vars[[v]]$dims
-  if (anyNA(sub_val) || length(sub_val) != length(dims)) return(NULL)
-  list(var = v, elem = as.integer(1 + sum((sub_val - 1) * cumprod(c(1, dims[-length(dims)])))))
-}
-
 # 上游所有的列（經過隨機列也繼續往上），不含 rows 本身
 ir_ancestors <- function(ir, rows) {
   seen <- logical(ir_n_rows(ir))
@@ -1059,55 +980,6 @@ ir_ancestors <- function(ir, rows) {
     frontier <- ups
   }
   setdiff(which(seen), rows)
-}
-
-# 每列的角色，只看圖與資料、不看分層：
-#   obs：觀測到的隨機列；latent：沒觀測、往下碰得到觀測列的隨機列；
-#   det：往下碰得到觀測列的決定性列；gen：碰不到任何觀測列的列（生成量：預測用的 y_new、事後算的差值等）。
-# 「往下」經過隨機列也繼續。row_obs 會隨資料改（ir_set_values()），所以不快取
-ir_row_role <- function(ir) {
-  obs <- which(ir$row_obs)
-  reach <- logical(ir_n_rows(ir))
-  reach[c(obs, ir_ancestors(ir, obs))] <- TRUE
-  role <- ifelse(ir$row_stoch, "latent", "det")
-  role[ir$row_obs] <- "obs"
-  role[!reach] <- "gen"
-  role
-}
-
-# 決定性列的值（同 nimble 的 calculate()）：依拓撲順序逐列算 rhs，寫進 values 後回傳。
-# values 預設是 IR 的現值；上游要先算的列由呼叫者一起給（見 ir_ancestors()）
-ir_calculate <- function(ir, rows, values = ir$values) {
-  rows <- unique(rows)
-  rows <- rows[!ir$row_stoch[rows]]
-  if (length(rows) == 0) return(values)
-  rows <- rows[ir_topo_order(ir, rows)]
-  fun_env <- ir_fun_env()
-  env <- list2env(c(ir$inputs[setdiff(names(ir$inputs), names(values))], values), parent = fun_env)
-  for (g in rows) {
-    k <- ir$row_decl[g]
-    d <- ir$decls[[k]]
-    index <- as.list(as.data.frame(d$grid[g - ir$gid0[k], , drop = FALSE]))
-    val <- eval(d$rhs, index, env)
-    x <- env[[d$target]]
-    x[ir_row_elems(ir, g)] <- as.vector(val)
-    assign(d$target, x, envir = env)
-  }
-  for (v in names(values)) values[[v]] <- env[[v]]
-  values
-}
-
-# 被讀到、卻沒有宣告定義也沒有觀測值的元素（nimble 的 RHSonly 節點），回傳元素名稱
-ir_undefined_reads <- function(ir) {
-  rd <- ir$reads
-  out <- lapply(split(rd$elem, factor(rd$var, levels = unique(rd$var))), unique)
-  unlist(lapply(names(out), \(v) {
-    el <- sort(out[[v]])
-    d <- ir$def[[v]]
-    undefined <- if (is.null(d)) rep(TRUE, length(el)) else is.na(d[el])
-    el <- el[undefined & !ir$observed[[v]][el]]
-    if (length(el) == 0) character() else ir_elem_names(ir, v, el)
-  }), use.names = FALSE) %||% character()
 }
 
 # 列的節點名稱（錯誤訊息用）
@@ -1124,8 +996,3 @@ ir_elem_names <- function(ir, v, elems) {
   sprintf("%s[%s]", v, apply(sub, 1, paste, collapse = ", "))
 }
 
-# 每個宣告一列，給人看的 IR
-ir_summary <- function(ir) {
-  do.call(rbind, lapply(ir$decls, \(d) data.frame(id = d$id, kind = d$kind, target = d$target,
-    dist = d$dist, rows = d$n_rows, index = paste(d$index_names, collapse = ","))))
-}

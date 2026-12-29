@@ -89,7 +89,6 @@ The rule is the same for every prior:
   \code{as_data = TRUE}. A variable whose prior reads it is integrated out as before: \code{tau ~ half_normal(1) |> fix(0.5)}
   gives \code{u ~ normal(0, tau, dim = J)} the same treatment as an estimated \code{tau}.
 }
-\code{jaba_to_stan()} and \code{jaba_to_pymc()} follow the same rule, or stop when a combination is not written there.
 }
 \section{What an expression may contain}{
 An expression is evaluated row by row, so the functions in it must work on one value at a time.

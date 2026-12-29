@@ -293,73 +293,6 @@ ordered_blocks <- function(dims, axis = NULL) {
   })
 }
 
-# 每個 fixed 變數用哪種變換（kind）與它需要的位置資訊（info）。ir_layer() 呼叫，結果放在 ir$layer$transform
-transform_plan <- function(ir, fixed, log_par, pd_par, idx, ordered_par = list()) {
-  decls <- ir$decls
-  ord_axes <- list()
-  if (is.character(ordered_par)) {
-    for (v in ordered_par) ord_axes[[v]] <- NULL
-    ord_names <- ordered_par
-  } else if (is.list(ordered_par)) {
-    ord_names <- names(ordered_par) %||% character()
-    for (v in ord_names) {
-      entry <- ordered_par[[v]]
-      ord_axes[[v]] <- if (is.list(entry)) entry$axis else if (is.numeric(entry)) as.integer(entry) else NULL
-    }
-  } else {
-    ord_names <- character()
-  }
-  is_simplex <- function(v) {
-    rows <- ir_var_rows(ir, v)
-    rows <- rows[ir$row_stoch[rows]]
-    dists <- vapply(unique(ir$row_decl[rows]), \(k) decls[[k]]$dist, character(1))
-    length(rows) > 0 && all(dists == "ddirch")
-  }
-  simplex_par <- Filter(is_simplex, setdiff(fixed, pd_par))
-  is_logit <- function(v) {
-    rows <- ir_var_rows(ir, v)
-    rows <- rows[ir$row_stoch[rows]]
-    dists <- vapply(unique(ir$row_decl[rows]), \(k) decls[[k]]$dist, character(1))
-    length(rows) > 0 && all(dists == "dbeta")
-  }
-  logit_par <- Filter(is_logit, setdiff(fixed, c(pd_par, simplex_par)))
-  bad_log <- intersect(simplex_par, log_par)
-  if (length(bad_log) > 0) {
-    stop("jaba: `", bad_log[1], "` has a ddirch() prior and is estimated on the simplex automatically; ",
-      "remove it from `log_par`", call. = FALSE)
-  }
-  bad_logit_log <- intersect(logit_par, log_par)
-  if (length(bad_logit_log) > 0) {
-    stop("jaba: `", bad_logit_log[1], "` has a dbeta() prior and is estimated on the logit scale automatically; ",
-      "remove it from `log_par`", call. = FALSE)
-  }
-  bad_ord <- intersect(ord_names, c(pd_par, simplex_par, logit_par))
-  if (length(bad_ord) > 0) {
-    stop("jaba: `", bad_ord[1], "` is marked `ordered` and cannot also be pd/simplex/logit transformed",
-      call. = FALSE)
-  }
-  lapply(setNames(fixed, fixed), \(v) {
-    if (v %in% pd_par) {
-      blocks <- lapply(ir_node_elems(ir, v), \(pos) {
-        p <- round(sqrt(length(pos)))
-        lt <- which(lower.tri(diag(p), diag = TRUE))
-        list(pos = pos, p = p, lt = lt, dg = which(lt %in% ((seq_len(p) - 1) * (p + 1) + 1)))
-      })
-      return(list(kind = "pd", info = list(blocks = blocks)))
-    }
-    if (v %in% simplex_par) return(list(kind = "simplex", info = list(blocks = ir_node_elems(ir, v, stoch_only = TRUE))))
-    if (v %in% logit_par) return(list(kind = "logit", info = list(idx = idx[[v]])))
-    if (v %in% ord_names) {
-      dims <- ir$vars[[v]]$dims
-      entry <- if (is.list(ordered_par)) ordered_par[[v]] else NULL
-      blks <- if (is.list(entry) && !is.null(entry$blocks)) entry$blocks else ordered_blocks(dims, axis = ord_axes[[v]])
-      is_pos_ord <- (v %in% log_par) || (is.list(entry) && isTRUE(entry$positive))
-      return(list(kind = "ordered", info = list(blocks = blks, axis = ord_axes[[v]], positive = is_pos_ord)))
-    }
-    list(kind = if (v %in% log_par) "log" else "identity", info = list(idx = idx[[v]]))
-  })
-}
-
 # 統一的逐變數變換規格（ir_transform v2）：含支撐域交集、dynamic_bounds、fix() free_mask 與 ordered 區塊
 ir_var_transform <- function(ir, v, fix = NULL, ordered = NULL, est_vars = NULL) {
   dims <- ir$vars[[v]]$dims
@@ -402,14 +335,3 @@ ir_var_transform <- function(ir, v, fix = NULL, ordered = NULL, est_vars = NULL)
     info = list(idx = idx, support = sup))
 }
 
-# 自由參數向量（obj$par 的順序與名稱）→ fixed 變數在模式裡的值與 log Jacobian 總和（with_jacobian = FALSE 時 jac = 0）
-transform_values <- function(ir, p, values = ir$values, with_jacobian = TRUE) {
-  jac <- 0
-  for (v in names(ir$layer$transform)) {
-    tr <- ir$layer$transform[[v]]
-    out <- value_tr[[tr$kind]]$backward(unname(p[names(p) == v]), values[[v]], tr$info)
-    values[[v]] <- out$x
-    if (with_jacobian) jac <- jac + out$jac
-  }
-  list(values = values, jac = jac)
-}

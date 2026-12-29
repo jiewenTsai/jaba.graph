@@ -5,7 +5,6 @@
 \alias{fit_graph}
 \alias{graph_integrals}
 \alias{graph_marked_model}
-\alias{graph_default_grid}
 \alias{graph_method_dots}
 \alias{graph_with}
 \title{For packages that fit graphs}
@@ -18,7 +17,6 @@ graph_integrals(g, integral)
 
 graph_marked_model(g, integral = NULL, default = list())
 
-graph_default_grid(g, integral = NULL)
 
 graph_method_dots(name, ...)
 
@@ -49,9 +47,5 @@ graph_with(g, do)
 \description{
 An engine makes its methods with \code{graph_method()} and registers a \code{fit_graph()} method for the class
 \verb{jaba_method_<name>}. \code{graph_marked_model()} gives the model with the integration method of every variable written in.
-}
-\details{
-\code{graph_default_grid()} gives \code{integral} with \code{\link[=grid]{grid()}} for each variable in which the likelihood has a kink, and
-for the variables of a bifactor model, when the user did not name a method for them. It says so.
 }
 \keyword{internal}

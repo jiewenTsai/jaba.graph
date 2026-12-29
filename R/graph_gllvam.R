@@ -746,23 +746,6 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
   view
 }
 
-#' Compute the 4-flag structural-feature bitset and dimensional counts of a `jaba_graph`
-#'
-#' @param g A `jaba_graph` from [jaba_graph()].
-#' @param allow_3pl Logical; passed to [graph_gllvam_view()].
-#' @return A list with `flags` (named logical vector of 4 structural traits), `counts`,
-#'   `gllvam_certified` (logical), and `reasons` (character vector).
-#' @export
-graph_feature_bitset <- function(g, allow_3pl = TRUE) {
-  v <- graph_gllvam_view(g, allow_3pl = allow_3pl)
-  list(
-    flags = v$feature_bitset,
-    counts = v$counts,
-    gllvam_certified = v$certified,
-    reasons = v$refusal_reasons
-  )
-}
-
 #' Validate a `jaba_gllvam_view` against structural rules and a method's capability limits
 #'
 #' Stops with a structured diagnostic naming offending nodes, active flags, and a runnable fallback
@@ -790,7 +773,7 @@ graph_gllvam_validate <- function(view, method = NULL) {
     mname <- method$name %||% "method"
     if (!is.null(caps$max_d_theta) && is.finite(caps$max_d_theta) &&
         !isTRUE(cnt$is_bifactor) && cnt$d_theta > caps$max_d_theta) {
-      errs <- c(errs, sprintf("%s() requires d_theta <= %d (got %d); use gvaq(), gva(), iwvi(), or jaba.rcpp::gibbs().",
+      errs <- c(errs, sprintf("%s() requires d_theta <= %d (got %d); use iwvi() or jaba.rcpp::gibbs().",
                               mname, as.integer(caps$max_d_theta), as.integer(cnt$d_theta)))
     }
     if (!is.null(caps$max_C) && is.finite(caps$max_C) && cnt$C_classes > caps$max_C) {

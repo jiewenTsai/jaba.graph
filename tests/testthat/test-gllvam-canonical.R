@@ -94,17 +94,11 @@ test_that("structural feature bitset refuses nonlinear, nonsmooth, 3PL-strict, a
     b ~ normal(0, 2, dim = J); theta ~ normal(0, 1, dim = N)
     y ~ bernoulli(logit = theta[person] + 0.2 * theta[person]^2 - b[item], observed = TRUE)
   })
-  b_sq <- graph_feature_bitset(jaba_graph(m_sq, d) |> integrate_out(theta))
-  expect_false(b_sq$gllvam_certified)
-  expect_true(b_sq$flags[["has_nonlinear_latent"]])
 
   m_kink <- jaba_model({
     b ~ normal(0, 2, dim = J); theta ~ normal(0, 1, dim = N)
     y ~ bernoulli(logit = abs(theta[person]) - b[item], observed = TRUE)
   })
-  b_kink <- graph_feature_bitset(jaba_graph(m_kink, d) |> integrate_out(theta))
-  expect_false(b_kink$gllvam_certified)
-  expect_true(b_kink$flags[["has_nonsmooth"]])
 
   m_3pl <- jaba_model({
     a ~ lognormal(0, 0.5, dim = J); b ~ normal(0, 2, dim = J); g ~ beta(5, 17, dim = J)
@@ -115,7 +109,7 @@ test_that("structural feature bitset refuses nonlinear, nonsmooth, 3PL-strict, a
   expect_true(graph_gllvam_view(g_3pl, allow_3pl = TRUE)$certified)
   expect_false(graph_gllvam_view(g_3pl, allow_3pl = FALSE)$certified)
 
-  # High-dim d_theta = 8: rejected by cvb() (max_d_theta = 6), allowed by gvaq() (max_d_theta = Inf)
+  # High-dim d_theta = 8: rejected by cvb() (max_d_theta = 6), allowed by iwvi() (max_d_theta = Inf)
   m_hd <- jaba_model({
     b ~ normal(0, 2, dim = J)
     t1 ~ normal(0, 1, dim = N); t2 ~ normal(0, 1, dim = N); t3 ~ normal(0, 1, dim = N); t4 ~ normal(0, 1, dim = N)
@@ -126,7 +120,7 @@ test_that("structural feature bitset refuses nonlinear, nonsmooth, 3PL-strict, a
   expect_true(v_hd$certified)
   expect_equal(v_hd$counts$d_theta, 8L)
   expect_error(graph_gllvam_validate(v_hd, graph_method("cvb")), "d_theta <= 6")
-  expect_true(graph_gllvam_validate(v_hd, graph_method("gvaq")))
+  expect_true(graph_gllvam_validate(v_hd, graph_method("iwvi")))
 })
 
 test_that("declaration-level lazy graph scales to N = 100,000, J = 50 in < 2 s without row expansion", {

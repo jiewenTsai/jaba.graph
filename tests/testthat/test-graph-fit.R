@@ -122,53 +122,6 @@ test_that("NUTS needs discrete variables to be summed", {
   expect_match(says(fit(g, graph_method("nuts"))), "nuts() cannot draw `z`, because it is discrete.\n  Run: fit(g |> integrate_out(z), nuts())", fixed = TRUE)
 })
 
-test_that("a likelihood with a kink gets one grid when no method is written", {
-  d <- c(list(N = 5, J = 3, y = rep(0:1, length.out = 15), t = seq(0, 1, length.out = 15)), as.list(expand.grid(person = 1:5, item = 1:3)))
-  g <- function(m) integrate_out(jaba_graph(m, d), theta)
-  plain <- g(jaba_model({
-    theta ~ normal(0, 1, dim = N)
-    y ~ bernoulli(logit = theta[person], observed = TRUE)
-  }))
-  expect_silent(expect_null(graph_default_grid(plain)))
-  bent <- g(jaba_model({
-    theta ~ normal(0, 1, dim = N)
-    up <- pmax(theta, 0)
-    y ~ bernoulli(logit = up[person], observed = TRUE)
-  }))
-  expect_message(how <- graph_default_grid(bent), "`theta` is integrated on one grid for everybody", fixed = TRUE)
-  expect_identical(how$theta$name, "grid")
-  expect_silent(expect_identical(graph_default_grid(bent, quadrature(21))$name, "quadrature"))
-  absolute <- g(jaba_model({
-    s ~ half_normal(1)
-    theta ~ normal(0, 1, dim = N)
-    t ~ asymmetric_laplace(theta[person], s, .5, observed = TRUE)
-  }))
-  expect_message(graph_default_grid(absolute), "has a kink", fixed = TRUE)
-})
-
-test_that("a bifactor model is integrated on one grid", {
-  d <- list(N = 20, J = 6, D = 2, person = rep(1:20, 6), item = rep(1:6, each = 20), y = rep(0:1, 60), x = seq(-1, 1, length.out = 20))
-  d$block <- rep(1:2, each = 3)[d$item]
-  m <- jaba_model({
-    b ~ normal(0, 3, dim = J)
-    theta ~ normal(0, 1, dim = N)
-    u ~ normal(0, 1, dim = c(N, D))
-    y ~ bernoulli(logit = theta[person] + .8 * u[person, block] - b[item], observed = TRUE)
-  })
-  g <- jaba_graph(m, d) |> integrate_out(theta, u)
-  expect_message(how <- graph_default_grid(g), "because one is inside the other (a bifactor or two-level model): integral = grid()", fixed = TRUE)
-  expect_identical(vapply(how, `[[`, "", "name"), c(theta = "grid", u = "grid"))
-  expect_silent(graph_default_grid(g, list(theta = quadrature(9), u = quadrature(9))))
-  # 兩個每人一個值的變數不是雙因子
-  two <- jaba_model({
-    b ~ normal(0, 3, dim = J)
-    theta ~ normal(0, 1, dim = N)
-    z ~ normal(0, 1, dim = N)
-    y ~ bernoulli(logit = theta[person] + x[person] * z[person] - b[item], observed = TRUE)
-  })
-  expect_silent(expect_null(graph_default_grid(jaba_graph(two, d) |> integrate_out(theta, z))))
-})
-
 test_that("a method without a number of nodes leaves it to the engine", {
   expect_identical(unname(jaba.graph:::graph_mark(quadrature())), list("quadrature"))
   expect_identical(unname(jaba.graph:::graph_mark(grid())), list("grid"))

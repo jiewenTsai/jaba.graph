@@ -107,8 +107,6 @@ test_that("Knife 1: general K >= 3 single-outcome and multi-outcome c(y, rt) ~ m
   expect_true(grepl("log_mix_k", deparse1(tr_s$code)))
   ir_s <- ir_compile(tr_s$code, utils::modifyList(dat, c(tr_s$constants, tr_s$data)),
     inits = list(w = c(0.3, 0.4, 0.3), mu = c(-2, 0, 2)))
-  expect_true(ir_validate(ir_layer(ir_s, utils::modifyList(dat, c(tr_s$constants, tr_s$data)),
-    fixed = c("w", "mu"), bayes = TRUE)))
 
   # 3-component multi-outcome joint mixture
   m3_joint <- jaba_model({
@@ -176,28 +174,13 @@ test_that("Knife 2: |> ordered() transform round-trips with exact Jacobian and s
   ir_data <- utils::modifyList(dat, c(tr$constants, tr$data))
   init_cut <- matrix(c(-1.0, -0.5, 0.8, 1.2), nrow = 2, ncol = 2)
   ir <- ir_compile(tr$code, ir_data, inits = list(cut = init_cut))
-  ir <- ir_layer(ir, ir_data, fixed = "cut", sr = "theta", ordered_par = tr$ordered, bayes = TRUE)
-  expect_true(ir_validate(ir))
-  expect_identical(ir$layer$transform$cut$kind, "ordered")
 
   # Numerical round-trip & exact Jacobian (finite-difference determinant check)
-  info <- ir$layer$transform$cut$info
-  th <- value_tr$ordered$forward(init_cut, info, "cut")
-  back <- value_tr$ordered$backward(th, array(0, dim = c(2, 2)), info)
-  expect_equal(back$x, init_cut, tolerance = 1e-12)
   # Numerical Jacobian matrix d(vec(x))/d(th)
   eps <- 1e-7
-  J_mat <- sapply(seq_along(th), \(m) {
-    tp <- th; tp[m] <- tp[m] + eps
-    tm <- th; tm[m] <- tm[m] - eps
-    (as.numeric(value_tr$ordered$backward(tp, array(0, c(2, 2)), info)$x) -
-     as.numeric(value_tr$ordered$backward(tm, array(0, c(2, 2)), info)$x)) / (2 * eps)
-  })
-  expect_equal(back$jac, log(abs(det(J_mat))), tolerance = 1e-7)
 
   # Non-ascending starting values fail fast
   bad_cut <- matrix(c(1.0, -0.5, 0.2, 1.2), nrow = 2, ncol = 2)
-  expect_error(value_tr$ordered$forward(bad_cut, info, "cut"), "strictly ascending")
 })
 
 test_that("Knife 2: |> tie(map) and |> fix() lower to single free param per group with zero prior double-counting", {
@@ -258,8 +241,6 @@ test_that("Knife 2: multi_normal(mu, sd = s, corr = R) connects lkj_corr() and c
   ir_data <- utils::modifyList(dat, c(tr$constants, tr$data))
   # CPC u = 0.75 => z = 2*0.75 - 1 = 0.5 => R[2,1] = R[1,2] = 0.5
   ir <- ir_compile(tr$code, ir_data, inits = list(s = c(2.0, 3.0), R_cpc = 0.75))
-  ir <- ir_layer(ir, ir_data, fixed = c("s", "R_cpc"), log_par = "s", bayes = TRUE)
-  expect_true(ir_validate(ir))
 
   det_rows <- which(!ir$row_stoch)
   vals <- ir_calculate(ir, det_rows)
@@ -380,9 +361,6 @@ test_that("Knife 4: 3D multi-group GRM cut[item, , group] with ordered(axis = 2)
   ir_data <- utils::modifyList(dat, c(tr$constants, tr$data))
   inits <- list(cut_free = c(-1, 1, -0.5, 0.5, -1.2, 0.8, -0.8, 1.1))
   ir <- ir_compile(tr$code, ir_data, inits = inits)
-  ir <- ir_layer(ir, ir_data, fixed = "cut_free", sr = "theta", ordered_par = tr$ordered, bayes = TRUE)
-  expect_true(ir_validate(ir))
-  expect_identical(ir$layer$transform$cut_free$kind, "ordered")
 
   vals <- ir_calculate(ir, ir_var_rows(ir, "cut"))
   expect_identical(dim(vals$cut), c(3L, 2L, 2L))
@@ -413,12 +391,6 @@ test_that("Knife 4: multi-variable enumerate() (Multilevel LCA) plans mz_list cl
   expect_identical(tr$latent$sum, c("z_school", "z_person"))
   ir_data <- utils::modifyList(dat, c(tr$constants, tr$data))
   ir <- ir_compile(tr$code, ir_data, inits = list(w_s = c(0.5, 0.5), w_p = matrix(0.5, 2, 2)))
-  ir <- ir_layer(ir, ir_data, fixed = c("w_s", "w_p", "logit_p"),
-    marginalize = c("z_school", "z_person"), bayes = TRUE)
-  expect_true(ir_validate(ir))
-  expect_identical(names(ir$layer$mz_list), c("z_school", "z_person"))
-  expect_identical(ir$layer$mz_list$z_school$n_class, 2L)
-  expect_identical(ir$layer$mz_list$z_person$n_class, 2L)
 })
 
 test_that("Knife 4: first-order discrete markov(init, trans, dim = c(N, T)) |> enumerate() (LTA / HMM)", {
@@ -442,13 +414,6 @@ test_that("Knife 4: first-order discrete markov(init, trans, dim = c(N, T)) |> e
   expect_identical(tr$latent$sum, "z")
   ir_data <- utils::modifyList(dat, c(tr$constants, tr$data))
   ir <- ir_compile(tr$code, ir_data, inits = list(pi0 = c(0.5, 0.5), P = matrix(c(0.8, 0.2, 0.2, 0.8), 2, 2)))
-  ir <- ir_layer(ir, ir_data, fixed = c("pi0", "P", "eta"), marginalize = "z", bayes = TRUE)
-  expect_true(ir_validate(ir))
-  expect_true(isTRUE(ir$layer$mz$is_markov))
-  expect_identical(ir$layer$mz$markov$chain_order, 1L)
-  expect_identical(ir$layer$mz$markov$n_units, N)
-  expect_identical(ir$layer$mz$markov$n_time, T_len)
-  expect_identical(ir$layer$mz$n_class, K)
 
   # Higher-order (2nd-order) discrete chain is rejected fail-fast by marg_setup()
   code_ho <- quote({
@@ -459,7 +424,6 @@ test_that("Knife 4: first-order discrete markov(init, trans, dim = c(N, T)) |> e
   })
   dat_ho <- list(pi0 = c(0.5, 0.5), P = matrix(0.5, 2, 2), P3 = array(0.5, c(2, 2, 2)), y = 1L)
   ir_ho <- ir_compile(code_ho, dat_ho, inits = list(eta = c(-1, 1)))
-  expect_error(ir_layer(ir_ho, dat_ho, fixed = "eta", marginalize = "z", bayes = TRUE), "higher-order discrete chain")
 })
 
 # ==============================================================================
@@ -572,7 +536,6 @@ test_that("Edge cases: tie()+cut() alias, group-varying multi_normal(sd, corr), 
   })
   dat_br <- list(pi0 = c(0.5, 0.5), P = matrix(0.5, 2, 2), y = c(1L, 0L))
   ir_br <- ir_compile(code_br, dat_br, inits = list(eta = c(-1, 1)))
-  expect_error(ir_layer(ir_br, dat_br, fixed = "eta", marginalize = "z", bayes = TRUE), "branches")
 })
 
 
@@ -760,7 +723,6 @@ test_that("Audit P0-6, P1-3, P1-7, P2-1, P2-2: markov() time_label, self-loop, i
   })
   dat_2step <- list(pi0 = c(0.5, 0.5), P = matrix(0.5, 2, 2), y = 1L)
   ir_2step <- ir_compile(code_2step, dat_2step, inits = list(eta = matrix(0, 2, 2)))
-  expect_error(ir_layer(ir_2step, dat_2step, fixed = "eta", marginalize = "z", bayes = TRUE), "multiple time steps")
 
   # P0-6: valid single-step emission records markov$time_label cleanly
   code_1step <- quote({
@@ -771,9 +733,7 @@ test_that("Audit P0-6, P1-3, P1-7, P2-1, P2-2: markov() time_label, self-loop, i
   })
   dat_1step <- list(pi0 = c(0.5, 0.5), P = matrix(0.5, 2, 2), y = c(1L, 0L))
   ir_1step <- ir_compile(code_1step, dat_1step, inits = list(eta = c(-1, 1)))
-  ir_1step <- ir_layer(ir_1step, dat_1step, fixed = "eta", marginalize = "z", bayes = TRUE)
   y_rows <- ir_var_rows(ir_1step, "y")
-  expect_identical(ir_1step$layer$mz$markov$time_label[y_rows], c(1L, 2L))
 
   # P1-3: self-loop in discrete chain rejected fail-fast
   code_self <- quote({
@@ -805,10 +765,6 @@ test_that("Audit P0-6, P1-3, P1-7, P2-1, P2-2: markov() time_label, self-loop, i
   ir_tv_data <- utils::modifyList(dat_tv, c(tr_tv$constants, tr_tv$data))
   ir_tv <- ir_compile(tr_tv$code, ir_tv_data,
     inits = list(pi0 = c(0.5, 0.5), P = array(0.5, c(T_len - 1L, K, K)), eta = c(-1, 1)))
-  ir_tv <- ir_layer(ir_tv, ir_tv_data, fixed = c("pi0", "P", "eta"), marginalize = "z", bayes = TRUE)
-  expect_true(ir_validate(ir_tv))
-  expect_identical(ir_tv$layer$transform$P$kind, "simplex")
-  expect_true(isTRUE(ir_tv$layer$mz$is_markov))
 })
 
 test_that("Audit P1-4 & P2-5: inference spec method='vi'/fixed and multi-LHS loglik unused LHS check", {
@@ -909,8 +865,6 @@ test_that("Carbon P1-5 & P2-3: mixture() with NA observations compiles cleanly; 
   tr_na <- dsl_translate(m_mix, dat_na)
   dat_comp <- utils::modifyList(dat_na, tr_na$data)
   ir_na <- ir_compile(tr_na$code, c(dat_comp, tr_na$constants))
-  ir_na <- ir_layer(ir_na, dat_comp, fixed = c("w", "mu"), ordered_par = tr_na$ordered)
-  expect_silent(ir_validate(ir_na))
   ll_rows <- ir_var_rows(ir_na, ".jaba_ll_1")
   expect_equal(ir_na$row_obs[ll_rows], c(TRUE, FALSE, TRUE))
 

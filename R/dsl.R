@@ -587,7 +587,7 @@ dsl_mix_comp_expr <- function(comp, default_obs = NULL, strict = TRUE) {
         call. = FALSE)
     }
     if (!is.null(m$dim) || !is.null(m$observed)) {
-      stop("jaba_model: do not set `dim =` or `observed =` inside a mixture() component; set `observed = TRUE` on mixture()",
+      stop("jaba_model: do not set `dim =` or `observed =` inside a mixture() component; mark the outer mixture() with `|> manifest()` (or `observed = TRUE`)",
         call. = FALSE)
     }
     m$args <- lapply(m$args, dsl_rename_funs, strict = strict)
@@ -694,7 +694,7 @@ dsl_statement <- function(s, strict = TRUE) {
   # 獨立裸 loglik(expr)：strict = TRUE 禁用，strict = FALSE 維持舊相容
   if (is.call(s) && identical(s[[1]], as.name("loglik"))) {
     if (isTRUE(strict)) {
-      stop("jaba_model (strict): bare `loglik(...)` is not allowed; write `y ~ loglik(expr, observed = TRUE)` or `c(y1, y2) ~ loglik(expr, observed = TRUE)` (or use strict = FALSE in dsl_translate() or cond_model())",
+      stop("jaba_model (strict): bare `loglik(...)` is not allowed; write `y ~ loglik(expr) |> manifest()` or `c(y1, y2) ~ loglik(expr) |> manifest()` (or `observed = TRUE`; or use strict = FALSE in dsl_translate() or cond_model())",
         call. = FALSE)
     }
     if (length(s) != 2L) {
@@ -708,7 +708,7 @@ dsl_statement <- function(s, strict = TRUE) {
   # 獨立裸 mixture(w, ...)：strict = TRUE 禁用，strict = FALSE 維持舊相容
   if (is.call(s) && identical(s[[1]], as.name("mixture"))) {
     if (isTRUE(strict)) {
-      stop("jaba_model (strict): bare `mixture(...)` is not allowed; write `y ~ mixture(w, d1, d2, observed = TRUE)` or `c(y1, y2) ~ mixture(w, { ... }, { ... }, observed = TRUE)` (or use strict = FALSE in dsl_translate() or cond_model())",
+      stop("jaba_model (strict): bare `mixture(...)` is not allowed; write `y ~ mixture(w, d1, d2) |> manifest()` or `c(y1, y2) ~ mixture(w, { ... }, { ... }) |> manifest()` (or `observed = TRUE`; or use strict = FALSE in dsl_translate() or cond_model())",
         call. = FALSE)
     }
     return(dsl_parse_mixture(s, lhs_vars = NULL, strict = strict))
@@ -2587,7 +2587,7 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
           }
           if (isTRUE(strict) && !isTRUE(s$observed)) {
             stop(sprintf(
-              "jaba_model (strict): observed %s statement for `%s` must include `observed = TRUE` (or use strict = FALSE in dsl_translate() or cond_model())",
+              "jaba_model (strict): observed %s statement for `%s` must use `|> manifest()` (or `observed = TRUE`; or use strict = FALSE in dsl_translate() or cond_model())",
               if (!is.null(s$mixture)) "mixture()" else "loglik()", paste(s$lhs_vars, collapse = ", ")
             ), call. = FALSE)
           }
@@ -2601,7 +2601,7 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
         in_data <- !is.null(data[[s$name]])
         if (isTRUE(s$observed)) {
           if (!in_data) {
-            stop(sprintf("jaba_model: `%s` is marked `observed = TRUE` but is not in `data`", s$name), call. = FALSE)
+            stop(sprintf("jaba_model: `%s` is marked as observed (`|> manifest()` / `observed = TRUE`) but is not in `data`", s$name), call. = FALSE)
           }
         } else if (isFALSE(s$observed)) {
           if (in_data) {
@@ -2611,7 +2611,7 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
           part_latent <- anyNA(data[[s$name]]) && !is.null(s$method)
           if (!part_latent) {
             stop(sprintf(
-              "jaba_model (strict): `%s` is in `data`; mark observed statements explicitly with `observed = TRUE` (or use strict = FALSE in dsl_translate() or cond_model())",
+              "jaba_model (strict): `%s` is in `data`; mark observed statements explicitly with `|> manifest()` (or `observed = TRUE`; or use strict = FALSE in dsl_translate() or cond_model())",
               s$name
             ), call. = FALSE)
           }
@@ -2799,7 +2799,7 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
         "give NA for the elements to integrate"), s$name), call. = FALSE)
     }
     if (s$kind == "determ" && !is.null(data[[s$name]])) {
-      stop(sprintf("jaba_model: `%s` is in `data`; observed variables are written `%s ~ dist(..., observed = TRUE)`",
+      stop(sprintf("jaba_model: `%s` is in `data`; observed variables are written `%s ~ dist(...) |> manifest()` (or `observed = TRUE`)",
         s$name, s$name), call. = FALSE)
     }
 
@@ -2909,7 +2909,7 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
   unused <- vapply(stmts, \(s) s$kind == "stoch" && !isTRUE(s$standalone_ll) && is.null(data[[s$name]]) && !s$name %in% used, logical(1))
   if (any(unused)) {
     v <- defined[unused][1]
-    stop(sprintf("jaba_model: `%s ~ ...` is not in `data` and nothing in the model uses it; if it is observed, give `%s` in `data` with `observed = TRUE`",
+    stop(sprintf("jaba_model: `%s ~ ...` is not in `data` and nothing in the model uses it; if it is observed, give `%s` in `data` and mark it with `|> manifest()` (or `observed = TRUE`)",
       v, v), call. = FALSE)
   }
 

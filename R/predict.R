@@ -97,7 +97,12 @@ predict.jaba_graph_fit <- function(object, newdata = NULL, type = "response", ..
   out <- if (type == "response") unlist(lapply(Filter(\(x) isTRUE(x$observed), g$nodes), `[[`, "vars"), use.names = FALSE) else type
   # 抽樣時先積掉的變數：引擎直接記下每個人的平均和標準差
   scores <- if (type %in% given) fit_scores(object, type)
-  if (!is.null(scores)) return(data.frame(scores, row.names = predict_names(ir, type, nrow(scores))))
+  if (!is.null(scores)) {
+    if (!is.data.frame(scores) && is.list(scores) && all(c("mean", "sd") %in% names(scores))) {
+      scores <- data.frame(mean = as.numeric(scores$mean), sd = as.numeric(scores$sd))
+    }
+    return(data.frame(scores, row.names = predict_names(ir, type, nrow(scores))))
+  }
   lost <- setdiff(given, names(worlds$values(1L)))
   if (length(lost) > 0L) {
     graph_stop(sprintf("predict() needs draws of `%s`, and it was integrated out before the draws.", lost[1L]), graph_without(object, lost, "predict(%s)"))

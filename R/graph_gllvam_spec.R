@@ -120,18 +120,37 @@ spec_scan_indexing <- function(exprs, data_names) {
 }
 
 # Extract ordered(axis = ...) and fix(values) wrappers from a parameter node's rhs
-spec_parse_wrappers <- function(rhs, dm, data) {
+spec_parse_wrappers <- function(rhs, dm, data, var_name = "") {
   ordered_axis <- NULL
   fix_vals <- NULL
   cur <- rhs
   while (is.call(cur) && is.name(cur[[1L]])) {
     fn <- as.character(cur[[1L]])
     if (fn == "ordered") {
-      ax <- cur$axis
-      ordered_axis <- if (is.null(ax)) 1L else as.integer(eval(ax, envir = data))
+      oargs <- as.list(cur)[-(1:2)]
+      ax <- oargs$axis %||% (if (length(oargs) >= 1L) oargs[[1L]] else NULL)
+      if (is.null(ax)) {
+        if (length(dm) == 1L) {
+          ordered_axis <- 1L
+        } else if (length(dm) == 2L) {
+          ordered_axis <- 2L
+        } else {
+          stop(sprintf("graph_gllvam_spec: ordered() on %dD `%s` requires explicit `axis =`", length(dm), var_name),
+               call. = FALSE)
+        }
+      } else {
+        ordered_axis <- as.integer(eval(ax, envir = data))
+      }
       cur <- cur[[2L]]
     } else if (fn == "fix") {
-      raw_fix <- eval(cur[[3L]], envir = data)
+      fargs <- as.list(cur)[-(1:2)]
+      fnm <- names(fargs) %||% rep("", length(fargs))
+      if ("as_data" %in% fnm && isTRUE(eval(fargs[["as_data"]], envir = data))) {
+        stop(sprintf("graph_gllvam_spec: fix(..., as_data = TRUE) on `%s` is not supported by GLLVAM spec export", var_name),
+             call. = FALSE)
+      }
+      val_idx <- which(fnm != "as_data")
+      raw_fix <- eval(fargs[[val_idx[1L]]], envir = data)
       n_el <- prod(dm)
       if (length(raw_fix) == 1L) raw_fix <- rep(raw_fix, n_el)
       fv <- as.numeric(as.vector(raw_fix))
@@ -144,64 +163,136 @@ spec_parse_wrappers <- function(rhs, dm, data) {
       break
     }
   }
-  list(ordered_axis = ordered_axis, fix_vals = fix_vals)
+  list(ordered_axis = ordered_axis, fix_vals = fix_vals, base = cur)
 }
 
-# Canonicalize named/positional prior arguments so reversed named args never swap parameters
+# Canonicalize named/positional prior arguments using exact 2-pass R-style matching
 spec_canonical_prior_args <- function(dist, raw_args, inline_fn) {
   raw_args <- raw_args %||% list()
   nms <- names(raw_args)
   if (!is.null(nms)) {
-    keep <- which(!(nms %in% c("dim", "observed", "lower", "upper")))
+    drop_keys <- if (identical(dist, "uniform")) c("dim", "observed") else c("dim", "observed", "lower", "upper")
+    keep <- which(!(nms %in% drop_keys))
     raw_args <- raw_args[keep]
     nms <- nms[keep]
   } else {
     nms <- rep("", length(raw_args))
   }
-  get_arg <- function(keys, pos, default = NULL) {
-    for (k in keys) {
-      w <- which(nms == k)
-      if (length(w) > 0L) return(raw_args[[w[1L]]])
+
+  match_slots <- function(slots) {
+    n_slots <- length(slots)
+    out <- vector("list", n_slots)
+    matched <- logical(n_slots)
+    used <- logical(length(raw_args))
+
+    # Pass 1: match by explicit argument name
+    for (s in seq_len(n_slots)) {
+      for (k in slots[[s]]$keys) {
+        w <- which(!used & nms == k)
+        if (length(w) > 0L) {
+          out[[s]] <- raw_args[[w[1L]]]
+          matched[s] <- TRUE
+          used[w[1L]] <- TRUE
+          break
+        }
+      }
     }
-    unnamed <- which(!nzchar(nms))
-    if (length(unnamed) >= pos) return(raw_args[[unnamed[pos]]])
-    if (length(raw_args) >= pos && !nzchar(nms[pos])) return(raw_args[[pos]])
-    default
+    # Pass 2: assign remaining unnamed positional args in order to unmatched slots
+    rem_pos <- which(!used & !nzchar(nms))
+    p_idx <- 1L
+    for (s in seq_len(n_slots)) {
+      if (!matched[s]) {
+        if (p_idx <= length(rem_pos)) {
+          out[[s]] <- raw_args[[rem_pos[p_idx]]]
+          p_idx <- p_idx + 1L
+          matched[s] <- TRUE
+        } else {
+          out[[s]] <- slots[[s]]$default
+        }
+      }
+    }
+    out
   }
 
   out_exprs <- switch(
     dist,
-    normal = list(get_arg(c("mean", "mu"), 1L, quote(0)), get_arg(c("sd", "sigma"), 2L, quote(1))),
-    lognormal = list(get_arg(c("meanlog", "mean", "mu"), 1L, quote(0)),
-                     get_arg(c("sdlog", "sd", "sigma"), 2L, quote(1))),
-    half_normal = list(get_arg(c("sd", "sigma"), 1L, quote(1))),
-    half_t = list(get_arg(c("df", "nu"), 1L, quote(3)), get_arg(c("sd", "sigma", "scale"), 2L, quote(1))),
+    normal = match_slots(list(
+      list(keys = c("mean", "mu"), default = quote(0)),
+      list(keys = c("sd", "sigma"), default = quote(1))
+    )),
+    lognormal = match_slots(list(
+      list(keys = c("meanlog", "mean", "mu"), default = quote(0)),
+      list(keys = c("sdlog", "sd", "sigma"), default = quote(1))
+    )),
+    half_normal = match_slots(list(
+      list(keys = c("sd", "sigma"), default = quote(1))
+    )),
+    half_t = match_slots(list(
+      list(keys = c("df", "nu"), default = quote(3)),
+      list(keys = c("sd", "sigma", "scale"), default = quote(1))
+    )),
     gamma = {
-      sh <- get_arg(c("shape", "alpha"), 1L, quote(2))
-      rt <- get_arg(c("rate", "beta"), 2L, NULL)
+      res <- match_slots(list(
+        list(keys = c("shape", "alpha"), default = quote(2)),
+        list(keys = c("rate", "beta"), default = NULL)
+      ))
+      sh <- res[[1L]]
+      rt <- res[[2L]]
       if (is.null(rt)) {
-        sc <- get_arg(c("scale"), 2L, NULL)
-        rt <- if (!is.null(sc)) call("/", quote(1), sc) else quote(2)
+        w_sc <- which(nms == "scale")
+        rt <- if (length(w_sc) > 0L) call("/", quote(1), raw_args[[w_sc[1L]]]) else quote(2)
       }
       list(sh, rt)
     },
-    exponential = list(get_arg(c("rate", "lambda"), 1L, quote(1))),
-    beta = list(get_arg(c("shape1", "alpha", "a"), 1L, quote(2)),
-                get_arg(c("shape2", "beta", "b"), 2L, quote(2))),
-    uniform = list(get_arg(c("min", "lower", "a"), 1L, quote(0)),
-                   get_arg(c("max", "upper", "b"), 2L, quote(1))),
-    dirichlet = list(get_arg(c("alpha", "concentration"), 1L, quote(1))),
-    lkj_corr = list(get_arg(c("eta", "shape"), 1L, quote(1))),
-    lkj = list(get_arg(c("eta", "shape"), 1L, quote(1))),
-    lkj_corr_cholesky = list(get_arg(c("eta", "shape"), 1L, quote(1))),
-    inv_wishart = list(get_arg(c("df", "nu"), 1L, quote(3)),
-                       get_arg(c("Sigma", "S", "scale", "Psi"), 2L, quote(1))),
-    student_t = list(get_arg(c("df", "nu"), 1L, quote(3)),
-                     get_arg(c("mean", "mu", "loc"), 2L, quote(0)),
-                     get_arg(c("sd", "sigma", "scale"), 3L, quote(1))),
-    t = list(get_arg(c("df", "nu"), 1L, quote(3)),
-             get_arg(c("mean", "mu", "loc"), 2L, quote(0)),
-             get_arg(c("sd", "sigma", "scale"), 3L, quote(1))),
+    inv_gamma = match_slots(list(
+      list(keys = c("alpha", "shape"), default = quote(2)),
+      list(keys = c("beta", "scale"), default = quote(1))
+    )),
+    pc_sd = match_slots(list(
+      list(keys = c("u"), default = quote(1)),
+      list(keys = c("alpha"), default = quote(0.01))
+    )),
+    pc_prec = match_slots(list(
+      list(keys = c("u"), default = quote(1)),
+      list(keys = c("alpha"), default = quote(0.01))
+    )),
+    exponential = match_slots(list(
+      list(keys = c("rate", "lambda"), default = quote(1))
+    )),
+    beta = match_slots(list(
+      list(keys = c("shape1", "alpha", "a"), default = quote(2)),
+      list(keys = c("shape2", "beta", "b"), default = quote(2))
+    )),
+    uniform = match_slots(list(
+      list(keys = c("min", "lower", "a"), default = quote(0)),
+      list(keys = c("max", "upper", "b"), default = quote(1))
+    )),
+    dirichlet = match_slots(list(
+      list(keys = c("alpha", "concentration"), default = quote(1))
+    )),
+    lkj_corr = match_slots(list(
+      list(keys = c("eta", "shape"), default = quote(1))
+    )),
+    lkj = match_slots(list(
+      list(keys = c("eta", "shape"), default = quote(1))
+    )),
+    lkj_corr_cholesky = match_slots(list(
+      list(keys = c("eta", "shape"), default = quote(1))
+    )),
+    inv_wishart = match_slots(list(
+      list(keys = c("df", "nu"), default = quote(3)),
+      list(keys = c("Sigma", "S", "scale", "Psi"), default = quote(1))
+    )),
+    student_t = match_slots(list(
+      list(keys = c("df", "nu"), default = quote(3)),
+      list(keys = c("mean", "mu", "loc"), default = quote(0)),
+      list(keys = c("sd", "sigma", "scale"), default = quote(1))
+    )),
+    t = match_slots(list(
+      list(keys = c("df", "nu"), default = quote(3)),
+      list(keys = c("mean", "mu", "loc"), default = quote(0)),
+      list(keys = c("sd", "sigma", "scale"), default = quote(1))
+    )),
     unname(raw_args)
   )
   lapply(out_exprs, \(e) spec_ast_to_json(inline_fn(e)))
@@ -508,9 +599,18 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
   l1_cont_specs <- lapply(l1_c_vars, function(lv) {
     nd <- nodes[[lv]]
     dm <- as.integer(dims[[lv]] %||% 1L)
+    wrap_l1 <- spec_parse_wrappers(nd$rhs, dm, g$data, var_name = lv)
+    if (!is.null(wrap_l1$fix_vals)) {
+      stop(sprintf("graph_gllvam_spec: fix() on integrated Layer 1 latent `%s` is not supported by GLLVAM spec export", lv),
+           call. = FALSE)
+    }
     ncol_k <- if (length(dm) >= 2L) dm[2L] else 1L
     mu_raw <- nd$args$mean %||% nd$args$mu %||% nd$args[[1L]] %||% quote(0)
     if (isTRUE(nd$dist %in% c("multi_normal", "mvnorm"))) {
+      if (!is.null(nd$args$prec)) {
+        stop(sprintf("graph_gllvam_spec: multi_normal(prec = ...) on Layer 1 latent `%s` is not supported by GLLVAM spec export (use `cov =` or `sd =` + `corr =`)", lv),
+             call. = FALSE)
+      }
       list(
         var = lv,
         dist = "multi_normal",
@@ -542,6 +642,11 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
   l1_disc_specs <- lapply(l1_d_vars, function(dv) {
     nd <- nodes[[dv]]
     dm <- as.integer(dims[[dv]] %||% 1L)
+    wrap_d1 <- spec_parse_wrappers(nd$rhs, dm, g$data, var_name = dv)
+    if (!is.null(wrap_d1$fix_vals)) {
+      stop(sprintf("graph_gllvam_spec: fix() on integrated Layer 1 discrete latent `%s` is not supported by GLLVAM spec export", dv),
+           call. = FALSE)
+    }
     ncol_k <- if (length(dm) >= 2L) dm[2L] else 1L
     has_logit <- !is.null(nd$args$logit)
     prob_raw <- if (has_logit) nd$args$logit else (nd$args$prob %||% nd$args$p %||% nd$args[[1L]])
@@ -565,7 +670,13 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
     bij <- gllvam_bijector_of(dist)
     dm <- as.integer(dims[[v]] %||% 1L)
     nat_dim <- as.integer(prod(dm))
-    wrap <- spec_parse_wrappers(nd$rhs, dm, g$data)
+    wrap <- spec_parse_wrappers(nd$rhs, dm, g$data, var_name = v)
+    base_nms <- if (is.call(wrap$base)) (names(wrap$base) %||% character()) else character()
+    arg_nms <- names(nd$args %||% list()) %||% character()
+    if (!identical(dist, "uniform") && any(c("lower", "upper") %in% c(base_nms, arg_nms))) {
+      stop(sprintf("graph_gllvam_spec: truncated bounds (`lower`/`upper`) on `%s` (%s) are not supported by GLLVAM spec export", v, dist),
+           call. = FALSE)
+    }
 
     unc_dim <- if (!is.null(wrap$fix_vals)) {
       as.integer(sum(is.na(wrap$fix_vals)))

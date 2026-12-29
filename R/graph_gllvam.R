@@ -245,6 +245,40 @@ gllvam_affine_decompose <- function(expr, lat_syms) {
                   fixed = if (is_z(l$fixed) || is_z(r$fixed)) zero else call("%*%", l$fixed, r$fixed),
                   coefs = lapply(r$coefs, \(c1) call("%*%", l$fixed, c1))))
     }
+    if (op == "inprod" && length(e) == 3L) {
+      l <- rec(e[[2L]]); if (!l$ok) return(l)
+      r <- rec(e[[3L]]); if (!r$ok) return(r)
+      if (length(l$coefs) > 0L && length(r$coefs) > 0L) {
+        return(list(ok = FALSE, why = sprintf("nonlinear latent inner product in `%s`", deparse1(e))))
+      }
+      if (length(l$coefs) > 0L) {
+        return(list(ok = TRUE,
+                    fixed = if (is_z(l$fixed) || is_z(r$fixed)) zero else call("inprod", l$fixed, r$fixed),
+                    coefs = lapply(l$coefs, \(c1) call("inprod", c1, r$fixed))))
+      }
+      return(list(ok = TRUE,
+                  fixed = if (is_z(l$fixed) || is_z(r$fixed)) zero else call("inprod", l$fixed, r$fixed),
+                  coefs = lapply(r$coefs, \(c1) call("inprod", l$fixed, c1))))
+    }
+    if (op %in% c("nn_monotone", "nn_mlp") && length(e) %in% c(5L, 6L)) {
+      w_args <- as.list(e)[3:length(e)]
+      if (any(unlist(lapply(w_args, all.vars)) %in% lat_syms)) {
+        return(list(ok = FALSE, why = sprintf("latent variable inside neural weights of `%s`", deparse1(e))))
+      }
+      x_dec <- rec(e[[2L]])
+      if (!x_dec$ok) return(x_dec)
+      return(list(ok = TRUE, fixed = e, coefs = x_dec$coefs))
+    }
+    if (op %in% c("log_cosh", "cosh", "sinh", "tanh", "cos", "sin", "softplus") && length(e) == 2L) {
+      x_dec <- rec(e[[2L]])
+      if (!x_dec$ok) return(x_dec)
+      return(list(ok = TRUE, fixed = e, coefs = x_dec$coefs))
+    }
+    if (op == "log" && length(e) == 2L && any(all.names(e[[2L]]) %in% c("cosh", "sinh", "softplus", "exp"))) {
+      x_dec <- rec(e[[2L]])
+      if (!x_dec$ok) return(x_dec)
+      return(list(ok = TRUE, fixed = e, coefs = x_dec$coefs))
+    }
     if (op == "^" && length(e) == 3L) {
       return(list(ok = FALSE, why = sprintf("nonlinear latent power term `%s`", deparse1(e))))
     }

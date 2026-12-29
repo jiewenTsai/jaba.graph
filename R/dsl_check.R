@@ -10,7 +10,7 @@ dsl_elementwise <- c(
   "factorial", "lfactorial", "besselI", "besselJ", "besselK", "besselY",
   "ifelse", "pmin", "pmax", "is.na", "as.numeric", "as.double", "as.integer",
   "ilogit", "expit", "logit", "iprobit", "phi", "probit", "icloglog", "cloglog", "pow", "equals", "step", "logfact",
-  "loggam", "stukel", "log_mix", "log_mix_k",
+  "loggam", "stukel", "softplus", "log_cosh", "log_mix", "log_mix_k",
   # R 的密度、分布與分量函數
   as.vector(outer(c("d", "p", "q"), c("norm", "lnorm", "gamma", "beta", "exp", "t", "logis", "nbinom", "binom", "pois",
     "unif", "weibull", "chisq", "cauchy", "f", "geom"), paste0))
@@ -25,7 +25,7 @@ dsl_link_args <- list(
   log = c("x", "base")
 )
 dsl_one_arg <- c("exp", "expm1", "log1p", "log2", "log10", "sqrt", "abs", "sign", "floor", "ceiling", "lgamma", "digamma",
-  "trigamma", "tanh", "sinh", "cosh", "sin", "cos", "tan", "icloglog", "cloglog", "logfact", "loggam", "step")
+  "trigamma", "tanh", "sinh", "cosh", "sin", "cos", "tan", "icloglog", "cloglog", "logfact", "loggam", "step", "softplus", "log_cosh")
 
 # 有額外引數的連結函數改寫成標準形式：pnorm(x, m, s) → phi((x - m) / s)，lower.tail = FALSE 變號，
 # qnorm(p, m, s) → m + s * probit(p)，log(x, base) → log(x) / log(base)。引數已經改寫過
@@ -366,6 +366,18 @@ dsl_shape <- function(e, ctx, where, in_red = FALSE) {
   if (fn == "inprod" && length(ss) == 2L && !anyNA(c(ss[[1]]$len, ss[[2]]$len)) && ss[[1]]$len != ss[[2]]$len) {
     stop(sprintf("jaba_model: the two parts of the product `%s` in `%s` have the lengths %d and %d; they must have the same length",
       dsl_show(e, ctx), where, ss[[1]]$len, ss[[2]]$len), call. = FALSE)
+  }
+  if (fn %in% c("nn_monotone", "nn_mlp")) {
+    if (!length(args) %in% c(4L, 5L)) {
+      stop(sprintf("jaba_model: `%s()` takes 4 or 5 arguments (x, w1, b1, w2[, b2]): %s", fn, dsl_show(e, ctx)), call. = FALSE)
+    }
+    w_lens <- vapply(ss[2:4], `[[`, 1L, "len")
+    w_k <- unique(w_lens[!is.na(w_lens) & w_lens != 1L])
+    if (length(w_k) > 1L) {
+      stop(sprintf("jaba_model: hidden weights (w1, b1, w2) of `%s` in `%s` have mismatched lengths %s",
+        dsl_show(e, ctx), where, paste(w_k, collapse = " and ")), call. = FALSE)
+    }
+    return(list(len = 1L, wide = FALSE, by_row = any(vapply(ss, `[[`, NA, "by_row")), n = max(vapply(ss, `[[`, 1L, "n"))))
   }
   for (k in seq_along(ss)) {
     s <- ss[[k]]

@@ -291,7 +291,7 @@ dsl_has_empty <- function(e) {
 }
 
 # 列內的彙總函數：引數裡可以寫整列 x[rows, ]（翻成 x[rows[i], 1:K]）
-dsl_reducers <- c("inprod", "sum", "prod", "max", "min", "mean")
+dsl_reducers <- c("inprod", "sum", "prod", "max", "min", "mean", "nn_monotone", "nn_mlp")
 
 dsl_is_reducer <- function(e) {
   if (!is.call(e) || !is.name(e[[1]])) return(FALSE)

@@ -978,6 +978,15 @@ ir_builtin_funs <- list(
       if (abs(a2) < 1e-8) lo else if (a2 > 0) -(exp(-a2 * lo) - 1) / a2 else log1p(a2 * lo) / a2
     )
     stats::plogis(h)
+  },
+  softplus = function(x) ifelse(x > 30, x, log1p(exp(x))),
+  log_cosh = function(x) { ax <- abs(x); ax + log1p(exp(-2 * ax)) - log(2) },
+  nn_monotone = function(x, w1, b1, w2, b2 = 0) {
+    sp <- function(v) ifelse(v > 30, v, log1p(exp(v)))
+    sum(sp(w2) * tanh(sp(w1) * x + b1)) + b2
+  },
+  nn_mlp = function(x, w1, b1, w2, b2 = 0) {
+    sum(w2 * tanh(w1 * x + b1)) + b2
   }
 )
 

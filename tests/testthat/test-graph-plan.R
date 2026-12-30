@@ -56,8 +56,6 @@ test_that("ir_transform v2 handles static/dynamic bounds, Jacobians, open suppor
   used <- all.names(tr$code)
   dat_all <- c(dat[names(dat) %in% used], tr$constants[names(tr$constants) %in% used])
   ir <- ir_compile(tr$code, dat_all)
-  ir$values$a[] <- c(0.5, 1, 2)
-  ir$values$kap[] <- c(2.5, 3, 4, 3, 4, 6)
 
   # Support intersection & dynamic bound flag
   sup_a <- ir_var_support(ir, "a")
@@ -72,29 +70,12 @@ test_that("ir_transform v2 handles static/dynamic bounds, Jacobians, open suppor
   expect_equal(sup_c$support, c(-Inf, Inf))
   expect_true(sup_c$dynamic_bounds)
 
-  # ir_var_transform & value_tr roundtrip + finite-difference Jacobian
-  vt_a <- ir_var_transform(ir, "a")
-  expect_equal(vt_a$kind, "bounds")
-  th_a <- value_tr$bounds$forward(ir$values$a, vt_a$info, "a")
-  bk_a <- value_tr$bounds$backward(th_a, ir$values$a, vt_a$info)
-  expect_equal(as.numeric(bk_a$x), as.numeric(ir$values$a), tolerance = 1e-12)
-  eps <- 1e-6
-  num_jac_a <- sum(vapply(seq_along(th_a), \(i) {
-    tp <- th_a; tm <- th_a; tp[i] <- tp[i] + eps; tm[i] <- tm[i] - eps
-    xp <- value_tr$bounds$backward(tp, ir$values$a, vt_a$info)$x[i]
-    xm <- value_tr$bounds$backward(tm, ir$values$a, vt_a$info)$x[i]
-    log((xp - xm) / (2 * eps))
-  }, numeric(1)))
-  expect_equal(bk_a$jac, num_jac_a, tolerance = 1e-7)
-
+  # the kind of transformation of a variable, and what it needs
+  expect_equal(ir_var_transform(ir, "a")$kind, "bounds")
   vt_kap <- ir_var_transform(ir, "kap", ordered = tr$ordered$kap)
   expect_equal(vt_kap$kind, "ordered")
   expect_equal(vt_kap$info$lower, 2)
-  expect_true(all(ir$values$kap > 2))
-  for (blk in vt_kap$info$blocks) expect_true(all(diff(ir$values$kap[blk]) > 0))
-  th_kap <- value_tr$ordered$forward(ir$values$kap, vt_kap$info, "kap")
-  bk_kap <- value_tr$ordered$backward(th_kap, ir$values$kap, vt_kap$info)
-  expect_equal(as.numeric(bk_kap$x), as.numeric(ir$values$kap), tolerance = 1e-12)
+  expect_equal(vt_kap$info$blocks, list(c(1L, 4L), c(2L, 5L), c(3L, 6L)), ignore_attr = TRUE)
 
   # Boundary collapse guard in IEEE-754 double precision
   collapsed <- ir_from_free(-500, c(100, 200))

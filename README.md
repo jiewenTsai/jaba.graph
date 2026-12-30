@@ -50,7 +50,7 @@ g <- jaba_graph(m, data)
 
 # Fit the exact same graph across any Big 5 backend:
 fit_cvb  <- fit(g, jaba.torch::cvb())                 # 3-layer PyTorch AGHQ + Laplace/Louis-GGN + PSIS
-fit_nuts <- fit(g, jaba.nuts::nuts(laplace = TRUE))   # RTMB sparse Laplace + tmbstan HMC
+fit_nuts <- fit(g, jaba.nuts::nuts())                  # Stan (CmdStan)
 fit_ecm  <- fit(g, jaba.rcpp::ecm())                       # Rcpp Gauss-Hermite ECM
 fit_mcmc <- fit(g, jaba.rcpp::gibbs())                     # Rcpp blocked Gibbs fallback
 ```
@@ -62,7 +62,7 @@ fit_mcmc <- fit(g, jaba.rcpp::gibbs())                     # Rcpp blocked Gibbs 
 | **[jaba.graph](https://github.com/jiewenTsai/jaba.graph)** | R | **This package.** Shared model DSL, `jaba_graph()`, 5-slot GLLVAM view/spec exporter, and post-processing generics. |
 | **[pyjaba](https://github.com/jiewenTsai/pyjaba)** | Python | Standalone float64 PyTorch + SciPy 3-layer GLLVAM & MADL inference engine (`cvb`, `iwvi`), `jaba.graph`-compatible DSL, native `torch.nn.Module` API, and 5 extension registries. |
 | **[jaba.torch](https://github.com/jiewenTsai/jaba.torch)** | R | Thin R bridge (`cmdstanr`-style) running a fork-safe persistent Python worker synced from `pyjaba` (`cvb()`, `iwvi()`). |
-| **[jaba.nuts](https://github.com/jiewenTsai/jaba.nuts)** | R | Lightweight direct `jaba_graph()` → `RTMB` → `tmbstan` HMC/NUTS backend (`laplace = FALSE/TRUE`) covering both GLLVAM and general models. |
+| **[jaba.nuts](https://github.com/jiewenTsai/jaba.nuts)** | R | Writes a `jaba_graph()` as a Stan program (`stan_code()`) and samples it with CmdStan: `nuts()`. |
 | **[jaba](https://github.com/jiewenTsai/jaba)** | R / Rcpp | Self-contained C++ `gibbs()` (universal MCMC fallback) and `ecm()` (MAP/ML/CML) engine plus psychometric scoring, SE, and diagnostic tools. |
 
 ## Theory

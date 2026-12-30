@@ -84,7 +84,7 @@ test_that("each method says which actions it cannot use", {
     theta ~ normal(0, 1, dim = N)
     y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
   })
-  expect_match(says(fit(jaba_graph(one, gdata()) |> condition_out(theta), graph_method("nuts"))), "cannot use the conditional likelihood", fixed = TRUE)
+  expect_match(says(fit(jaba_graph(one, gdata()) |> condition_out(theta), graph_method("vi"))), "vi() is not open yet", fixed = TRUE)
   expect_match(says(fit(g |> integrate_out(theta), graph_method("vi"))), "vi() is not open yet", fixed = TRUE)
   expect_match(says(fit(g |> integrate_out(theta), graph_method("nuts"))), "nuts() must also draw `theta`", fixed = TRUE)
   expect_error(fit(g, ecm(), 3), "the settings go inside the method", fixed = TRUE)

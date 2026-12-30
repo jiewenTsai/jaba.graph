@@ -7,14 +7,14 @@
 \alias{laplace}
 \title{How to integrate a variable}
 \usage{
-quadrature(n = NULL)
+quadrature(n_points = NULL)
 
-grid(n = NULL, nodes = NULL)
+grid(n_points = NULL, nodes = NULL)
 
 laplace()
 }
 \arguments{
-\item{n}{Number of nodes. For \code{grid()} in \code{direct_max()} and \code{elgm()} they are spread evenly from -7 to 7.}
+\item{n_points}{Number of nodes of each person.}
 
 \item{nodes}{Positions of the nodes, the same for all persons.}
 }

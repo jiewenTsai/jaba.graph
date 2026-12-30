@@ -6,7 +6,7 @@
 \alias{fit_values}
 \title{Values of a fit, for the packages of the engines}
 \usage{
-fit_scores(f, v)
+fit_scores(f, v, method = "mean")
 
 fit_worlds(f)
 
@@ -28,7 +28,7 @@ Values of a fit, for the packages of the engines
 }
 \details{
 \code{fit_scores()} gives a data frame with \code{mean} and \code{sd} of every element of \code{v}, when the engine kept them without
-draws of \code{v}, and \code{NULL} otherwise.
+draws of \code{v}, and \code{NULL} otherwise. For another \code{method} of \code{predict()} it has \code{estimate} and \code{se}.
 
 \code{fit_worlds()} gives the fit as sets of values of all variables: a list with \code{n}, the function \code{values(s)} for
 set \code{s}, and \code{weight}, a matrix with one row per person and one column per set, or \code{NULL} when all sets have the same

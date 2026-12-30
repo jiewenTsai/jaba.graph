@@ -10,7 +10,6 @@
 \alias{ir_n_rows}
 \alias{ir_row_elems}
 \alias{ordered_blocks}
-\alias{value_tr}
 \alias{ir_dist_support}
 \alias{ir_from_free}
 \alias{ir_in_open_support}

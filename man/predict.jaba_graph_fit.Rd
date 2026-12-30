@@ -4,7 +4,13 @@
 \alias{predict.jaba_graph_fit}
 \title{Predictions of a fit}
 \usage{
-\method{predict}{jaba_graph_fit}(object, newdata = NULL, type = "response", ...)
+\method{predict}{jaba_graph_fit}(
+  object,
+  newdata = NULL,
+  type = "response",
+  method = c("mean", "wle", "jeffreys", "map"),
+  ...
+)
 }
 \arguments{
 \item{object}{A fit from \code{fit(graph, method)}.}
@@ -13,11 +19,16 @@
 
 \item{type}{\code{"response"}, or the name of a variable of the model.}
 
+\item{method}{Which score of a person \code{type = "theta"} gives after \code{\link[=fit]{fit()}} with \code{ecm()}: the posterior mean (\code{"mean"}), Warm's
+weighted likelihood estimate (\code{"wle"}), the mode under the Jeffreys prior (\code{"jeffreys"}), or the posterior mode
+(\code{"map"}). The last three need one latent variable with one value per person.}
+
 \item{...}{Not used.}
 }
 \value{
 For \code{"response"} a vector, or a named list of them when the model has several observed variables. For a variable a
-data frame with one row per value: \code{mean} and \code{sd}, or the probability of each class when it is a class (\code{p1}, \code{p2}, ...).
+data frame with one row per value: \code{mean} and \code{sd} (\code{estimate} and \code{se} for another \code{method}), or the probability of each
+class when it is a class (\code{p1}, \code{p2}, ...).
 }
 \description{
 \code{type = "response"} gives the expected value of every answer, averaged over the posterior of each person. The name of a

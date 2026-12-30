@@ -833,16 +833,6 @@ test_that("Carbon P0-5: factor and character index columns map to coords order i
   )
 })
 
-test_that("Carbon P1-1: positive + ordered transform (log_par + ordered_par) enforces 0 < x_1 < x_2", {
-  vt <- value_tr$ordered
-  info_pos <- list(blocks = list(1:3), positive = TRUE)
-  th <- c(-1.5, -0.5, 0.2)
-  bw <- vt$backward(th, numeric(3), info_pos)
-  expect_true(all(bw$x > 0) && all(diff(bw$x) > 0))
-  expect_equal(bw$jac, sum(th))
-  expect_equal(vt$forward(bw$x, info_pos, "s"), th)
-})
-
 test_that("Carbon P1-2: 3D markov() trans cube (T - 1 == K) respects dimnames and rejects ambiguous cubes", {
   P <- array(1 / 3, dim = c(3, 3, 3), dimnames = list(step = 1:3, from = 1:3, to = 1:3))
   P[1, , ] <- matrix(c(0.9, 0.05, 0.05, 0.05, 0.9, 0.05, 0.05, 0.05, 0.9), 3, 3, byrow = TRUE)

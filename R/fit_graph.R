@@ -58,7 +58,7 @@ graph_legacy_capabilities <- function(name) {
     ecm = list(mode = "point", supports_actions = c("integrate_out", "profile_out", "condition_out"), has_marginal_lik = TRUE),
     direct_max = list(mode = "point", supports_actions = c("integrate_out", "profile_out"), has_marginal_lik = TRUE),
     gibbs = list(mode = "mcmc", supports_actions = c("integrate_out", "condition_out", "cut_from"), supports_crossed_mixed = TRUE, supports_fix_integrated = TRUE, has_marginal_lik = FALSE),
-    nuts = list(mode = "mcmc", supports_actions = "integrate_out", supports_crossed_mixed = TRUE, has_marginal_lik = FALSE),
+    nuts = list(mode = "mcmc", supports_actions = c("integrate_out", "condition_out"), supports_crossed_mixed = TRUE, has_marginal_lik = FALSE),
     elgm = list(mode = "bayes", supports_actions = "integrate_out", has_marginal_lik = TRUE),
     vi = list(mode = "vi", supports_actions = "integrate_out", has_marginal_lik = FALSE),
     cvb = list(mode = "bayes", supports_actions = "integrate_out", supports_crossed_mixed = TRUE, requires_gllvam = TRUE, max_d_theta = 6L, max_C = 64L, max_dim_h = 15L, supports_fix_integrated = TRUE, has_marginal_lik = TRUE),
@@ -96,7 +96,7 @@ print.jaba_method <- function(x, ...) {
 # 每個方法能接受哪些動作
 graph_can <- list(
   ecm = c("integrate_out", "profile_out", "condition_out"), direct_max = c("integrate_out", "profile_out"),
-  gibbs = c("integrate_out", "condition_out", "cut_from"), nuts = "integrate_out", elgm = "integrate_out", vi = "integrate_out")
+  gibbs = c("integrate_out", "condition_out", "cut_from"), nuts = c("integrate_out", "condition_out"), elgm = "integrate_out", vi = "integrate_out")
 
 # 圖和方法合不合。不合就停下，印出可以跑的那幾行
 graph_check_fit <- function(g, method, name = "g") {
@@ -129,7 +129,7 @@ graph_check_fit <- function(g, method, name = "g") {
     a <- Filter(\(a) a$do == "cut_from", g$actions)[[1L]]
     graph_stop(sprintf("After cut_from(), only gibbs() can leave `%s` out of the step for `%s`.", a$from, a$vars), sprintf("fit(%s, gibbs())", name))
   }
-  if (method$name == "nuts") graph_check_nuts(g, treated, method)
+  if (method$name == "nuts") graph_check_nuts(g, treated)
   if (maximises || identical(caps$mode, "bayes") || identical(caps$mode, "vi")) graph_check_maximised(g, method, name)
   if (isTRUE(caps$requires_gllvam)) {
     view <- graph_gllvam_view(g)
@@ -150,16 +150,14 @@ graph_check_predictions <- function(g) {
 }
 
 # NUTS 要抽所有連續的變數，離散的要先加總
-graph_check_nuts <- function(g, treated, method = NULL) {
+graph_check_nuts <- function(g, treated) {
   discrete <- vapply(g$nodes, \(x) isTRUE(x$dist %in% dsl_discrete), NA)
   out <- names(treated)[treated == "integrate_out"]
   summed <- out[discrete[out]]
   sum_out <- \(v) graph_code(if (length(v) > 0L) list(list(do = "integrate_out", vars = v)))
-  if (!isTRUE(method$args$laplace)) {
-    bad <- out[!discrete[out]]
-    if (length(bad) > 0L) {
-      graph_stop(sprintf("nuts() must also draw `%s`, but the graph has it integrated out.", bad[1L]), sprintf("fit(%s, nuts())", sum_out(summed)))
-    }
+  bad <- out[!discrete[out]]
+  if (length(bad) > 0L) {
+    graph_stop(sprintf("nuts() must also draw `%s`, but the graph has it integrated out.", bad[1L]), sprintf("fit(%s, nuts())", sum_out(summed)))
   }
   left <- Filter(\(v) discrete[[v]] && !v %in% out, graph_unknown(g))
   if (length(left) > 0L) {

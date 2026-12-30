@@ -35,7 +35,8 @@
 
 \item{k}{Penalty for each parameter.}
 
-\item{parm, level}{As in \code{\link[stats:confint]{stats::confint()}}.}
+\item{parm, level}{As in \code{\link[stats:confint]{stats::confint()}}. \code{parm} can also name a variable that the model computes with \verb{<-}, for example
+\code{r <- cc / sqrt(cc^2 + v)}: its limits come from the draws, or from the delta method after a maximum.}
 }
 \value{
 As the method of the engine.

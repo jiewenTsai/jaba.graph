@@ -454,11 +454,20 @@ format.jaba_integral <- function(x, ...) {
 #' @export
 print.jaba_integral <- function(x, ...) cat(format(x), "\n", sep = "")
 
+# Former argument names of the methods of the jaba packages, and what they are called now
+renamed_arguments <- c(
+  points = "n_points", n_nodes = "n_points", outer_gh = "outer_n_points", S = "draws", n_iter = "draws", n_draws = "draws",
+  M = "outer_draws", fisher_mc_draws = "fisher_draws", n_burn = "warmup", steps = "max_iter", maxiter = "max_iter",
+  batch = "batch_size", start = "init", inits = "init", threads = "num_threads"
+)
+
 #' @rdname graph_method
 #' @export
 graph_method_dots <- function(name, ...) {
   extra <- names(list(...)) %||% rep("", ...length())
   caps <- graph_legacy_capabilities(name)
   if ("objective" %in% extra) graph_stop(sprintf("%s() has no `objective`: it %s the posterior.", name, if (identical(caps$mode, "bayes") || identical(caps$mode, "vi")) "approximates" else "draws from"), sprintf("fit(m, %s())", name))
+  old <- intersect(extra, names(renamed_arguments))[1L]
+  if (!is.na(old)) stop(sprintf("%s(): `%s` is now `%s`.", name, old, renamed_arguments[[old]]), call. = FALSE)
   if (...length() > 0L) stop(sprintf("%s(): unknown argument%s", name, if (any(nzchar(extra))) paste0(" `", extra[nzchar(extra)][1L], "`") else ""), call. = FALSE)
 }

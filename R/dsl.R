@@ -38,7 +38,7 @@
 #' * `x ~ dist(..., dim = n)`: a stochastic parameter.
 #' * `y ~ dist(..., observed = TRUE)`: an observed random variable (in strict
 #'   mode `observed = TRUE` is required for variables in `data`).
-#' * `x ~ dist(...) |> quadrature(points =)`, `|> grid(nodes =)`, `|> laplace()`,
+#' * `x ~ dist(...) |> quadrature(n_points =)`, `|> grid(nodes =)`, `|> laplace()`,
 #'   `|> enumerate()`, `|> vi()`, or `|> latent()`: a latent variable, either
 #'   with an explicit marginalization strategy or deferred via `latent()` and
 #'   assigned through [dsl_set_inference()] or `dsl_translate(..., inference = )`.
@@ -339,7 +339,7 @@ dsl_rename_funs <- function(e, in_red = FALSE, strict = TRUE) {
 
 # 積分與推論策略：管線函數 → IR/引擎的 latent 名稱與可給的引數
 dsl_methods <- list(
-  quadrature = list(latent = "quadrature", args = "points"),
+  quadrature = list(latent = "quadrature", args = "n_points"),
   grid = list(latent = "grid", args = "nodes"),
   laplace = list(latent = "laplace", args = character()),
   enumerate = list(latent = "sum", args = character()),
@@ -367,11 +367,11 @@ dsl_method <- function(m, name, strict = TRUE) {
       ), call. = FALSE)
     }
     if (length(args) == 0L) return(list(name = "quadrature", args = list()))
-    if (length(args) == 1L && identical(names(args), "points")) {
+    if (length(args) == 1L && identical(names(args), "n_points")) {
       return(list(name = "quadrature", args = args))
     }
     if (length(args) != 1L || !is.character(args[[1]]) || !args[[1]] %in% names(dsl_integrate_alias)) {
-      stop(sprintf("jaba_model: integrate() takes points = ... or %s; or write |> quadrature(), |> laplace(), ...",
+      stop(sprintf("jaba_model: integrate() takes n_points = ... or %s; or write |> quadrature(), |> laplace(), ...",
         paste0("\"", names(dsl_integrate_alias), "\"", collapse = ", ")), call. = FALSE)
     }
     return(list(name = dsl_integrate_alias[[args[[1]]]], args = list()))
@@ -501,7 +501,7 @@ dsl_parse_inference_spec <- function(spec, var) {
       strat <- spec[["method"]]
       rest <- spec[-match("method", nm)]
     } else {
-      stop(sprintf("jaba_model: inference spec for `%s` must be a strategy name or list(\"quadrature\", points = 15)", var),
+      stop(sprintf("jaba_model: inference spec for `%s` must be a strategy name or list(\"quadrature\", n_points = 15)", var),
         call. = FALSE)
     }
     if (identical(strat, "fixed")) return(list(clear = TRUE))
@@ -528,7 +528,7 @@ dsl_parse_inference_spec <- function(spec, var) {
 #'
 #' @param model A `jaba_dsl` object created by [jaba_model()].
 #' @param ... Named inference specifications, e.g.
-#'   `theta = "laplace"`, `theta = list("quadrature", points = 15)`,
+#'   `theta = "laplace"`, `theta = list("quadrature", n_points = 15)`,
 #'   `u = "laplace"`, `z = "enumerate"`.
 #' @return A new `jaba_dsl` object with updated `$inference`.
 #' @export
@@ -2913,7 +2913,7 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
     }
   }
   sr_adaptive <- if (!is.null(opts$quadrature)) {
-    pts <- lapply(opts$quadrature, `[[`, "points")
+    pts <- lapply(opts$quadrature, `[[`, "n_points")
     non_null <- Filter(Negate(is.null), pts)
     if (length(non_null) == 0L) {
       NULL

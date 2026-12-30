@@ -59,7 +59,7 @@ the built-in ones (\code{outer}, \code{quadrature}, \code{variational}, \code{la
 dat <- list(y = c(0L, 1L, 1L, 0L, 1L, 0L), person = c(1L, 1L, 2L, 2L, 3L, 3L),
             item = c(1L, 2L, 1L, 2L, 1L, 2L))
 m <- jaba_model({
-  theta ~ normal(0, 1, dim = 3) |> quadrature(points = 7)
+  theta ~ normal(0, 1, dim = 3) |> quadrature(n_points = 7)
   b ~ normal(0, 2, dim = 2)
   y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
 })

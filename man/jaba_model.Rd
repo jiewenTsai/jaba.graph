@@ -22,7 +22,7 @@ dsl_translate(
 \arguments{
 \item{expr}{A braced model block \code{\{ ... \}}.}
 \item{model}{A \code{jaba_dsl} object created by \code{jaba_model()}.}
-\item{...}{Named inference overrides for \code{dsl_set_inference()}, e.g. \code{theta = "laplace"} or \code{theta = list("quadrature", points = 15)}.}
+\item{...}{Named inference overrides for \code{dsl_set_inference()}, e.g. \code{theta = "laplace"} or \code{theta = list("quadrature", n_points = 15)}.}
 \item{data}{Named list or data.frame of data and constants.}
 \item{coords}{Optional named list of coordinate vectors (e.g. \code{list(person = 1:N, item = paste0("I", 1:J))}).}
 \item{inference}{Optional named list overriding latent-variable inference strategies without editing \code{model}.}
@@ -31,7 +31,7 @@ dsl_translate(
 \section{Inference rules}{
 A latent variable takes its rule from a pipe after its declaration:
 \itemize{
-\item \code{|> quadrature(points = )}: integrated for each unit by adaptive Gauss-Hermite quadrature.
+\item \code{|> quadrature(n_points = )}: integrated for each unit by adaptive Gauss-Hermite quadrature.
 \item \code{|> enumerate()}: a discrete latent variable, summed over its classes.
 \item \code{|> laplace()}: integrated by the Laplace approximation.
 \item \code{|> variational(S = )}, with the short form \code{|> vi()}: given a variational distribution.

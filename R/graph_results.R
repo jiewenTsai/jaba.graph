@@ -17,7 +17,8 @@ graph_fit_result <- function(fit, g, method) {
 #' @param object A fit from `fit(graph, method)`.
 #' @param ... More fits, or arguments for the method of the engine.
 #' @param k Penalty for each parameter.
-#' @param parm,level As in [stats::confint()].
+#' @param parm,level As in [stats::confint()]. `parm` can also name a variable that the model computes with `<-`, for example
+#'   `r <- cc / sqrt(cc^2 + v)`: its limits come from the draws, or from the delta method after a maximum.
 #' @return As the method of the engine.
 #' @name graph_results
 NULL
@@ -330,8 +331,57 @@ not_integrated <- function(f, names) {
 #' @export
 confint.jaba_graph_fit <- function(object, parm, level = 0.95, ...) {
   check_errors(object, "confint()")
+  g <- graph_of(object)
+  made <- if (!missing(parm) && is.character(parm)) Filter(\(v) identical(g$nodes[[v]]$op, "<-"), intersect(parm, names(g$nodes)))
+  if (length(made) > 0L) {
+    if (length(made) < length(parm)) stop("confint(): ask for variables of `<-` lines and other parameters in separate calls", call. = FALSE)
+    return(do.call(rbind, lapply(made, \(v) derived_limits(object, v, level))))
+  }
   out <- NextMethod()
   out[not_integrated(object, rownames(out)), , drop = FALSE]
+}
+
+# 用 <- 寫的量：抽樣時逐次算，取分位數。最大值時是 delta 法，導數用中央差分
+derived_limits <- function(f, v, level) {
+  g <- graph_of(f)
+  lost <- intersect(graph_all_roots(g, v), graph_with(g, "integrate_out"))
+  if (length(lost) > 0L) stop(sprintf("confint(): `%s` reads `%s`, which was integrated out", v, lost[1L]), call. = FALSE)
+  ir <- graph_ir(g)
+  plan <- sim_plan(ir)
+  given <- setdiff(graph_unknown(g), graph_with(g, "integrate_out"))
+  # 只重算 <- 的那幾行
+  drawn <- unlist(lapply(Filter(\(x) x$op == "~", g$nodes), `[[`, "vars"), use.names = FALSE)
+  compute <- function(at) {
+    values <- ir$values
+    for (u in given) values[[u]][] <- as.numeric(at[[u]])
+    as.vector(sim_once(ir, plan, values, drawn, g$model$env %||% baseenv())[[v]])
+  }
+  side <- c((1 - level) / 2, (1 + level) / 2)
+  if (fit_maximises(f)) {
+    at <- fit_values(f)[[1L]]
+    V <- stats::vcov(f)
+    same <- \(x) gsub(" ", "", x, fixed = TRUE)
+    where <- do.call(rbind, lapply(given, \(u) data.frame(var = u, elem = seq_along(at[[u]]), name = same(ir_elem_names(ir, u, seq_along(at[[u]]))))))
+    where <- where[match(same(rownames(V)), where$name), ]
+    if (anyNA(where$elem)) stop(sprintf("confint(): there is no covariance on the scale of the variables that `%s` reads", v), call. = FALSE)
+    h <- pmax(1e-4 * sqrt(diag(V)), 1e-8)
+    J <- vapply(seq_along(h), \(j) {
+      move <- \(s) {
+        x <- at
+        x[[where$var[j]]][where$elem[j]] <- x[[where$var[j]]][where$elem[j]] + s * h[j]
+        compute(x)
+      }
+      (move(1) - move(-1)) / (2 * h[j])
+    }, numeric(length(compute(at))))
+    J <- matrix(J, ncol = length(h))
+    out <- compute(at) + outer(sqrt(pmax(rowSums((J %*% V) * J), 0)), stats::qnorm(side))
+  } else {
+    worlds <- fit_worlds(f)
+    x <- vapply(seq_len(worlds$n), \(i) compute(worlds$values(i)), numeric(prod(ir$vars[[v]]$dims)))
+    out <- t(apply(matrix(x, ncol = worlds$n), 1L, stats::quantile, probs = side, names = FALSE))
+  }
+  dimnames(out) <- list(predict_names(ir, v, nrow(out)), sprintf("%s %%", format(100 * side, trim = TRUE, digits = 3)))
+  out
 }
 
 # 沒收斂時不在最大值，標準誤和對數概似都沒有意義
@@ -345,11 +395,11 @@ check_converged <- function(f, what) {
   if (m$name == "ecm" && length(rounds) == 1L && rounds < (m$args$max_iter %||% Inf) - 1) {
     classes <- Filter(\(v) graph_of(f)$nodes[[v]]$dist %in% dsl_discrete, graph_with(graph_of(f), "integrate_out"))
     graph_stop(sprintf("%s needs a converged fit; this one stopped after %d rounds, and more rounds do not help.", what, as.integer(rounds)),
-      more = if (length(classes) > 0L) "Give `start` with different values for each class: ecm(start = list(...)). The warning of fit() says why it stopped." else
-        "The warning of fit() says why it stopped. Often integral = quadrature(), or another `start`, helps.")
+      more = if (length(classes) > 0L) "Give `init` with different values for each class: ecm(init = list(...)). The warning of fit() says why it stopped." else
+        "The warning of fit() says why it stopped. Often integral = quadrature(), or another `init`, helps.")
   }
   graph_stop(sprintf("%s needs a converged fit%s.", what, if (length(rounds) == 1L) sprintf("; this one stopped after %d rounds", as.integer(rounds)) else ""),
-    if (m$name == "ecm") sprintf("fit(%s, %s)", code, method_code(m, max_iter = max(5000, 10 * (m$args$max_iter %||% 0)), start = quote(f))) else
+    if (m$name == "ecm") sprintf("fit(%s, %s)", code, method_code(m, max_iter = max(5000, 10 * (m$args$max_iter %||% 0)), init = quote(f))) else
       if (m$name == "direct_max") sprintf("fit(%s, %s)", code, method_code(m, start = quote(f))) else
         sprintf("fit(%s, gibbs(draws = 8000, warmup = 4000))", code), "Here `f` is this fit.")
 }

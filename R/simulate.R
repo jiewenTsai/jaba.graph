@@ -151,6 +151,14 @@ sim_once <- function(ir, plan, values, given, funs_env = baseenv(), table = sim_
   utils::modifyList(mget(union(names(values), plan$targets), envir = env), made)
 }
 
+# 先驗在 axis 這一軸上都相同（式子沒有讀那一軸的索引，也沒有固定的元素）：獨立抽再排序才是限制在遞增集合上的先驗
+sim_can_sort <- function(ir, v, axis = NULL) {
+  d <- Filter(\(d) d$target == v, ir$decls)
+  if (length(d) != 1L || !is.null(ir$held[[v]]) || !is.call(d[[1L]]$lhs)) return(FALSE)
+  at <- as.list(d[[1L]]$lhs)[-(1:2)]
+  !any(all.vars(at[[axis %||% length(at)]]) %in% all.vars(d[[1L]]$rhs))
+}
+
 sim_sort <- function(x, axis = NULL) {
   dims <- dim(x) %||% length(x)
   axis <- axis %||% length(dims)
@@ -253,10 +261,14 @@ simulate.jaba_graph <- function(object, nsim = 1, seed = NULL, at = list(), ...)
     }
     values[[v]][] <- as.numeric(at[[v]])
   }
+  ordered <- object$cache$translated$ordered
+  for (v in setdiff(names(ordered), names(at))) if (!sim_can_sort(ir, v, ordered[[v]]$axis)) {
+    stop(sprintf("simulate(): the elements of `%s` have different priors or fixed values, and ordered() then has no simple way to draw them. Give their values in `at`", v), call. = FALSE)
+  }
   if (!is.null(seed)) set.seed(seed)
   plan <- sim_plan(ir)
   lapply(seq_len(nsim), \(i) {
-    now <- sim_once(ir, plan, values, names(at), object$model$env %||% baseenv(), ordered = object$cache$translated$ordered)
+    now <- sim_once(ir, plan, values, names(at), object$model$env %||% baseenv(), ordered = ordered)
     lost <- Filter(\(v) any(!is.finite(now[[v]])), c(unknown, observed))
     if (length(lost) > 0L) {
       stop(sprintf("simulate(): a draw of `%s` is not finite; its prior is too wide. Give values in `at`", lost[1L]), call. = FALSE)

@@ -157,3 +157,13 @@ test_that("priors in simulate(graph): ordered cutpoints, fixed elements, missing
   expect_error(simulate(flat), "not available for `mu`")
   expect_length(simulate(flat, at = list(mu = 2))[[1]]$y, 2)
 })
+
+test_that("ordered() with different priors for its elements needs values in `at`", {
+  m <- jaba_model({
+    k ~ normal(x, 1, dim = 3) |> ordered()
+    y ~ normal(k[g], 1) |> manifest()
+  })
+  g <- jaba_graph(m, list(y = rep(NA, 6), g = rep(1:3, 2), x = c(1, 0, -1)))
+  expect_error(simulate(g), "elements of `k` have different priors")
+  expect_length(simulate(g, at = list(k = 1:3))[[1]]$y, 6)
+})

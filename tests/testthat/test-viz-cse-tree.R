@@ -1,12 +1,12 @@
 test_that("variational() pipe and dsl_set_inference work identically to vi()", {
   dat <- list(y = c(0L, 1L, 1L, 0L, 1L, 0L), person = c(1L, 1L, 2L, 2L, 3L, 3L), item = c(1L, 2L, 1L, 2L, 1L, 2L))
   m_var <- jaba_model({
-    theta ~ normal(0, 1, dim = 3) |> quadrature(points = 7)
+    theta ~ normal(0, 1, dim = 3) |> quadrature(n_points = 7)
     u ~ normal(0, 1, dim = 2) |> variational(S = 16)
     y ~ bernoulli(logit = theta[person] + u[item], observed = TRUE)
   })
   m_vi <- jaba_model({
-    theta ~ normal(0, 1, dim = 3) |> quadrature(points = 7)
+    theta ~ normal(0, 1, dim = 3) |> quadrature(n_points = 7)
     u ~ normal(0, 1, dim = 2) |> vi(S = 16)
     y ~ bernoulli(logit = theta[person] + u[item], observed = TRUE)
   })
@@ -16,7 +16,7 @@ test_that("variational() pipe and dsl_set_inference work identically to vi()", {
   expect_identical(tr_var$vi, tr_vi$vi)
 
   m_lat <- jaba_model({
-    theta ~ normal(0, 1, dim = 3) |> quadrature(points = 7)
+    theta ~ normal(0, 1, dim = 3) |> quadrature(n_points = 7)
     u ~ normal(0, 1, dim = 2) |> latent()
     y ~ bernoulli(logit = theta[person] + u[item], observed = TRUE)
   })
@@ -27,7 +27,7 @@ test_that("variational() pipe and dsl_set_inference work identically to vi()", {
 test_that("ir_mermaid, ir_dot, and ir_plot render all views cleanly", {
   dat <- list(y = c(0L, 1L, 1L, 0L, 1L, 0L), person = c(1L, 1L, 2L, 2L, 3L, 3L), item = c(1L, 2L, 1L, 2L, 1L, 2L))
   m <- jaba_model({
-    theta ~ normal(0, 1, dim = 3) |> quadrature(points = 7)
+    theta ~ normal(0, 1, dim = 3) |> quadrature(n_points = 7)
     b ~ normal(0, 2, dim = 2) |> laplace()
     eta <- theta[person] - b[item]
     y ~ bernoulli(logit = eta, observed = TRUE)
@@ -55,7 +55,7 @@ test_that("ir_mermaid, ir_dot, and ir_plot render all views cleanly", {
 test_that("the outline draws without the IR and does not carry it", {
   dat <- list(y = c(0L, 1L, 1L, 0L, 1L, 0L), person = c(1L, 1L, 2L, 2L, 3L, 3L), item = c(1L, 2L, 1L, 2L, 1L, 2L))
   m <- jaba_model({
-    theta ~ normal(0, 1, dim = 3) |> quadrature(points = 7)
+    theta ~ normal(0, 1, dim = 3) |> quadrature(n_points = 7)
     b ~ normal(0, 2, dim = 2) |> laplace()
     eta <- theta[person] - b[item]
     y ~ bernoulli(logit = eta, observed = TRUE)

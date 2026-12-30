@@ -70,9 +70,13 @@ sim_means <- function(dist, v) {
 #' @param object A fit from `fit(graph, method)`.
 #' @param newdata Named list or data frame with new rows, or `NULL` for the rows of the data.
 #' @param type `"response"`, or the name of a variable of the model.
+#' @param method Which score of a person `type = "theta"` gives after [fit()] with `ecm()`: the posterior mean (`"mean"`), Warm's
+#'   weighted likelihood estimate (`"wle"`), the mode under the Jeffreys prior (`"jeffreys"`), or the posterior mode
+#'   (`"map"`). The last three need one latent variable with one value per person.
 #' @param ... Not used.
 #' @return For `"response"` a vector, or a named list of them when the model has several observed variables. For a variable a
-#'   data frame with one row per value: `mean` and `sd`, or the probability of each class when it is a class (`p1`, `p2`, ...).
+#'   data frame with one row per value: `mean` and `sd` (`estimate` and `se` for another `method`), or the probability of each
+#'   class when it is a class (`p1`, `p2`, ...).
 #' @examples
 #' \dontrun{
 #' f <- fit(g |> integrate_out(theta), ecm())
@@ -80,8 +84,9 @@ sim_means <- function(dist, v) {
 #' predict(f, newdata = list(person = c(1, 1), item = c(3, 4)))
 #' }
 #' @export
-predict.jaba_graph_fit <- function(object, newdata = NULL, type = "response", ...) {
-  if (...length() > 0L) stop("predict(): only `newdata` and `type` can be given", call. = FALSE)
+predict.jaba_graph_fit <- function(object, newdata = NULL, type = "response", method = c("mean", "wle", "jeffreys", "map"), ...) {
+  if (...length() > 0L) stop("predict(): only `newdata`, `type` and `method` can be given", call. = FALSE)
+  method <- match.arg(method)
   g <- graph_of(object)
   sim_check(object, "predict()", profiled = type != "response" || !is.null(newdata))
   known <- names(g$nodes)
@@ -89,6 +94,13 @@ predict.jaba_graph_fit <- function(object, newdata = NULL, type = "response", ..
     stop(sprintf("predict(): `type` must be \"response\" or a variable of the model: %s", paste(known, collapse = ", ")), call. = FALSE)
   }
   if (type != "response" && isTRUE(g$nodes[[type]]$observed)) stop(sprintf("predict(): `%s` is observed; use type = \"response\"", type), call. = FALSE)
+  if (method != "mean") {
+    scores <- if (type %in% graph_with(g, "integrate_out") && is.null(newdata)) fit_scores(object, type, method)
+    if (is.null(scores)) {
+      stop(sprintf("predict(): method = \"%s\" needs a variable with one value for each person that ecm() integrated out", method), call. = FALSE)
+    }
+    return(data.frame(scores, row.names = predict_names(graph_ir(g), type, nrow(scores))))
+  }
   worlds <- fit_worlds(object)
   if (!is.null(newdata)) g <- predict_graph(g, newdata)
   ir <- graph_ir(g)
@@ -267,15 +279,15 @@ graph_without <- function(f, v, wrap) {
 #' @rdname fit_values
 #' @param v Name of a variable.
 #' @details `fit_scores()` gives a data frame with `mean` and `sd` of every element of `v`, when the engine kept them without
-#'   draws of `v`, and `NULL` otherwise.
+#'   draws of `v`, and `NULL` otherwise. For another `method` of `predict()` it has `estimate` and `se`.
 #' @export
-fit_scores <- function(f, v) UseMethod("fit_scores")
+fit_scores <- function(f, v, method = "mean") UseMethod("fit_scores")
 
 #' @exportS3Method
-fit_scores.jaba_graph_fit <- function(f, v) NextMethod()
+fit_scores.jaba_graph_fit <- function(f, v, method = "mean") NextMethod()
 
 #' @exportS3Method
-fit_scores.default <- function(f, v) NULL
+fit_scores.default <- function(f, v, method = "mean") NULL
 
 #' @rdname fit_values
 #' @details `fit_worlds()` gives the fit as sets of values of all variables: a list with `n`, the function `values(s)` for

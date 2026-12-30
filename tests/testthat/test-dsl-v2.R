@@ -47,7 +47,7 @@ test_that("Knife 1: strict mode rejects integrate(), legacy link aliases, and ba
   dat <- list(y = c(1L, 0L, 1L, 0L), person = c(1L, 1L, 2L, 2L), N = 2L)
 
   m_int <- jaba_model({
-    theta ~ normal(0, 1, dim = N) |> integrate(points = 11)
+    theta ~ normal(0, 1, dim = N) |> integrate(n_points = 11)
     y ~ bernoulli(logit = theta[person], observed = TRUE)
   })
   expect_error(dsl_translate(m_int, dat), "integrate\\(\\)` is removed")
@@ -443,7 +443,7 @@ test_that("Knife 5: |> latent() decouples model specification from inference str
   expect_identical(tr_auto$latent$auto, "theta")
 
   # Switch to quadrature via dsl_set_inference() without mutating m_base
-  m_quad <- dsl_set_inference(m_base, theta = list("quadrature", points = 15L))
+  m_quad <- dsl_set_inference(m_base, theta = list("quadrature", n_points = 15L))
   expect_length(m_base$inference, 0L)
   tr_quad <- dsl_translate(m_quad, dat)
   expect_identical(tr_quad$latent$quadrature, "theta")

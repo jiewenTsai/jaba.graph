@@ -103,7 +103,7 @@ test_that("a variable that no data read is a prediction", {
 
 test_that("the integration methods reach the model", {
   g <- jaba_graph(rasch, gdata()) |> integrate_out(theta)
-  expect_identical(fit(g, ecm(integral = quadrature(21)))$inference$theta[c("name", "args")], list(name = "quadrature", args = list(points = 21L)))
+  expect_identical(fit(g, ecm(integral = quadrature(21)))$inference$theta[c("name", "args")], list(name = "quadrature", args = list(n_points = 21L)))
   expect_identical(fit(g, ecm(integral = list(theta = laplace())))$inference$theta$name, "laplace")
   expect_error(fit(g, ecm(integral = list(b = laplace()))), "`integral` names `b`, which is not integrated out", fixed = TRUE)
   expect_error(quadrature(2.5), "one whole number", fixed = TRUE)
@@ -125,6 +125,6 @@ test_that("NUTS needs discrete variables to be summed", {
 test_that("a method without a number of nodes leaves it to the engine", {
   expect_identical(unname(jaba.graph:::graph_mark(quadrature())), list("quadrature"))
   expect_identical(unname(jaba.graph:::graph_mark(grid())), list("grid"))
-  expect_identical(jaba.graph:::graph_mark(quadrature(21)), list("quadrature", points = 21L))
+  expect_identical(jaba.graph:::graph_mark(quadrature(21)), list("quadrature", n_points = 21L))
   expect_identical(jaba.graph:::graph_mark(grid(3)), list("grid", nodes = c(-7, 0, 7)))
 })

@@ -388,9 +388,9 @@ graph_crossed <- function(g) {
   if (any(hit)) vars else character()
 }
 
-# 積分方法寫成模型的標記。x$n 會部分比對到 x$name，所以用 [["n"]]
+# 積分方法寫成模型的標記
 graph_mark <- function(x) {
-  Filter(Negate(is.null), switch(x$name, quadrature = list("quadrature", points = x[["n"]]), grid = list("grid", nodes = x$nodes %||% if (!is.null(x[["n"]])) seq(-7, 7, length.out = x[["n"]])), list(x$name)))
+  Filter(Negate(is.null), switch(x$name, quadrature = list("quadrature", n_points = x$n_points), grid = list("grid", nodes = x$nodes %||% if (!is.null(x$n_points)) seq(-7, 7, length.out = x$n_points)), list(x$name)))
 }
 
 # integral = 寫一個方法時給唯一的連續變數，寫清單時照名稱
@@ -416,7 +416,7 @@ graph_integral <- function(integral, vars) {
 #' `quadrature()` places the nodes around the posterior of each person. `grid()` uses the same nodes for all persons: more
 #' nodes are needed, but it also works for a posterior with two peaks or a likelihood with a kink. `laplace()` uses the mode
 #' and the curvature there.
-#' @param n Number of nodes. For `grid()` in `direct_max()` and `elgm()` they are spread evenly from -7 to 7.
+#' @param n_points Number of nodes of each person.
 #' @param nodes Positions of the nodes, the same for all persons.
 #' @return An object of class `jaba_integral`.
 #' @name integrals
@@ -424,14 +424,14 @@ NULL
 
 #' @rdname integrals
 #' @export
-quadrature <- function(n = NULL) graph_integral_of("quadrature", n = graph_count(n))
+quadrature <- function(n_points = NULL) graph_integral_of("quadrature", n_points = graph_count(n_points))
 
 #' @rdname integrals
 #' @export
-grid <- function(n = NULL, nodes = NULL) {
-  if (!is.null(n) && !is.null(nodes)) stop("grid(): give `n` or `nodes`, not both", call. = FALSE)
+grid <- function(n_points = NULL, nodes = NULL) {
+  if (!is.null(n_points) && !is.null(nodes)) stop("grid(): give `n_points` or `nodes`, not both", call. = FALSE)
   if (!is.null(nodes) && (!is.numeric(nodes) || length(nodes) < 2L || anyNA(nodes))) stop("grid(): `nodes` must be at least two numbers", call. = FALSE)
-  graph_integral_of("grid", n = graph_count(n), nodes = nodes)
+  graph_integral_of("grid", n_points = graph_count(n_points), nodes = nodes)
 }
 
 #' @rdname integrals
@@ -449,7 +449,7 @@ graph_integral_of <- function(kind, ...) structure(c(list(name = kind), Filter(N
 #' @export
 format.jaba_integral <- function(x, ...) {
   a <- unclass(x)[-1L]
-  sprintf("%s(%s)", x$name, paste(ifelse(names(a) == "n", "", paste(names(a), "= ")), vapply(a, \(v) deparse1(if (is.integer(v)) as.numeric(v) else v), ""), sep = "", collapse = ", "))
+  sprintf("%s(%s)", x$name, paste(ifelse(names(a) == "n_points", "", paste(names(a), "= ")), vapply(a, \(v) deparse1(if (is.integer(v)) as.numeric(v) else v), ""), sep = "", collapse = ", "))
 }
 #' @export
 print.jaba_integral <- function(x, ...) cat(format(x), "\n", sep = "")

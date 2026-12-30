@@ -26,28 +26,28 @@ test_that("the labels are the connected blocks of the latent elements", {
   d <- list(p1 = p1, p2 = p2, item = c(1L, 1L, 2L, 2L), y = c(0L, 1L, 1L, 0L), z = rnorm(5))
   rasch <- jaba_model({
     b ~ normal(0, 1, dim = 2)
-    theta ~ normal(0, 1, dim = 5) |> quadrature(points = 5)
+    theta ~ normal(0, 1, dim = 5) |> quadrature(n_points = 5)
     y ~ bernoulli(logit = theta[p1] - b[item], observed = TRUE)
   })
   dyad <- jaba_model({
     b0 ~ normal(0, 1)
-    theta ~ normal(0, 1, dim = 5) |> quadrature(points = 5)
+    theta ~ normal(0, 1, dim = 5) |> quadrature(n_points = 5)
     y ~ bernoulli(logit = b0 + theta[p1] - theta[p2], observed = TRUE)
   })
   chain <- jaba_model({
     rho ~ uniform(-1, 1)
-    x ~ ar1(rho, 1, dim = 5) |> quadrature(points = 5)
+    x ~ ar1(rho, 1, dim = 5) |> quadrature(n_points = 5)
     z ~ normal(x, 1, observed = TRUE)
   })
   # 經過決定性節點、經過總和也一樣
   via <- jaba_model({
     b0 ~ normal(0, 1)
-    theta ~ normal(0, 1, dim = 5) |> quadrature(points = 5)
+    theta ~ normal(0, 1, dim = 5) |> quadrature(n_points = 5)
     gap <- theta[p1] - theta[p2]
     y ~ bernoulli(logit = b0 + gap, observed = TRUE)
   })
   all_of <- jaba_model({
-    theta ~ normal(0, 1, dim = 5) |> quadrature(points = 5)
+    theta ~ normal(0, 1, dim = 5) |> quadrature(n_points = 5)
     y ~ bernoulli(logit = sum(theta), observed = TRUE)
   })
   n_blocks <- function(ir, v) {

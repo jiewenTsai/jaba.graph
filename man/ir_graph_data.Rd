@@ -3,6 +3,7 @@
 \alias{ir_mermaid}
 \alias{ir_dot}
 \alias{ir_plot}
+\alias{ir_outline}
 \title{Draw the graph of a model: DAG, moral graph or inference plan}
 \description{
 Turn a compiled model into a node table and an edge table, and write them as Mermaid text, Graphviz DOT text
@@ -10,6 +11,7 @@ or a base R plot. \pkg{jaba.rtmb}, \pkg{jaba.torch}, \pkg{jaba} and \pkg{jaba.co
 these functions.
 }
 \usage{
+ir_outline(ir, rules = list())
 ir_graph_data(x, view = c("plan", "dag", "moral"), show_determ = TRUE)
 ir_mermaid(x, view = c("plan", "dag", "moral"), direction = c("TD", "LR"), show_determ = TRUE)
 ir_dot(x, view = c("plan", "dag", "moral"), rankdir = c("TB", "LR"), show_determ = TRUE)
@@ -17,10 +19,11 @@ ir_plot(x, view = c("plan", "dag", "moral"), engine = c("base", "DiagrammeR", "i
         show_determ = TRUE, main = NULL, ...)
 }
 \arguments{
-\item{x}{A compiled IR (\code{ir_compile()}), a graph plan (\code{ir_graph_plan()}), a compiled model of one of the
-  backends (anything that carries a graph plan), or a \code{jaba_graph_data} object, which is drawn as it is.}
+\item{ir}{A compiled IR (\code{ir_compile()}).}
+\item{rules}{Named list: how each variable is treated, the \code{rules} of \code{dsl_translate()}.}
+\item{x}{A compiled IR, its \code{ir_outline()}, a compiled model of one of the backends, or a \code{jaba_graph_data} object, which is drawn as it is.}
 \item{view}{\code{"dag"}: one node per variable, an arrow from each variable a declaration reads to its target.
-  \code{"moral"}: the DAG plus an undirected dashed edge between unknown variables that meet in one active
+  \code{"moral"}: the DAG plus an undirected dashed edge between unknown variables that meet in one
   stochastic declaration; this is the graph whose cliques decide what can be integrated out together.
   \code{"plan"} (default): the DAG with each node labelled and coloured by how it is handled (outer parameter,
   quadrature, enumerate, Laplace, variational).}
@@ -33,6 +36,7 @@ ir_plot(x, view = c("plan", "dag", "moral"), engine = c("base", "DiagrammeR", "i
 \item{...}{Further arguments to the plotting engine.}
 }
 \value{
+\code{ir_outline()} returns the outline, a list of class \code{jaba_outline}.
 \code{ir_graph_data()} returns a list of class \code{jaba_graph_data} with \code{nodes} (a data frame with
 \code{id}, \code{label}, \code{role}, \code{n_fixed} (the number of elements held by \code{fix()}; the label shows it too),
 and optionally \code{shape}, \code{fill}, \code{border}), \code{edges} (a data
@@ -41,9 +45,8 @@ frame with \code{from}, \code{to}, \code{kind}, and optionally \code{label}), \c
 invisibly.
 }
 \details{
-The drawing reads the graph plan only. A graph plan keeps the declaration order and the dimensions of the
-variables (\code{decl_order}, \code{var_dims}) and does not carry the IR, so a backend can drop the large parts
-of the IR after planning and still draw.
+The drawing reads the outline only: the statements in order, what each reads, the dimensions of the variables and their
+layer. It does not carry the IR, so a backend can drop the large parts of the IR and still draw.
 
 Another package can build a \code{jaba_graph_data} object of its own and have it drawn. Roles that are not among
 the built-in ones (\code{outer}, \code{quadrature}, \code{variational}, \code{laplace}, \code{psi_cvi},
@@ -61,7 +64,7 @@ m <- jaba_model({
   y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
 })
 tr <- dsl_translate(m, dat)
-gp <- ir_graph_plan(ir_compile(tr$code, dat), rules = tr$rules)
+gp <- ir_outline(ir_compile(tr$code, dat), rules = tr$rules)
 cat(ir_mermaid(gp), "\n")
 cat(ir_dot(gp, view = "moral"), "\n")
 ir_plot(gp)

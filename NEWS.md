@@ -2,6 +2,8 @@
 
 - `graph_gllvam_spec()` sent every `exponential(rate)` prior to jaba.torch with rate 1. Refit models in jaba.torch that have an
   exponential prior with another rate. An argument that the export does not know now stops.
+- `ir_graph_plan()`, `ir_cse()`, `ir_sparsity_pattern()`, `ir_detect_bifactor()` and `ir_prior_constant()` moved to jaba.legacy. Only
+  drawings used them. `ir_outline()` gives a drawing what it needs, and `ir_graph_data()` no longer returns `elim_tree` and `cse_count`.
 - The layer and transform planning that only the archived `jaba.rtmb` used (`ir_layer()`, `ir_auto_layers()`, `ir_validate()`,
   `transform_values()` and their helpers) moved to jaba.legacy, with `graph_default_grid()` and `graph_feature_bitset()`.
 - `jaba_to_stan()`, `jaba_to_pymc()` and `write_pymc_data()` moved to the jaba.legacy archive. `jaba.nuts` samples the same graph.

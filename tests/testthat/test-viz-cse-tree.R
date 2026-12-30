@@ -24,69 +24,6 @@ test_that("variational() pipe and dsl_set_inference work identically to vi()", {
   expect_identical(dsl_translate(m_over, dat)$rules, tr_vi$rules)
 })
 
-test_that("ir_cse detects repeated subexpressions across and within declarations", {
-  dat <- list(
-    y1 = c(1.0, 2.0, 3.0, 4.0),
-    y2 = c(0.5, 1.5, 2.5, 3.5),
-    x = c(1, 2, 3, 4)
-  )
-  m <- jaba_model({
-    a ~ normal(0, 2)
-    b ~ normal(0, 2)
-    y1 ~ normal(a + b * x, 1, observed = TRUE)
-    y2 ~ normal(b * x + a, 1, observed = TRUE)
-  })
-  tr <- dsl_translate(m, dat)
-  ir <- ir_compile(tr$code, dat)
-  gp <- ir_graph_plan(ir)
-  expect_true(length(gp$cse) >= 1L)
-  expect_true(any(vapply(gp$cse, \(r) r$count >= 2L && length(r$decls) >= 2L, logical(1))))
-})
-
-test_that("ir_graph_plan detects 3-level nested_tree and multi-specific bifactor", {
-  # 3-level nested hierarchy: school -> class -> student
-  dat3 <- list(
-    y = rnorm(8),
-    student = c(1L, 1L, 2L, 2L, 3L, 3L, 4L, 4L),
-    cls_of = c(1L, 1L, 2L, 2L),
-    sch_of = c(1L, 1L)
-  )
-  m3 <- jaba_model({
-    sch ~ normal(0, 1, dim = 1) |> laplace()
-    cls ~ normal(sch[sch_of], 1, dim = 2) |> laplace()
-    stu ~ normal(cls[cls_of], 1, dim = 4) |> quadrature(points = 5)
-    y ~ normal(stu[student], 1, observed = TRUE)
-  })
-  tr3 <- dsl_translate(m3, dat3)
-  ir3 <- ir_compile(tr3$code, dat3)
-  gp3 <- ir_graph_plan(ir3, rules = tr3$rules)
-  expect_identical(gp3$elim_tree$kind, "nested_tree")
-  expect_identical(gp3$elim_tree$n_levels, 3L)
-  expect_identical(gp3$elim_tree$order, c("stu", "cls", "sch"))
-
-  # Multi-specific bifactor: g + s1 + s2
-  datb <- list(
-    y1 = c(0L, 1L, 1L, 0L),
-    y2 = c(1L, 0L, 0L, 1L),
-    p = c(1L, 1L, 2L, 2L)
-  )
-  mb <- jaba_model({
-    g ~ normal(0, 1, dim = 2) |> quadrature(points = 5)
-    s1 ~ normal(0, 1, dim = 2) |> quadrature(points = 5)
-    s2 ~ normal(0, 1, dim = 2) |> quadrature(points = 5)
-    b1 ~ normal(0, 2)
-    b2 ~ normal(0, 2)
-    y1 ~ bernoulli(logit = g[p] + s1[p] + b1, observed = TRUE)
-    y2 ~ bernoulli(logit = g[p] + s2[p] + b2, observed = TRUE)
-  })
-  trb <- dsl_translate(mb, datb)
-  irb <- ir_compile(trb$code, datb)
-  gpb <- ir_graph_plan(irb, rules = trb$rules)
-  expect_identical(gpb$elim_tree$kind, "bifactor_multi")
-  expect_identical(gpb$elim_tree$gen, "g")
-  expect_setequal(gpb$elim_tree$specs, c("s1", "s2"))
-})
-
 test_that("ir_mermaid, ir_dot, and ir_plot render all views cleanly", {
   dat <- list(y = c(0L, 1L, 1L, 0L, 1L, 0L), person = c(1L, 1L, 2L, 2L, 3L, 3L), item = c(1L, 2L, 1L, 2L, 1L, 2L))
   m <- jaba_model({
@@ -97,7 +34,7 @@ test_that("ir_mermaid, ir_dot, and ir_plot render all views cleanly", {
   })
   tr <- dsl_translate(m, dat)
   ir <- ir_compile(tr$code, dat)
-  gp <- ir_graph_plan(ir, rules = tr$rules)
+  gp <- ir_outline(ir, rules = tr$rules)
 
   mm <- ir_mermaid(gp, view = "moral")
   expect_true(grepl("^flowchart TD", mm))
@@ -115,7 +52,7 @@ test_that("ir_mermaid, ir_dot, and ir_plot render all views cleanly", {
   expect_true(is.list(res) && nrow(res$nodes) >= 4L)
 })
 
-test_that("the graph plan draws without the IR and does not carry it", {
+test_that("the outline draws without the IR and does not carry it", {
   dat <- list(y = c(0L, 1L, 1L, 0L, 1L, 0L), person = c(1L, 1L, 2L, 2L, 3L, 3L), item = c(1L, 2L, 1L, 2L, 1L, 2L))
   m <- jaba_model({
     theta ~ normal(0, 1, dim = 3) |> quadrature(points = 7)
@@ -125,7 +62,7 @@ test_that("the graph plan draws without the IR and does not carry it", {
   })
   tr <- dsl_translate(m, dat)
   ir <- ir_compile(tr$code, dat)
-  gp <- ir_graph_plan(ir, rules = tr$rules)
+  gp <- ir_outline(ir, rules = tr$rules)
   # 計畫只帶畫圖用的小表：jaba 把 IR 瘦身以後，計畫不能讓整份 IR 留在記憶體裡
   expect_null(gp$ir)
   expect_identical(gp$decl_order, ir$order)
@@ -146,6 +83,9 @@ test_that("the graph plan draws without the IR and does not carry it", {
   expect_setequal(gd0$edges$from[gd0$edges$to == "y"], c("theta", "b"))
   # 直接給 IR 也可以
   expect_identical(ir_graph_data(ir, view = "dag")$nodes$id, ir_graph_data(gp, view = "dag")$nodes$id)
+  # 沒有說怎麼處理的未知數是外層參數
+  plain <- ir_graph_data(ir)$nodes
+  expect_identical(plain$role[match(c("theta", "b"), plain$id)], c("outer", "outer"))
 })
 
 test_that("graph data from another package is drawn as given: own roles, colours and edge labels", {

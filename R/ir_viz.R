@@ -1,39 +1,63 @@
 # 統一計算圖／因子圖視覺化：Mermaid、Graphviz DOT 與零外部依賴 base R 繪圖
 # 一次服務 jaba、jaba.torch、jaba、jaba.code 四個前端。
 
-ir_extract_ir_plan <- function(x) {
-  rules_of <- function(lv) {
-    rules <- list()
-    for (v in lv$sr %||% character()) rules[[v]] <- list(rule = "quadrature")
-    for (v in lv$random %||% character()) rules[[v]] <- list(rule = "laplace")
-    for (v in lv$marginalize %||% character()) rules[[v]] <- list(rule = "enumerate")
-    rules
+# 畫圖要的小表：每個敘述的目標、分配、直接讀到與展開後讀到的變數，和每個變數放在哪一層。不夾帶 IR，引擎把 IR 瘦身以後還畫得出來
+ir_outline <- function(ir, rules = list()) {
+  est <- ir_unknown_vars(ir)
+  dt <- ir_determ_templates(ir)
+  targets <- vapply(ir$decls, `[[`, "", "target")
+  decls <- vector("list", length(ir$decls))
+  for (k in ir$order) {
+    d <- ir$decls[[k]]
+    rhs <- if (identical(d$type, "stoch")) as.list(d$rhs)[-1L] else list(d$rhs)
+    rhs <- rhs[!startsWith(names(rhs) %||% rep("", length(rhs)), ".")]
+    reads <- \(e) setdiff(unique(unlist(lapply(e, all.vars))), d$index_names)
+    trans <- reads(lapply(rhs, \(e) ir_inline_expr(ir, e, templates = dt$templates, expand_ranges = FALSE)))
+    # 分段定義的決定性變數不能代入，改接它自己讀到的
+    for (v in intersect(trans, dt$piecewise)) trans <- union(trans, unlist(lapply(decls[targets == v], `[[`, "trans_vars")))
+    decls[[k]] <- list(target = d$target, type = d$type, dist = d$dist, direct_vars = reads(rhs), trans_vars = trans)
   }
-  if (inherits(x, "jaba_ir_graph_plan")) return(x)
-  if (is.list(x) && !is.null(x$decls) && !is.null(x$vars)) {
-    if (!is.null(x$graph_plan)) return(x$graph_plan)
-    return(ir_graph_plan(x, rules = rules_of(x$layer$vars)))
-  }
-  # jaba_model、jaba_cond、jaba.torch 與 jaba_fit 等包裝物件
+  rule <- vapply(stats::setNames(nm = est), \(v) if (is.list(rules[[v]])) rules[[v]]$rule else rules[[v]] %||% "outer", "")
+  layer <- c(quadrature = "quadrature", grid = "quadrature", sr = "quadrature", enumerate = "enumerate", sum = "enumerate",
+    marginalize = "enumerate", laplace = "laplace", random = "laplace", vi = "vi")
+  role <- ifelse(rule %in% names(layer), layer[rule], "outer")
+  # 變分的共用效果和 laplace() 的一樣是中間層
+  shared <- est[role == "vi" & est %in% ir$layer$vars$random]
+  structure(list(
+    decl_order = ir$order,
+    decls = decls,
+    var_dims = lapply(ir$vars, `[[`, "dims"),
+    n_held = lengths(ir$held),
+    est_vars = est,
+    data_vars = names(ir$vars)[vapply(ir$vars, `[[`, NA, "data")],
+    buckets = c(lapply(stats::setNames(nm = c("outer", "laplace", "quadrature", "enumerate", "vi")), \(r) est[role == r]),
+      list(psi = c(est[role == "laplace"], shared)))
+  ), class = "jaba_outline")
+}
+
+ir_outline_of <- function(x) {
+  if (inherits(x, "jaba_outline")) return(x)
   if (is.list(x)) {
-    if (!is.null(x$model) && is.list(x$model)) return(ir_extract_ir_plan(x$model))
-    if (!is.null(x$meta$graph_plan)) return(x$meta$graph_plan)
-    if (!is.null(x$graph_plan)) return(x$graph_plan)
-    if (!is.null(x$meta$ir)) return(ir_graph_plan(x$meta$ir))
-    if (!is.null(x$ir)) return(ir_graph_plan(x$ir, rules = rules_of(x$layers)))
+    if (!is.null(x$outline)) return(x$outline)
+    if (!is.null(x$decls) && !is.null(x$vars)) {
+      layers <- c(sr = "quadrature", random = "laplace", marginalize = "enumerate")
+      rules <- unlist(lapply(names(layers), \(l) sapply(x$layer$vars[[l]], \(v) layers[[l]])))
+      return(ir_outline(x, as.list(rules)))
+    }
+    for (part in x[intersect(c("model", "meta", "ir"), names(x))]) if (is.list(part)) return(ir_outline_of(part))
   }
-  stop("jaba.graph: expected a jaba_ir, jaba_ir_graph_plan, or a compiled jaba/jaba.torch/jaba model", call. = FALSE)
+  stop("jaba.graph: expected a compiled model: the result of ir_compile(), of ir_outline(), or a model of an engine", call. = FALSE)
 }
 
 #' Extract structured node and edge tables for visualizing an IR graph
 #'
-#' @param x A `jaba_ir`, `jaba_ir_graph_plan`, or a compiled model from
+#' @param x A compiled model of ir_compile(), its `ir_outline()`, or a compiled model from
 #'   `jaba`, `jaba.torch`, or `jaba`.
 #' @param view One of `"plan"` (DAG colored by inference layer, default),
 #'   `"dag"` (raw stochastic/deterministic/observed dependency DAG), or
 #'   `"moral"` (adds dashed moral-graph edges between co-occurring parents).
 #' @param show_determ Include deterministic intermediate nodes (default `TRUE`).
-#' @return A list with `nodes`, `edges`, `view`, `elim_tree`, and `cse_count`. `nodes$n_fixed` is the number of elements
+#' @return A list with `nodes`, `edges` and `view`. `nodes$n_fixed` is the number of elements
 #'   held by `fix()`; the label says so too. The copy of the fixed values that counts as data (`fix(as_data = TRUE)`) is an
 #'   observed node of its own, `<name>_fixed`.
 #' @export
@@ -41,11 +65,7 @@ ir_graph_data <- function(x, view = c("plan", "dag", "moral"), show_determ = TRU
   view <- match.arg(view)
   # 已經建好的圖資料（例如 jaba.code 的訊息圖）直接畫，不再從 IR 重建
   if (inherits(x, "jaba_graph_data")) return(x)
-  # 只用圖計畫畫圖：節點來自 gp$decls，維度來自 gp$var_dims，不需要完整的 IR
-  gp <- ir_extract_ir_plan(x)
-  if (is.null(gp$decl_order) || is.null(gp$var_dims)) {
-    stop("jaba.graph: this graph plan was built by an older jaba.graph; build the model again", call. = FALSE)
-  }
+  gp <- ir_outline_of(x)
   decls <- gp$decls
   ord <- gp$decl_order
 
@@ -144,7 +164,7 @@ ir_graph_data <- function(x, view = c("plan", "dag", "moral"), show_determ = TRU
   # 道德圖邊：同一個作用中的隨機宣告裡碰在一起的未知變數（宣告的目標加上它展開後讀到的變數）
   if (view == "moral") {
     mv <- intersect(est, keep_ids)
-    for (k in gp$active_decls) {
+    for (k in seq_along(decls)) {
       if (!identical(decls[[k]]$type, "stoch")) next
       hit <- intersect(mv, c(decls[[k]]$target, decls[[k]]$trans_vars))
       if (length(hit) < 2L) next
@@ -172,9 +192,7 @@ ir_graph_data <- function(x, view = c("plan", "dag", "moral"), show_determ = TRU
   structure(list(
     nodes = nodes,
     edges = edges,
-    view = view,
-    elim_tree = gp$elim_tree,
-    cse_count = length(gp$cse %||% list())
+    view = view
   ), class = "jaba_graph_data")
 }
 
@@ -414,10 +432,7 @@ ir_plot <- function(x, view = c("plan", "dag", "moral"), engine = c("base", "Dia
   old_par <- graphics::par(mar = c(1.5, 1, 2.8, 1))
   on.exit(graphics::par(old_par), add = TRUE)
 
-  title_txt <- main %||% gd$title %||% sprintf("jaba.graph graph (%s%s)", view,
-    if (!is.null(gd$elim_tree$kind) && !identical(gd$elim_tree$kind, "none")) {
-      paste0(", structure: ", gd$elim_tree$kind, if (isFALSE(gd$elim_tree$used)) " (detected only)")
-    } else "")
+  title_txt <- main %||% gd$title %||% sprintf("jaba.graph graph (%s)", view)
   graphics::plot.new()
   graphics::plot.window(xlim = c(-0.04, 1.04), ylim = c(-0.14, 1.10))
   graphics::title(main = title_txt, cex.main = 1.05)
@@ -506,4 +521,4 @@ ir_plot <- function(x, view = c("plan", "dag", "moral"), engine = c("base", "Dia
 plot.jaba_ir <- function(x, ...) ir_plot(x, ...)
 
 #' @export
-plot.jaba_ir_graph_plan <- function(x, ...) ir_plot(x, ...)
+plot.jaba_outline <- function(x, ...) ir_plot(x, ...)

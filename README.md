@@ -67,7 +67,7 @@ fit_mcmc <- fit(g, jaba.rcpp::gibbs())                     # Rcpp blocked Gibbs 
 
 ## Theory
 
-[THEORY.md](THEORY.md): the one problem behind the engines, the family of posteriors that each engine chooses for each node, and what was checked.
+[THEORY.md](THEORY.md): the one optimisation problem behind the engines, where each engine looks for the answer, and what was checked.
 
 ## License
 

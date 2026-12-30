@@ -128,120 +128,76 @@ ir_inline_expr <- function(ir, expr, templates = ir_determ_templates(ir)$templat
 
 # ---- 2. 式子的性質：線性、精確度或變異數、類別的依賴、Rasch ----
 
-# 分析 expr 對變數 var 是否為仿射線性：expr = c0 + Σ_m coef_m * ref_m
-# - ok = TRUE 且 length(terms) == 0：完全不依賴 var
-# - ok = TRUE 且 length(terms) == 1：單一元素仿射 c0 + c1 * var[idx]
-# - ok = TRUE 且 length(terms) > 1：多元素線性組合（例如多維 theta[i, 1], theta[i, 2] 或 theta[p] - theta[q]）
+# expr 對 var（一個或好幾個變數，一起看）是不是線性：expr = c0 + Σ_m coef_m * ref_m。整個家族只有這一份判斷。
+# 只讀式子，不代值。乘積的兩邊都讀到 var、var 在索引裡、不認得的函數裡有 var，都不是線性
+# - linear：是不是線性。why：不是的話，哪一段不是
+# - ok：線性，而且每一項都是「係數 × 一個元素」，c0 與 terms 可以直接用
+# - terms：每一項的元素 ref 與係數 coef。sum()、c() 這類把元素混在一起的式子是線性，但列不出來，terms 是 NULL
 ir_linear_form <- function(expr, var, env = NULL) {
   if (!is.null(env)) expr <- ir_expand_ranges(expr, env)
-  fail <- list(ok = FALSE, degree = NA_integer_, single_elem = FALSE, c0 = NULL, c1 = NULL, ref = NULL, terms = list())
-  merge_terms <- function(ta, tb, op) {
-    out <- ta
-    for (k in names(tb)) {
-      cb <- if (op == "-") call("-", tb[[k]]$coef) else tb[[k]]$coef
-      if (k %in% names(out)) {
-        out[[k]]$coef <- ir_ast_simplify(call("+", out[[k]]$coef, cb))
-      } else {
-        out[[k]] <- list(ref = tb[[k]]$ref, coef = ir_ast_simplify(cb))
-      }
-    }
-    Filter(\(x) !(is.numeric(x$coef) && length(x$coef) == 1L && x$coef == 0), out)
+  reads <- \(e) any(all.vars(e) %in% var)
+  no <- \(why, e) list(linear = FALSE, ok = FALSE, why = sprintf("%s in `%s`", why, paste(deparse(e, width.cutoff = 500L), collapse = "")))
+  yes <- \(c0, terms, ok = TRUE) list(linear = TRUE, ok = ok, c0 = c0, terms = terms)
+  mixed <- list(linear = TRUE, ok = FALSE, c0 = NULL, terms = NULL)
+  is_zero <- \(x) is.numeric(x) && length(x) == 1L && x == 0
+  some <- \(terms) Filter(\(x) !is_zero(x$coef), terms)
+  # 係數和常數項同時換成 f(它)
+  each <- function(r, f, ok = r$ok) {
+    if (!r$linear || is.null(r$terms)) return(r)
+    yes(ir_ast_simplify(f(r$c0)), some(lapply(r$terms, \(x) list(ref = x$ref, coef = ir_ast_simplify(f(x$coef))))), ok)
   }
-  scale_terms <- function(tm, factor_ast, div = FALSE) {
-    if (is.numeric(factor_ast) && length(factor_ast) == 1L && !div && factor_ast == 0) return(list())
-    lapply(tm, \(x) list(
-      ref = x$ref,
-      coef = ir_ast_simplify(if (div) call("/", x$coef, factor_ast) else call("*", factor_ast, x$coef))
-    ))
+  # 兩段相加、相減，或 ifelse() 的兩邊
+  join <- function(a, b, f) {
+    if (!a$linear) return(a)
+    if (!b$linear) return(b)
+    if (is.null(a$terms) || is.null(b$terms)) return(mixed)
+    keys <- union(names(a$terms), names(b$terms))
+    terms <- lapply(stats::setNames(nm = keys), \(k) list(ref = (a$terms[[k]] %||% b$terms[[k]])$ref,
+      coef = ir_ast_simplify(f(a$terms[[k]]$coef %||% 0, b$terms[[k]]$coef %||% 0))))
+    yes(ir_ast_simplify(f(a$c0, b$c0)), some(terms), a$ok && b$ok)
   }
   rec <- function(e) {
-    if (!var %in% all.vars(e)) return(list(ok = TRUE, c0 = e, terms = list()))
-    if (is.name(e)) {
-      return(list(ok = TRUE, c0 = 0, terms = stats::setNames(list(list(ref = e, coef = 1)), as.character(e))))
+    if (!reads(e)) return(yes(e, list()))
+    key <- \() paste(deparse(e, width.cutoff = 500L), collapse = "")
+    if (is.name(e)) return(yes(0, stats::setNames(list(list(ref = e, coef = 1)), key())))
+    if (!is.call(e) || !is.name(e[[1L]])) return(no("unknown form", e))
+    fn <- as.character(e[[1L]])
+    a <- Filter(\(x) !identical(x, quote(expr = )), as.list(e)[-1L])
+    hit <- vapply(a, reads, NA)
+    n <- length(a)
+    if (fn == "(" || (fn == "+" && n == 1L)) return(rec(a[[1L]]))
+    if (fn == "-" && n == 1L) return(each(rec(a[[1L]]), \(x) call("-", x)))
+    if (fn %in% c("+", "-") && n == 2L) return(join(rec(a[[1L]]), rec(a[[2L]]), \(x, y) call(fn, x, y)))
+    if (fn %in% c("*", "%*%", "inprod") && n == 2L) {
+      if (all(hit)) return(no("a product of two latent terms", e))
+      # 矩陣乘法和內積的係數不是逐列的
+      return(each(rec(a[[which(hit)]]), \(x) if (hit[1L]) call(fn, x, a[[2L]]) else call(fn, a[[1L]], x), ok = fn == "*"))
     }
-    if (!is.call(e)) return(fail)
-    if (identical(e[[1L]], as.name("["))) {
-      base_v <- if (is.name(e[[2L]])) as.character(e[[2L]]) else ""
-      idx_args <- as.list(e)[-(1:2)]
-      has_var_in_idx <- any(vapply(idx_args, \(a) !identical(a, quote(expr = )) && (var %in% all.vars(a)), logical(1)))
-      if (has_var_in_idx) return(fail)
-      if (base_v == var) {
-        # 切片如 v[i, 1:K] 一次讀多個元素，不能視為單一純量項
-        has_slice <- any(vapply(idx_args, \(a) identical(a, quote(expr = )) || (is.call(a) && identical(a[[1L]], as.name(":"))), logical(1)))
-        if (has_slice) return(fail)
-        key <- paste(deparse(e, width.cutoff = 500L), collapse = "")
-        return(list(ok = TRUE, c0 = 0, terms = stats::setNames(list(list(ref = e, coef = 1)), key)))
+    if (fn == "/" && n == 2L) return(if (hit[2L]) no("a latent denominator", e) else each(rec(a[[1L]]), \(x) call("/", x, a[[2L]])))
+    if (fn %in% c("[", ".jc_slice")) {
+      if (any(hit[-1L])) return(no("a latent index", e))
+      # 切片如 v[i, 1:K]、v[i, ] 一次讀好幾個元素
+      if (is.name(e[[2L]])) {
+        slice <- n < length(e) - 1L || any(vapply(a[-1L], \(x) is.call(x) && identical(x[[1L]], as.name(":")), NA))
+        return(yes(0, stats::setNames(list(list(ref = e, coef = 1)), key()), ok = !slice && fn == "["))
       }
-      return(fail)
+      return(each(rec(e[[2L]]), \(x) if (is_zero(x)) 0 else as.call(c(e[[1L]], x, as.list(e)[-(1:2)])), ok = FALSE))
     }
-    fn <- if (is.name(e[[1L]])) as.character(e[[1L]]) else ""
-    if (fn == "(" || (fn == "+" && length(e) == 2L)) return(rec(e[[2L]]))
-    if (fn == "-" && length(e) == 2L) {
-      r <- rec(e[[2L]])
-      if (!r$ok) return(fail)
-      return(list(ok = TRUE, c0 = ir_ast_simplify(call("-", r$c0)), terms = merge_terms(list(), r$terms, "-")))
+    if (fn == "ifelse" && n == 3L && !hit[1L]) return(join(rec(a[[2L]]), rec(a[[3L]]), \(x, y) call("ifelse", a[[1L]], x, y)))
+    if (fn %in% c("^", "pow") && n == 2L && is.numeric(a[[2L]]) && length(a[[2L]]) == 1L && a[[2L]] %in% 0:1) {
+      return(if (a[[2L]] == 1) rec(a[[1L]]) else yes(1, list()))
     }
-    if (fn %in% c("+", "-") && length(e) == 3L) {
-      ra <- rec(e[[2L]])
-      rb <- rec(e[[3L]])
-      if (!ra$ok || !rb$ok) return(fail)
-      return(list(ok = TRUE, c0 = ir_ast_simplify(call(fn, ra$c0, rb$c0)), terms = merge_terms(ra$terms, rb$terms, fn)))
-    }
-    if (fn == "*" && length(e) == 3L) {
-      a_free <- !(var %in% all.vars(e[[2L]]))
-      b_free <- !(var %in% all.vars(e[[3L]]))
-      if (a_free) {
-        rb <- rec(e[[3L]])
-        if (!rb$ok) return(fail)
-        return(list(ok = TRUE, c0 = ir_ast_simplify(call("*", e[[2L]], rb$c0)), terms = scale_terms(rb$terms, e[[2L]])))
-      }
-      if (b_free) {
-        ra <- rec(e[[2L]])
-        if (!ra$ok) return(fail)
-        return(list(ok = TRUE, c0 = ir_ast_simplify(call("*", ra$c0, e[[3L]])), terms = scale_terms(ra$terms, e[[3L]])))
-      }
-      return(fail)
-    }
-    if (fn == "/" && length(e) == 3L) {
-      if (var %in% all.vars(e[[3L]])) return(fail)
-      ra <- rec(e[[2L]])
-      if (!ra$ok) return(fail)
-      return(list(ok = TRUE, c0 = ir_ast_simplify(call("/", ra$c0, e[[3L]])), terms = scale_terms(ra$terms, e[[3L]], div = TRUE)))
-    }
-    if (fn %in% c("^", "pow") && length(e) == 3L) {
-      if (is.numeric(e[[3L]]) && length(e[[3L]]) == 1L) {
-        if (e[[3L]] == 0) return(list(ok = TRUE, c0 = 1, terms = list()))
-        if (e[[3L]] == 1) return(rec(e[[2L]]))
-      }
-      return(fail)
-    }
-    if (fn == "ifelse" && length(e) == 4L && !(var %in% all.vars(e[[2L]]))) {
-      ra <- rec(e[[3L]])
-      rb <- rec(e[[4L]])
-      if (!ra$ok || !rb$ok) return(fail)
-      keys <- union(names(ra$terms), names(rb$terms))
-      tm <- stats::setNames(lapply(keys, \(k) {
-        ca <- if (k %in% names(ra$terms)) ra$terms[[k]]$coef else 0
-        cb <- if (k %in% names(rb$terms)) rb$terms[[k]]$coef else 0
-        rf <- if (k %in% names(ra$terms)) ra$terms[[k]]$ref else rb$terms[[k]]$ref
-        list(ref = rf, coef = ir_ast_simplify(call("ifelse", e[[2L]], ca, cb)))
-      }), keys)
-      return(list(ok = TRUE, c0 = ir_ast_simplify(call("ifelse", e[[2L]], ra$c0, rb$c0)), terms = tm))
-    }
-    fail
+    # 把元素混在一起的線性函數。.jc_*() 是 jaba.rcpp 逐列求值的寫法
+    if (fn == ".jc_rowreduce" && as.character(a[[1L]]) %in% c("sum", "mean")) a <- a[2L]
+    else if (!fn %in% c("sum", "mean", "c", ".jc_cbind", ".jc_rows")) return(no("a nonlinear function of a latent term", e))
+    for (x in a) if (!(r <- rec(x))$linear) return(r)
+    mixed
   }
-  res <- rec(expr)
-  if (!res$ok) return(fail)
-  nt <- length(res$terms)
-  list(
-    ok = TRUE,
-    degree = if (nt == 0L) 0L else 1L,
-    single_elem = nt <= 1L,
-    c0 = ir_ast_simplify(res$c0),
-    c1 = if (nt == 0L) 0 else if (nt == 1L) res$terms[[1L]]$coef else NULL,
-    ref = if (nt == 1L) res$terms[[1L]]$ref else NULL,
-    terms = res$terms
-  )
+  r <- rec(expr)
+  if (!r$linear) return(c(r, list(degree = NA_integer_, single_elem = FALSE)))
+  one <- if (length(r$terms) == 1L) r$terms[[1L]]
+  c(r, list(degree = as.integer(!is.null(one) || is.null(r$terms) || length(r$terms) > 0L), single_elem = r$ok && length(r$terms) <= 1L,
+    c1 = if (!is.null(one)) one$coef else if (r$ok && length(r$terms) == 0L) 0, ref = one$ref))
 }
 
 # 分析常態標準差式子 scale_expr 對變數 var 的冪次關係：

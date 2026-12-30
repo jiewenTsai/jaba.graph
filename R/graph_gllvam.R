@@ -146,145 +146,17 @@ gllvam_extract_outcome_link <- function(node, allow_3pl = TRUE, disc_lats = char
        why = sprintf("outcome `%s` distribution `%s` is not certified in gllvam", node$name, dist))
 }
 
-gllvam_affine_decompose <- function(expr, lat_syms) {
-  zero <- quote(0)
-  one <- quote(1)
-  is_z <- function(e) is.numeric(e) && length(e) == 1L && e == 0
-  is_o <- function(e) is.numeric(e) && length(e) == 1L && e == 1
-
-  mk_add <- function(a, b) if (is_z(a)) b else if (is_z(b)) a else call("+", a, b)
-  mk_sub <- function(a, b) if (is_z(b)) a else if (is_z(a)) call("-", b) else call("-", a, b)
-  mk_neg <- function(a) if (is_z(a)) zero else call("-", a)
-  mk_mul <- function(a, b) if (is_z(a) || is_z(b)) zero else if (is_o(a)) b else if (is_o(b)) a else call("*", a, b)
-  mk_div <- function(a, b) if (is_z(a)) zero else if (is_o(b)) a else call("/", a, b)
-
-  add_coefs <- function(c1, c2, sign = 1) {
-    out <- c1
-    for (k in names(c2)) {
-      term <- if (sign == 1) c2[[k]] else mk_neg(c2[[k]])
-      out[[k]] <- if (k %in% names(out)) mk_add(out[[k]], term) else term
-    }
-    out
-  }
-  scale_coefs <- function(c1, factor, div = FALSE) {
-    lapply(c1, function(e) if (div) mk_div(e, factor) else mk_mul(factor, e))
-  }
-
-  rec <- function(e) {
-    if (length(intersect(all.vars(e), lat_syms)) == 0L) {
-      return(list(ok = TRUE, fixed = e, coefs = list()))
-    }
-    if (is.name(e)) {
-      return(list(ok = TRUE, fixed = zero, coefs = stats::setNames(list(one), as.character(e))))
-    }
-    if (is.call(e) && identical(e[[1L]], as.name("[")) && is.name(e[[2L]]) && as.character(e[[2L]]) %in% lat_syms) {
-      key <- deparse1(e)
-      ix_vars <- unlist(lapply(as.list(e)[-(1:2)], all.vars))
-      if (any(ix_vars %in% lat_syms)) {
-        return(list(ok = FALSE, why = sprintf("latent variable used as index in `%s`", key)))
-      }
-      return(list(ok = TRUE, fixed = zero, coefs = stats::setNames(list(one), key)))
-    }
-    if (!is.call(e) || !is.name(e[[1L]])) {
-      return(list(ok = FALSE, why = sprintf("non-affine expression `%s`", deparse1(e))))
-    }
-    op <- as.character(e[[1L]])
-    if (op == "(") return(rec(e[[2L]]))
-    if (op == "[") {
-      ix <- as.list(e)[-(1:2)]
-      ix_vars <- unlist(lapply(ix, all.vars))
-      if (any(ix_vars %in% lat_syms)) {
-        return(list(ok = FALSE, why = sprintf("latent variable used as index in `%s`", deparse1(e))))
-      }
-      inner <- rec(e[[2L]]); if (!inner$ok) return(inner)
-      wrap_ix <- function(x) if (is_z(x)) zero else as.call(c(list(as.name("["), x), ix))
-      return(list(ok = TRUE, fixed = wrap_ix(inner$fixed), coefs = lapply(inner$coefs, wrap_ix)))
-    }
-    if (op == "+" && length(e) == 2L) return(rec(e[[2L]]))
-    if (op == "-" && length(e) == 2L) {
-      r <- rec(e[[2L]]); if (!r$ok) return(r)
-      return(list(ok = TRUE, fixed = mk_neg(r$fixed), coefs = lapply(r$coefs, mk_neg)))
-    }
-    if (op == "+" && length(e) == 3L) {
-      l <- rec(e[[2L]]); if (!l$ok) return(l)
-      r <- rec(e[[3L]]); if (!r$ok) return(r)
-      return(list(ok = TRUE, fixed = mk_add(l$fixed, r$fixed), coefs = add_coefs(l$coefs, r$coefs, 1)))
-    }
-    if (op == "-" && length(e) == 3L) {
-      l <- rec(e[[2L]]); if (!l$ok) return(l)
-      r <- rec(e[[3L]]); if (!r$ok) return(r)
-      return(list(ok = TRUE, fixed = mk_sub(l$fixed, r$fixed), coefs = add_coefs(l$coefs, r$coefs, -1)))
-    }
-    if (op == "*" && length(e) == 3L) {
-      l <- rec(e[[2L]]); if (!l$ok) return(l)
-      r <- rec(e[[3L]]); if (!r$ok) return(r)
-      if (length(l$coefs) > 0L && length(r$coefs) > 0L) {
-        return(list(ok = FALSE, why = sprintf("nonlinear latent product in `%s`", deparse1(e))))
-      }
-      if (length(l$coefs) > 0L) return(list(ok = TRUE, fixed = mk_mul(l$fixed, r$fixed), coefs = scale_coefs(l$coefs, r$fixed)))
-      return(list(ok = TRUE, fixed = mk_mul(l$fixed, r$fixed), coefs = scale_coefs(r$coefs, l$fixed)))
-    }
-    if (op == "/" && length(e) == 3L) {
-      l <- rec(e[[2L]]); if (!l$ok) return(l)
-      r <- rec(e[[3L]]); if (!r$ok) return(r)
-      if (length(r$coefs) > 0L) return(list(ok = FALSE, why = sprintf("latent variable in denominator `%s`", deparse1(e))))
-      return(list(ok = TRUE, fixed = mk_div(l$fixed, r$fixed), coefs = scale_coefs(l$coefs, r$fixed, div = TRUE)))
-    }
-    if (op == "%*%" && length(e) == 3L) {
-      l <- rec(e[[2L]]); if (!l$ok) return(l)
-      r <- rec(e[[3L]]); if (!r$ok) return(r)
-      if (length(l$coefs) > 0L && length(r$coefs) > 0L) {
-        return(list(ok = FALSE, why = sprintf("nonlinear latent matrix product in `%s`", deparse1(e))))
-      }
-      if (length(l$coefs) > 0L) {
-        return(list(ok = TRUE,
-                    fixed = if (is_z(l$fixed) || is_z(r$fixed)) zero else call("%*%", l$fixed, r$fixed),
-                    coefs = lapply(l$coefs, \(c1) call("%*%", c1, r$fixed))))
-      }
-      return(list(ok = TRUE,
-                  fixed = if (is_z(l$fixed) || is_z(r$fixed)) zero else call("%*%", l$fixed, r$fixed),
-                  coefs = lapply(r$coefs, \(c1) call("%*%", l$fixed, c1))))
-    }
-    if (op == "inprod" && length(e) == 3L) {
-      l <- rec(e[[2L]]); if (!l$ok) return(l)
-      r <- rec(e[[3L]]); if (!r$ok) return(r)
-      if (length(l$coefs) > 0L && length(r$coefs) > 0L) {
-        return(list(ok = FALSE, why = sprintf("nonlinear latent inner product in `%s`", deparse1(e))))
-      }
-      if (length(l$coefs) > 0L) {
-        return(list(ok = TRUE,
-                    fixed = if (is_z(l$fixed) || is_z(r$fixed)) zero else call("inprod", l$fixed, r$fixed),
-                    coefs = lapply(l$coefs, \(c1) call("inprod", c1, r$fixed))))
-      }
-      return(list(ok = TRUE,
-                  fixed = if (is_z(l$fixed) || is_z(r$fixed)) zero else call("inprod", l$fixed, r$fixed),
-                  coefs = lapply(r$coefs, \(c1) call("inprod", l$fixed, c1))))
-    }
-    if (op %in% c("nn_monotone", "nn_mlp") && length(e) %in% c(5L, 6L)) {
-      w_args <- as.list(e)[3:length(e)]
-      if (any(unlist(lapply(w_args, all.vars)) %in% lat_syms)) {
-        return(list(ok = FALSE, why = sprintf("latent variable inside neural weights of `%s`", deparse1(e))))
-      }
-      x_dec <- rec(e[[2L]])
-      if (!x_dec$ok) return(x_dec)
-      return(list(ok = TRUE, fixed = e, coefs = x_dec$coefs))
-    }
-    if (op %in% c("log_cosh", "cosh", "sinh", "tanh", "cos", "sin", "softplus") && length(e) == 2L) {
-      x_dec <- rec(e[[2L]])
-      if (!x_dec$ok) return(x_dec)
-      return(list(ok = TRUE, fixed = e, coefs = x_dec$coefs))
-    }
-    if (op == "log" && length(e) == 2L && any(all.names(e[[2L]]) %in% c("cosh", "sinh", "softplus", "exp"))) {
-      x_dec <- rec(e[[2L]])
-      if (!x_dec$ok) return(x_dec)
-      return(list(ok = TRUE, fixed = e, coefs = x_dec$coefs))
-    }
-    if (op == "^" && length(e) == 3L) {
-      return(list(ok = FALSE, why = sprintf("nonlinear latent power term `%s`", deparse1(e))))
-    }
-    list(ok = FALSE, why = sprintf("nonlinear function `%s()` applied to latent variable in `%s`", op, deparse1(e)))
-  }
-  rec(expr)
+# 引擎自己會算的非線性函數（神經網路、tanh() 等）：換成「未知的斜率 × 裡面的式子」，剩下的要是線性。
+# 這裡只問潛在變項有哪些、接到哪個索引
+gllvam_open_functions <- function(e, lat_syms) {
+  if (!is.call(e) || !any(all.vars(e) %in% lat_syms)) return(e)
+  fn <- if (is.name(e[[1L]])) as.character(e[[1L]]) else ""
+  net <- fn %in% c("nn_monotone", "nn_mlp") && length(e) %in% 5:6 && !any(unlist(lapply(as.list(e)[-(1:2)], all.vars)) %in% lat_syms)
+  curve <- length(e) == 2L && (fn %in% c("log_cosh", "cosh", "sinh", "tanh", "cos", "sin", "softplus") ||
+    (fn == "log" && any(all.names(e[[2L]]) %in% c("cosh", "sinh", "softplus", "exp"))))
+  if (net || curve) return(call("*", quote(.slope), gllvam_open_functions(e[[2L]], lat_syms)))
+  for (i in seq_along(e)[-1L]) if (!identical(e[[i]], quote(expr = ))) e[[i]] <- gllvam_open_functions(e[[i]], lat_syms)
+  e
 }
 
 gllvam_bijector_of <- function(dist) {
@@ -527,10 +399,10 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
       next
     }
     eta_std <- gllvam_ast_sub(gllvam_ast_sub(inline_all(lk$eta), std_map), std_bare)
-    dec <- gllvam_affine_decompose(eta_std, z_syms)
-    if (!dec$ok) {
+    dec <- ir_linear_form(gllvam_open_functions(eta_std, z_syms), z_syms)
+    if (is.null(dec$terms)) {
       bitset[["has_nonlinear_latent"]] <- TRUE
-      reasons <- c(reasons, sprintf("outcome `%s`: %s", ov, dec$why))
+      reasons <- c(reasons, sprintf("outcome `%s`: %s", ov, dec$why %||% "it sums over a latent variable"))
       next
     }
     outcomes[[ov]] <- list(
@@ -538,9 +410,9 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
       extra = lapply(lk$extra, inline_all),
       observed_n = decl$observed[[ov]] %||% NA_integer_
     )
-    fixed_parts[[ov]] <- dec$fixed
+    fixed_parts[[ov]] <- dec$c0
     by_plate <- list()
-    for (zk in names(dec$coefs)) {
+    for (zk in names(dec$terms)) {
       m <- regexec("^(\\.z_[^\\[]+)\\[(.+)\\]$", zk)
       parts <- regmatches(zk, m)[[1L]]
       if (length(parts) == 3L) {
@@ -551,7 +423,7 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
       } else {
         pl <- ".global"; zbase <- zk
       }
-      by_plate[[pl]][[zbase]] <- dec$coefs[[zk]]
+      by_plate[[pl]][[zbase]] <- dec$terms[[zk]]$coef
     }
     latent_parts[[ov]] <- by_plate
   }

@@ -36,6 +36,8 @@ method_code <- function(method, ..., name = method$name) {
   args[names(new)] <- new
   args <- Filter(Negate(is.null), args)
   if (identical(args$objective, "map") && is.null(new$objective)) args$objective <- NULL
+  # 只有一種目標的方法（mml()）沒有這個引數
+  if (name == method$name && isTRUE(method_caps(method)$one_objective)) args$objective <- NULL
   sprintf("%s(%s)", name, paste(names(args), vapply(args, deparse1, ""), sep = " = ", collapse = ", "))
 }
 

@@ -190,6 +190,8 @@ graph_check_maximised <- function(g, method, name) {
   removed <- names(treated)[treated %in% c("integrate_out", "condition_out")]
   profiled <- names(treated)[treated == "profile_out"]
   self <- sprintf("%s(%s)", method$name, if (identical(method$objective, "ml")) "objective = \"ml\"" else "")
+  # mml() 把沒有積掉的參數都取一個點，階層先驗的參數要積掉就換 cvb()
+  if (isTRUE(method_caps(method)$one_objective)) self <- "cvb()"
   # 從還沒取最大的圖寫起，加上要積掉的
   first <- Filter(\(a) a$do != "profile_out", g$actions)
   with_int <- \(v) graph_code(c(first, list(list(do = "integrate_out", vars = v))))

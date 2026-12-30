@@ -46,7 +46,7 @@ et al. (2022), who use it with draws of theta.
 
 | Method | theta | u | h |
 |---|---|---|---|
-| marginal maximum likelihood, `ecm()` | all distributions, by quadrature | one point | one point, with u |
+| marginal maximum likelihood, `mml()`, `ecm()` | all distributions, by quadrature | one point | one point, with u |
 | `cvb()` | all distributions, by quadrature | normal | all distributions, on a grid or by importance sampling |
 | Loaiza-Maya et al. (2022; not in jaba) | all distributions, by drawing | normal or copula | with u |
 | `iwvi(K = 1, rule = "gh")` | normal for each unit | one point | one point, with u |
@@ -54,7 +54,7 @@ et al. (2022), who use it with draws of theta.
 | `gibbs()`, `nuts()` | all distributions, by drawing | drawn | drawn |
 
 - **EM is a way to solve, not another problem.** It alternates between the inner problem (E step) and the outer one with q held (M
-  step). ECM solves the outer one in blocks. One can also take a step in all of u at once with the gradient of section 2; the target
+  step). ECM solves the outer one in blocks. `mml()` moves all of u at once with the gradient of section 2; the target
   is the same. `ecm()` and `cvb()` report different points because `ecm()` maximises in the scale of the model, and `cvb()` works in
   the unconstrained scale, which adds the log Jacobian.
 - **GVEM and `iwvi(K = 1)`** share every choice. GVEM also replaces the logistic likelihood by the Jaakkola-Jordan bound, which
@@ -87,6 +87,19 @@ At a fixed point the expected gradient is zero and the precision is the expected
 value at `m` is the *delta method*. With both replaced, the rule is Newton's method and its fixed point is the Laplace
 approximation; the point family keeps only its `m`.
 
+One rule, with three things that can be made simpler (Khan & Rue, 2023, Table 1):
+
+| Method | Expectation | S | Data |
+|---|---|---|---|
+| variational inference, natural gradient | over q | full | all |
+| Newton's method, Laplace | at the centre | full | all |
+| RMSprop, Adam | at the centre | diagonal, with a square root and momentum | minibatches |
+| gradient descent | at the centre | fixed | all, or minibatches |
+
+jaba starts from the first row and goes down only for size. `iwvi(K = 1, rule = "gh")` takes full natural gradient steps for each
+unit, `cvb()` takes them for u (sections 6 and 7), and Adam is for minibatches and neural networks. L-BFGS, which searches over u at
+one point, is not in their table; it builds S from past gradients.
+
 ## 6. Checked, not only claimed (2026-12-30)
 
 - Gradient of the `cvb()` log posterior at the `ecm()` estimate, 2PL with N = 300, J = 10: 1 for every `log a` and 0 for every
@@ -104,6 +117,13 @@ approximation; the point family keeps only its `m`.
 - GVEM against `iwvi(K = 1)`, 2PL with two dimensions, 100 data sets for each of 4 designs (N = 500, 2000; 5, 15 items per
   dimension): mean relative bias of the slopes -22, -22, -8, -9% for GVEM, between -1.0 and 0.2% for `iwvi(K = 1)`, between -0.3 and
   0.8% for `cvb()`. jaba had weak priors and GVEM had none; how much of the difference is the prior was not separated.
+
+- Natural gradient steps against one joint search, for the same bound (`iwvi(K = 1)`), ten dimensions with 5 items each: the joint search
+  stopped at a slope bias of -9% (N = 500) or diverged (N = 2000); solving each unit first gives 0.3 and 0.6%. One data set each.
+- The same against maximum likelihood (mirt, QMCEM), 30 data sets each. Slope RMSE 0.227 and 0.239 (ten dimensions, N = 500), 0.108 and
+  0.112 (ten, 2000), 0.111 and 0.117 (five, 2000). Coverage of the 95% interval of the slopes: 94.6, 94.7 and 95.1%. Ten times more
+  nodes did not change the slopes of mirt in five dimensions, so the smaller RMSE there probably comes from a slight shrinkage of the normal
+  approximation, not from a better integral.
 
 ## 7. Where cvb() departs from the fixed point, on purpose
 

@@ -511,14 +511,6 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
   }, integer(1))))
   dim_h <- as.integer(sum(vapply(hyper_specs, `[[`, integer(1), "dim")))
 
-  # Slot 5 posterior_hessian_pattern descriptor (union of prior edges + Layer-1 moral cliques)
-  u_vars <- c(names(gmrf_blocks), names(smooth_blocks))
-  moral_cliques <- lapply(observed, function(ov) {
-    used_u <- intersect(all.vars(inline_all(nodes[[ov]]$rhs)), u_vars)
-    list(outcome = ov, u_vars = used_u)
-  })
-  names(moral_cliques) <- observed
-
   ledger <- data.frame(
     var = names(layer_of),
     layer = as.character(unlist(layer_of, use.names = FALSE)),
@@ -553,7 +545,6 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
       primary_plate = primary_plate,
       plate_sizes = plate_sizes,
       layer_of = layer_of,
-      posterior_hessian_pattern = list(prior_blocks = names(gmrf_blocks), moral_cliques = moral_cliques),
       certification_ledger = ledger
     )
   ), class = "jaba_gllvam_view")

@@ -255,130 +255,6 @@ spec_canonical_prior_args <- function(dist, raw_args, inline_fn) {
   lapply(out_exprs, \(e) spec_ast_to_json(inline_fn(e)))
 }
 
-# Build symbolic Layer 2 Hessian sparsity pattern (likelihood cliques + Layer 2 prior coupling + structured blocks)
-spec_hessian_sparsity <- function(g, view, u_blocks, obs_names, outcomes_spec, inline_fn, target_index_map, clean_data) {
-  u_meta <- list()
-  off <- 0L
-  for (blk in u_blocks) {
-    ud <- as.integer(blk$unc_dim)
-    u_meta[[blk$var]] <- list(offset = off, dim = ud, nat_dim = as.integer(blk$dim),
-                              bijector = blk$bijector, has_fix = !is.null(blk$fix_vals),
-                              has_ord = !is.null(blk$ordered_axis))
-    off <- off + ud
-  }
-  q_u <- off
-  if (q_u == 0L) return(list(q_u = 0L, rows = I(integer()), cols = I(integer())))
-
-  adj <- lapply(seq_len(q_u), \(i) integer())
-  add_clique <- function(idx0) {
-    idx0 <- sort(unique(idx0[!is.na(idx0)]))
-    k <- length(idx0)
-    if (k <= 1L) return()
-    for (a in seq_len(k - 1L)) {
-      ia <- idx0[a] + 1L
-      adj[[ia]] <<- c(adj[[ia]], idx0[(a + 1L):k])
-    }
-  }
-
-  # 1. Structured blocks (simplex, corr, cov, ordered) couple their internal unconstrained coordinates
-  for (blk in u_blocks) {
-    m <- u_meta[[blk$var]]
-    if ((blk$bijector %in% c("simplex", "corr", "corr_cholesky", "cov") || m$has_ord) && m$dim > 1L) {
-      add_clique(seq.int(m$offset, m$offset + m$dim - 1L))
-    }
-  }
-
-  # 2. Layer 2 prior-to-prior coupling edges
-  u_names <- names(u_meta)
-  for (blk in u_blocks) {
-    v <- blk$var
-    prior_vars <- intersect(all.vars(inline_fn(g$nodes[[v]]$rhs)), setdiff(u_names, v))
-    if (length(prior_vars) > 0L) {
-      mv <- u_meta[[v]]
-      v_idx <- if (mv$dim > 0L) seq.int(mv$offset, mv$offset + mv$dim - 1L) else integer()
-      for (pv in prior_vars) {
-        mp <- u_meta[[pv]]
-        p_idx <- if (mp$dim > 0L) seq.int(mp$offset, mp$offset + mp$dim - 1L) else integer()
-        add_clique(c(v_idx, p_idx))
-      }
-    }
-  }
-
-  # 3. Likelihood & Layer 1 cliques (per outcome)
-  l1_vars <- c(view$slot3_latent$layer1_cont$vars, view$slot3_latent$layer1_disc$vars)
-  lik_exprs <- c(
-    lapply(obs_names, \(ov) inline_fn(g$nodes[[ov]]$rhs)),
-    lapply(l1_vars, \(lv) inline_fn(g$nodes[[lv]]$rhs))
-  )
-
-  # Any multi-outcome model with differing lengths or structured/fixed/2D blocks treats those blocks densely (always safe!)
-  obs_lens <- vapply(outcomes_spec, `[[`, integer(1), "n_obs")
-  single_obs_len <- length(unique(obs_lens)) == 1L
-  n_obs <- obs_lens[1L]
-  unit_col <- outcomes_spec[[1L]]$plate
-
-  var_index_col <- list()
-  global_u_vars <- character()
-  for (blk in u_blocks) {
-    v <- blk$var
-    m <- u_meta[[v]]
-    if (m$dim == 0L) next
-    cols_v <- intersect(target_index_map[[v]] %||% character(), names(clean_data))
-    if (single_obs_len && !(blk$bijector %in% c("simplex", "corr", "corr_cholesky", "cov")) &&
-        !m$has_fix && !m$has_ord && length(blk$shape) == 1L &&
-        length(cols_v) == 1L && length(clean_data[[cols_v]]) == n_obs) {
-      var_index_col[[v]] <- cols_v
-    } else if (any(vapply(lik_exprs, \(e) v %in% all.vars(e), logical(1)))) {
-      global_u_vars <- c(global_u_vars, v)
-    }
-  }
-
-  global_idx0 <- unlist(lapply(global_u_vars, \(v) {
-    m <- u_meta[[v]]
-    seq.int(m$offset, m$offset + m$dim - 1L)
-  }), use.names = FALSE)
-  if (length(global_idx0) > 1L) add_clique(global_idx0)
-
-  if (length(var_index_col) > 0L) {
-    if (!is.null(unit_col) && unit_col %in% names(clean_data)) {
-      by_unit <- split(seq_len(n_obs), as.integer(clean_data[[unit_col]]))
-    } else {
-      by_unit <- as.list(seq_len(n_obs))
-    }
-    seen_sigs <- new.env(hash = TRUE, parent = emptyenv())
-    col_vecs <- lapply(var_index_col, \(cn) as.integer(clean_data[[cn]]))
-    for (rows in by_unit) {
-      touched <- integer()
-      for (v in names(col_vecs)) {
-        m <- u_meta[[v]]
-        vals <- unique(col_vecs[[v]][rows])
-        vals <- vals[!is.na(vals) & vals >= 1L & vals <= m$dim]
-        if (length(vals) > 0L) touched <- c(touched, m$offset + vals - 1L)
-      }
-      if (length(touched) > 0L) {
-        touched_all <- c(global_idx0, touched)
-        sig <- paste(sort(unique(touched_all)), collapse = ",")
-        if (!exists(sig, envir = seen_sigs, inherits = FALSE)) {
-          assign(sig, TRUE, envir = seen_sigs)
-          add_clique(touched_all)
-        }
-      }
-    }
-  }
-
-  rows_out <- seq.int(0L, q_u - 1L)
-  cols_out <- seq.int(0L, q_u - 1L)
-  for (i in seq_len(q_u)) {
-    nb <- unique(adj[[i]])
-    nb <- nb[!is.na(nb) & nb > (i - 1L)]
-    if (length(nb) > 0L) {
-      rows_out <- c(rows_out, rep.int(i - 1L, length(nb)), nb)
-      cols_out <- c(cols_out, nb, rep.int(i - 1L, length(nb)))
-    }
-  }
-  list(q_u = q_u, rows = I(as.integer(rows_out)), cols = I(as.integer(cols_out)))
-}
-
 #' Export a certified GLLVAM `jaba_graph` to JSON Schema v1.0 + binary Fortran-order data
 #'
 #' Produces a language-agnostic specification (`spec.json`) and lossless little-endian binary
@@ -667,12 +543,6 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
   h_vars <- intersect(names(nodes), view$slot4_priors_hyper$names)
   l3_blocks <- lapply(h_vars, prior_block_spec, layer_tag = "layer3_h")
 
-  hess_pattern <- spec_hessian_sparsity(
-    g, view, l2_blocks, obs_names, outcomes_spec,
-    inline_fn = inline_fn, target_index_map = idx_scan$target_index_map,
-    clean_data = clean_data
-  )
-
   # Pack data.bin in raw Fortran column-major order
   data_manifest <- empty_map
   spec_path <- NULL
@@ -729,7 +599,6 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
     layer1_disc = l1_disc_specs,
     layer2_u = l2_blocks,
     layer3_h = l3_blocks,
-    hessian_pattern = hess_pattern,
     data_manifest = data_manifest
   )
 

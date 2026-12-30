@@ -94,18 +94,6 @@ test_that("the branch of ifelse() that is not taken does not enter the density",
   }
 })
 
-test_that("default starting values lie inside the bounds of their own row", {
-  d <- list(y = c(0.1, 0.2, 0.3), lo = c(-3, 1, 4), hi = c(-2, 2, 9), J = 3L)
-  m <- jaba_model({
-    b ~ normal(0, 1, lower = lo, upper = hi, dim = J)
-    y ~ normal(b, 1, observed = TRUE)
-  })
-  tr <- dsl_translate(m, d)
-  ir <- ir_fill_inits(ir_compile(tr$code, utils::modifyList(d, tr$constants %||% list())))
-  b <- as.vector(ir$values$b)
-  expect_true(all(b > d$lo & b < d$hi))
-})
-
 test_that("one number per row with one set of cutpoints, and a first cutpoint plus positive gaps, are accepted with the hand density", {
   d <- list(y = rep(1:3, 4), x = seq(-1, 1, length.out = 12))
   dens <- function(m, d, v) {

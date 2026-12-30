@@ -107,3 +107,53 @@ test_that("the mean of each distribution is the mean of its draws", {
     expect_lt(abs(mean(x) - mean_dists[[d]](1, a[[d]])), 5 * stats::sd(x) / sqrt(n), label = d)
   }
 })
+
+test_that("a graph gives data before any fit: true values in `at`, the rest from the priors", {
+  m <- jaba_model({
+    a ~ lognormal(0, 0.3, dim = J)
+    b ~ normal(0, 1, dim = J)
+    theta ~ normal(0, 1, dim = N) |> latent()
+    y ~ bernoulli(logit = a[item] * (theta[person] - b[item])) |> manifest()
+    t ~ normal(3 - theta[person], 0.5) |> manifest()
+  })
+  N <- 20000
+  g <- jaba_graph(m, list(N = N, J = 3, person = rep(1:N, 3), item = rep(1:3, each = N), y = rep(NA, 3 * N), t = rep(NA, 3 * N)))
+  at <- list(a = c(0.8, 1.2, 1.6), b = c(-1, 0, 0.7))
+  d <- simulate(g, seed = 1, at = at)[[1]]
+  p <- vapply(1:3, \(j) integrate(\(x) plogis(at$a[j] * (x - at$b[j])) * dnorm(x), -8, 8)$value, 0)
+  expect_equal(as.numeric(tapply(d$y, d$item, mean)), p, tolerance = 0.02)
+  expect_equal(cor(d$t[1:N], attr(d, "truth")$theta), -1 / sqrt(1.25), tolerance = 0.02)
+  two <- simulate(g, nsim = 2, seed = 1, at = at)
+  expect_identical(two[[1]], d)
+  expect_false(identical(two[[2]]$y, d$y))
+  same <- simulate(g, at = c(at, attr(d, "truth")["theta"]))[[1]]
+  expect_identical(attr(same, "truth")$theta, attr(d, "truth")$theta)
+  expect_error(simulate(g, at = list(bb = 1)), "no unknown `bb`. The unknowns are `a`, `b`, `theta`")
+  expect_error(simulate(g, at = list(b = 1:2)), "must have 1 or 3 numbers")
+  expect_error(simulate(g, at = list(1)), "named list")
+})
+
+test_that("priors in simulate(graph): ordered cutpoints, fixed elements, missing answers, flat priors", {
+  m <- jaba_model({
+    cut ~ normal(0, 2, dim = c(J, 3)) |> ordered(axis = 2)
+    theta ~ normal(0, 1, dim = N) |> fix(known)
+    y ~ ordered_logistic(theta[person], cut[item, ]) |> manifest()
+  })
+  known <- c(rep(9, 200), rep(NA, 200))
+  y <- rep(c(1, 2, NA, 3), 200)
+  g <- jaba_graph(m, list(N = 400, J = 2, person = rep(1:400, 2), item = rep(1:2, each = 400), known = known, y = y))
+  s <- simulate(g, nsim = 300, seed = 3)
+  cut <- sapply(s, \(d) attr(d, "truth")$cut)
+  expect_true(all(cut[1:2, ] < cut[3:4, ] & cut[3:4, ] < cut[5:6, ]))
+  # 三個 N(0, 2) 的次序統計量
+  expect_equal(mean(cut[5:6, ]), 2 * 0.8463, tolerance = 0.1)
+  expect_identical(is.na(s[[1]]$y), is.na(y))
+  expect_equal(unique(attr(s[[1]], "truth")$theta[1:200]), 9)
+  expect_gt(mean(sapply(s, \(d) mean(d$y[d$person <= 200] == 4, na.rm = TRUE))), 0.95)
+  flat <- jaba_graph(jaba_model({
+    mu ~ flat()
+    y ~ normal(mu, 1) |> manifest()
+  }), list(y = c(NA, NA)))
+  expect_error(simulate(flat), "not available for `mu`")
+  expect_length(simulate(flat, at = list(mu = 2))[[1]]$y, 2)
+})

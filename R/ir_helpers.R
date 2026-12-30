@@ -38,5 +38,3 @@ scc_topo <- function(n, from, to) {
   rev(comps)
 }
 
-index_col <- function(d, ix) match(ix, colnames(d$grid))
-

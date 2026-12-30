@@ -2,42 +2,21 @@
 \alias{\%||\%}
 \alias{dsl_dists}
 \alias{dsl_dist_table}
-\alias{index_col}
-\alias{ir_ancestors}
 \alias{ir_decl_rows}
-\alias{ir_dependents}
 \alias{ir_dist_args}
-\alias{ir_elem_names}
 \alias{ir_elementwise_bracket}
 \alias{ir_est_elems}
 \alias{ir_fun_env}
-\alias{ir_latent_rows}
-\alias{ir_linear_index}
 \alias{ir_n_rows}
-\alias{ir_neighbours}
-\alias{ir_node_names}
-\alias{ir_row_dist}
 \alias{ir_row_elems}
-\alias{ir_row_levels}
-\alias{ir_row_name}
-\alias{ir_row_param}
-\alias{ir_topo_order}
-\alias{ir_var_rows}
 \alias{ordered_blocks}
-\alias{scc_topo}
 \alias{value_tr}
-\alias{ir_cat_deps}
-\alias{ir_discrete_dists}
 \alias{ir_dist_support}
-\alias{ir_expand_ranges}
-\alias{ir_fill_inits}
 \alias{ir_from_free}
 \alias{ir_in_open_support}
 \alias{ir_inline_expr}
 \alias{ir_linear_form}
 \alias{ir_log_jacobian}
-\alias{ir_positive_dists}
-\alias{ir_prior_roles}
 \alias{ir_rasch_trait}
 \alias{ir_scale_trait}
 \alias{ir_to_free}
@@ -47,7 +26,7 @@
 \alias{ir_var_transform}
 \title{Low-Level DSL, Graph IR, Layer, and AST Lowering Helpers}
 \description{
-Exported Layer 1 compiler helpers consumed by the engine packages (\pkg{jaba.rtmb}, \pkg{jaba.torch}, \pkg{jaba} and \pkg{jaba.code}).
+Exported Layer 1 compiler helpers consumed by the engine packages (\pkg{jaba.rcpp}, \pkg{jaba.torch} and \pkg{jaba.nuts}).
 They are exported so that those packages can call them, and are not part of the interface for writing models: their arguments may change between versions. The comments above each function in the source say what it takes and returns.
 }
 \keyword{internal}

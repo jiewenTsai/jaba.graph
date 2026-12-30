@@ -114,8 +114,9 @@ sim_draws <- function(dist, v) {
   stop(sprintf("simulate() is not available for `%s`: there is no way to draw from its distribution.", v), call. = FALSE)
 }
 
-# keep：觀察到的變數，算出來的另外交回，別的式子讀到的還是資料裡的值
-sim_once <- function(ir, plan, values, given, funs_env = baseenv(), table = sim_draws, keep = character()) {
+# keep：觀察到的變數，算出來的另外交回，別的式子讀到的還是資料裡的值。
+# ordered：抽完後沿 axis 排序的變數，正好是限制在遞增集合上的先驗
+sim_once <- function(ir, plan, values, given, funs_env = baseenv(), table = sim_draws, keep = character(), ordered = list()) {
   # 模型裡用到的使用者函數在模型所在的環境找
   funs <- ir_fun_env()
   parent.env(funs) <- funs_env
@@ -144,9 +145,19 @@ sim_once <- function(ir, plan, values, given, funs_env = baseenv(), table = sim_
           sim_within(draw, n, rep_len(limits$lower_ %||% -Inf, n), rep_len(limits$upper_ %||% Inf, n), v)
       }
     }
+    if (v %in% names(ordered)) x <- sim_sort(x, ordered[[v]]$axis)
     if (v %in% keep) made[[v]] <- x else assign(v, x, envir = env)
   }
   utils::modifyList(mget(union(names(values), plan$targets), envir = env), made)
+}
+
+sim_sort <- function(x, axis = NULL) {
+  dims <- dim(x) %||% length(x)
+  axis <- axis %||% length(dims)
+  at <- arrayInd(seq_along(x), dims)
+  other <- lapply(setdiff(seq_along(dims), axis), \(k) at[, k])
+  x[do.call(order, c(other, list(at[, axis])))] <- x[do.call(order, c(other, list(as.vector(x))))]
+  x
 }
 
 #' Simulate data from a fit
@@ -189,19 +200,84 @@ simulate.jaba_graph_fit <- function(object, nsim = 1, seed = NULL, ...) {
     values <- ir$values
     for (v in kept) values[[v]][] <- as.numeric(at[[v]])
     now <- sim_once(ir, plan, values, kept, g$model$env %||% baseenv())
-    data <- g$data
-    for (v in observed) {
-      old <- g$data[[v]]
-      made <- now[[v]]
-      # 設限的變數：超出界限的記成界限，和資料的寫法一樣
-      limits <- graph_censor(g, v, length(made))
-      if (!is.null(limits)) made <- pmin(pmax(made, limits$lower), limits$upper)
-      data[[v]][!is.na(old)] <- made[!is.na(old)]
-    }
+    data <- sim_fill(g, now, observed)
     # 用 fix() 固定的元素放回原來的值
     for (v in new) if (any(ir$observed[[v]])) now[[v]][ir$observed[[v]]] <- ir$values[[v]][ir$observed[[v]]]
     structure(data, truth = now[graph_unknown(g)])
   })
+}
+
+#' Simulate data from a model
+#'
+#' Draws data sets from a graph before any fit, for planning a study or checking a model. `at` gives the true values. An
+#' unknown that is not in `at` is drawn from its prior, so every data set has new persons and new values.
+#'
+#' The graph needs the response in its data, because its length is the number of rows. The values are not used:
+#' `y = rep(NA, n)` is enough. When only some are missing, these stay missing.
+#'
+#' @param object A graph from [jaba_graph()].
+#' @param nsim Number of data sets.
+#' @param seed Seed for [set.seed()].
+#' @param at Named list of true values. One number is used for every element.
+#' @param ... Not used.
+#' @return A list of `nsim` data lists. Each one goes to [jaba_graph()] with the same model. The attribute `truth` has the
+#'   values that produced it.
+#' @examples
+#' m <- jaba_model({
+#'   b     ~ normal(0, 1, dim = J)
+#'   theta ~ normal(0, 1, dim = N) |> latent()
+#'   y     ~ bernoulli(logit = theta[person] - b[item]) |> manifest()
+#' })
+#' design <- list(N = 50, J = 3, person = rep(1:50, 3), item = rep(1:3, each = 50), y = rep(NA, 150))
+#' d <- simulate(jaba_graph(m, design), nsim = 2, seed = 1, at = list(b = c(-1, 0, 1)))
+#' str(d[[1]]$y)
+#' attr(d[[1]], "truth")$b
+#' @exportS3Method stats::simulate
+simulate.jaba_graph <- function(object, nsim = 1, seed = NULL, at = list(), ...) {
+  if (...length() > 0L) stop("simulate(): only `nsim`, `seed` and `at` can be given", call. = FALSE)
+  ir <- graph_ir(object)
+  observed <- unlist(lapply(Filter(\(x) isTRUE(x$observed), object$nodes), `[[`, "vars"), use.names = FALSE)
+  unknown <- setdiff(graph_unknown(object), observed)
+  if (!is.list(at) || length(at) > 0L && (is.null(names(at)) || any(!nzchar(names(at))))) {
+    stop("simulate(): `at` must be a named list, like list(b = c(-1, 0, 1))", call. = FALSE)
+  }
+  bad <- setdiff(names(at), unknown)
+  if (length(bad) > 0L) {
+    stop(sprintf("simulate(): the model has no unknown `%s`. The unknowns are %s", bad[1L], paste0("`", unknown, "`", collapse = ", ")), call. = FALSE)
+  }
+  values <- ir$values
+  for (v in names(at)) {
+    n <- length(values[[v]])
+    if (!is.numeric(at[[v]]) || anyNA(at[[v]]) || !length(at[[v]]) %in% c(1L, n)) {
+      stop(sprintf("simulate(): `at$%s` must have 1 or %d numbers, without NA", v, n), call. = FALSE)
+    }
+    values[[v]][] <- as.numeric(at[[v]])
+  }
+  if (!is.null(seed)) set.seed(seed)
+  plan <- sim_plan(ir)
+  lapply(seq_len(nsim), \(i) {
+    now <- sim_once(ir, plan, values, names(at), object$model$env %||% baseenv(), ordered = object$cache$translated$ordered)
+    lost <- Filter(\(v) any(!is.finite(now[[v]])), c(unknown, observed))
+    if (length(lost) > 0L) {
+      stop(sprintf("simulate(): a draw of `%s` is not finite; its prior is too wide. Give values in `at`", lost[1L]), call. = FALSE)
+    }
+    data <- sim_fill(object, now, observed)
+    structure(data, truth = now[unknown])
+  })
+}
+
+# 抽出的反應放進資料。資料裡缺的留著缺，整個都缺的是還沒有資料。超出 censor() 界限的記成界限
+sim_fill <- function(g, now, observed) {
+  data <- g$data
+  for (v in observed) {
+    made <- now[[v]]
+    limits <- graph_censor(g, v, length(made))
+    if (!is.null(limits)) made <- pmin(pmax(made, limits$lower), limits$upper)
+    keep <- !is.na(g$data[[v]])
+    if (!any(keep)) keep[] <- TRUE
+    data[[v]][keep] <- made[keep]
+  }
+  data
 }
 
 #' Values of a fit, for the packages of the engines

@@ -955,18 +955,6 @@ ir_fun_env <- function() {
   list2env(utils::modifyList(ir_builtin_funs, getOption("jaba.graph.custom_funs", list())), parent = baseenv())
 }
 
-# 列 g 的分配參數 name 在目前值下的數值（同 nimble 的 getParam）；算不出來是 NA
-ir_row_param <- function(ir, g, name, values = ir$values) {
-  k <- ir$row_decl[g]
-  d <- ir$decls[[k]]
-  e <- ir_dist_args(d)[[name]]
-  if (is.null(e)) return(NA_real_)
-  index <- as.list(as.data.frame(d$grid[g - ir$gid0[k], , drop = FALSE]))
-  env <- list2env(c(ir$inputs, values), parent = ir_fun_env())
-  val <- tryCatch(as.numeric(eval(e, index, env)), error = function(err) NA_real_)
-  if (length(val) == 0) NA_real_ else val
-}
-
 # 上游所有的列（經過隨機列也繼續往上），不含 rows 本身
 ir_ancestors <- function(ir, rows) {
   seen <- logical(ir_n_rows(ir))

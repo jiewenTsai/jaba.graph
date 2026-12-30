@@ -56,7 +56,8 @@ test_that("ir_transform v2 handles static/dynamic bounds, Jacobians, open suppor
   used <- all.names(tr$code)
   dat_all <- c(dat[names(dat) %in% used], tr$constants[names(tr$constants) %in% used])
   ir <- ir_compile(tr$code, dat_all)
-  ir <- ir_fill_inits(ir, ordered = tr$ordered)
+  ir$values$a[] <- c(0.5, 1, 2)
+  ir$values$kap[] <- c(2.5, 3, 4, 3, 4, 6)
 
   # Support intersection & dynamic bound flag
   sup_a <- ir_var_support(ir, "a")
@@ -101,9 +102,6 @@ test_that("ir_transform v2 handles static/dynamic bounds, Jacobians, open suppor
   expect_false(ir_in_open_support(collapsed, c(100, 200)))
   expect_true(ir_in_open_support(150, c(100, 200)))
 
-  # transform_values(..., with_jacobian = FALSE)
-  ir_lay <- list(values = list(a = ir$values$a), layer = list(transform = list(a = vt_a)))
-  p_named <- stats::setNames(th_a, rep("a", length(th_a)))
 })
 
 test_that("symbolic expression traits work without jitter_values numerical probing", {
@@ -143,29 +141,7 @@ test_that("symbolic expression traits work without jitter_values numerical probi
   expect_false(st_sd$ok)
   expect_equal(st_sd$kind, "sd")
 
-  # 3. ir_cat_deps on NRM even when slope initial values are identically 0
-  dat_nrm <- list(
-    N = 4L, J = 2L, K = 3L,
-    person = rep(1:4, each = 2L),
-    item = rep(1:2, times = 4L),
-    y = c(1L, 2L, 3L, 1L, 2L, 3L, 1L, 2L)
-  )
-  m_nrm <- jaba_model({
-    sl ~ normal(0, 1, dim = c(J, K))
-    ic ~ normal(0, 1, dim = c(J, K))
-    theta ~ normal(0, 1, dim = N) |> quadrature(points = 7)
-    y ~ categorical(logit = sl[item, ] * theta[person] + ic[item, ], observed = TRUE)
-  })
-  tr_nrm <- dsl_translate(m_nrm, dat_nrm)
-  ir_nrm <- ir_compile(tr_nrm$code, c(dat_nrm, tr_nrm$constants),
-                       inits = list(sl = matrix(0, 2, 3), ic = matrix(0, 2, 3)))
-  k_obs <- which(vapply(ir_nrm$decls, \(d) identical(d$dist, "dcatlogit"), logical(1)))
-  cd <- ir_cat_deps(ir_nrm, k_obs, "theta")
-  expect_true(cd$affine)
-  expect_equal(cd$est_z0, "ic")
-  expect_equal(cd$est_z1, "sl")
-
-  # 4. ir_rasch_trait rejects 2PL even when initial slope a == 1, accepts Rasch
+  # 3. ir_rasch_trait rejects 2PL even when initial slope a == 1, accepts Rasch
   dat_2pl <- list(N = 4L, J = 2L, person = rep(1:4, each = 2L), item = rep(1:2, times = 4L),
                   y = c(1L, 0L, 1L, 0L, 0L, 1L, 1L, 0L))
   m_2pl <- jaba_model({

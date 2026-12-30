@@ -1,5 +1,7 @@
 # jaba.graph (development version)
 
+- `graph_gllvam_spec()` sent every `exponential(rate)` prior to jaba.torch with rate 1. Refit models in jaba.torch that have an
+  exponential prior with another rate. An argument that the export does not know now stops.
 - The layer and transform planning that only the archived `jaba.rtmb` used (`ir_layer()`, `ir_auto_layers()`, `ir_validate()`,
   `transform_values()` and their helpers) moved to jaba.legacy, with `graph_default_grid()` and `graph_feature_bitset()`.
 - `jaba_to_stan()`, `jaba_to_pymc()` and `write_pymc_data()` moved to the jaba.legacy archive. `jaba.nuts` samples the same graph.

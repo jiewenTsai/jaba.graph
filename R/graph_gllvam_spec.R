@@ -179,7 +179,8 @@ spec_canonical_prior_args <- function(dist, raw_args, inline_fn) {
     nms <- rep("", length(raw_args))
   }
 
-  match_slots <- function(slots) {
+  # An argument that no slot knows stops here: the default in its place would be another prior without a word
+  match_slots <- function(slots, other = character()) {
     n_slots <- length(slots)
     out <- vector("list", n_slots)
     matched <- logical(n_slots)
@@ -204,6 +205,7 @@ spec_canonical_prior_args <- function(dist, raw_args, inline_fn) {
       if (!matched[s]) {
         if (p_idx <= length(rem_pos)) {
           out[[s]] <- raw_args[[rem_pos[p_idx]]]
+          used[rem_pos[p_idx]] <- TRUE
           p_idx <- p_idx + 1L
           matched[s] <- TRUE
         } else {
@@ -211,6 +213,8 @@ spec_canonical_prior_args <- function(dist, raw_args, inline_fn) {
         }
       }
     }
+    left <- setdiff(nms[!used], other)
+    if (length(left) > 0L) stop(sprintf("graph_gllvam_spec: %s() has an argument `%s` that the export does not know", dist, left[1L]), call. = FALSE)
     out
   }
 
@@ -235,7 +239,7 @@ spec_canonical_prior_args <- function(dist, raw_args, inline_fn) {
       res <- match_slots(list(
         list(keys = c("shape", "alpha"), default = quote(2)),
         list(keys = c("rate", "beta"), default = NULL)
-      ))
+      ), other = "scale")
       sh <- res[[1L]]
       rt <- res[[2L]]
       if (is.null(rt)) {
@@ -257,7 +261,7 @@ spec_canonical_prior_args <- function(dist, raw_args, inline_fn) {
       list(keys = c("alpha"), default = quote(0.01))
     )),
     exponential = match_slots(list(
-      list(keys = c("rate", "lambda"), default = quote(1))
+      list(keys = c("lam", "rate", "lambda"), default = quote(1))
     )),
     beta = match_slots(list(
       list(keys = c("shape1", "alpha", "a"), default = quote(2)),

@@ -952,9 +952,7 @@ ir_builtin_funs <- list(
 )
 
 ir_fun_env <- function() {
-  vf <- jaba_table("fun") %||% ir_builtin_funs
-  reg_fun <- getOption("jaba.graph.custom_funs", list())
-  list2env(utils::modifyList(vf, reg_fun), parent = baseenv())
+  list2env(utils::modifyList(ir_builtin_funs, getOption("jaba.graph.custom_funs", list())), parent = baseenv())
 }
 
 # 列 g 的分配參數 name 在目前值下的數值（同 nimble 的 getParam）；算不出來是 NA

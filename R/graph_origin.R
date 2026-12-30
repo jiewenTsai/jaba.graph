@@ -87,7 +87,7 @@ origin_fix <- function(g, o, m) {
   put <- NULL
   for (round in 1:8) {
     dist <- vapply(m$moves$node, \(v) g$nodes[[v]]$dist %||% "", "")
-    positive <- dist %in% c("half_normal", "lognormal", "gamma", "inv_gamma", "exponential", "weibull", "half_flat", "pc_sd", "pc_prec")
+    positive <- dist_is_positive(dist)
     scalar <- vapply(m$moves$node, \(v) prod(ir$vars[[v]]$dims) == 1, NA)
     whole <- dist %in% c("lkj_corr", "dirichlet", "wishart", "inv_wishart", "multi_normal")
     scale <- m$moves$change == "scale"

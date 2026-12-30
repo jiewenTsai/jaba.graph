@@ -26,7 +26,7 @@ smooth_curve(
 )
 }
 \arguments{
-\item{fit}{A fit from \code{cond_ecm()} or \code{cond_gibbs()} (package jaba), a
+\item{fit}{A fit from \code{ecm()} or \code{gibbs()} (package jaba.rcpp), a
 matrix of draws whose column names are the parameters (\code{slope}, \code{w[1]},
 ...), or a list with \code{estimate} (a named vector) and \code{vcov} (its
 covariance matrix, in the same order).}

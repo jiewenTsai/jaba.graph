@@ -166,11 +166,9 @@ ref_log_mass <- function(lcdf, lo, hi) {
 #' Values censored with `censor()` count as the probability of their interval.
 #' Rows whose observed value is `NA` count as 0 when no other row reads that value.
 #'
-#' The function covers the distributions of `dsl_dists`. It stops, with the
+#' The function covers the distributions of `dsl_dist_table()`. It stops, with the
 #' name of the row, when a value is missing, when an argument has the wrong
-#' length or is not a number, and for a distribution or function that it does
-#' not know (for example one declared in `options(jaba.graph.custom_dists = )`,
-#' whose density is known only to the engine).
+#' length or is not a number, and for a function that it does not know.
 #'
 #' @param ir A model from [ir_compile()].
 #' @param values Named list with the values of the unknown variables, each in
@@ -283,7 +281,7 @@ ir_logjoint <- function(ir, values, by = c("total", "row")) {
     rw <- row_of(g)
     fr <- frame_of(rw)
     args <- ir_dist_args(rw$d)
-    sc <- ref_dists[[rw$d$dist]]
+    sc <- ref_dists[[rw$d$dist]] %||% registered[[rw$d$dist]]
     if (is.null(sc) && is.null(ref_mv_dists[[rw$d$dist]])) {
       stop(sprintf("ir_logjoint: the distribution %s() of `%s` is not supported", rw$d$dist, row_name[g]), call. = FALSE)
     }
@@ -373,9 +371,8 @@ ir_ref_funs <- function() {
     if (length(v) != 1L) stop("a mixture component does not give one number", call. = FALSE)
     v
   }
-  lp <- lapply(ref_dists, \(ds) function(x, ...) one(ds$logd(x, list(...))))
+  lp <- lapply(c(ref_dists, registered_distributions()), \(ds) function(x, ...) one(ds$logd(x, list(...))))
   names(lp) <- paste0("lpdf_", names(lp))
-  reg <- jaba_side(".jaba_reg")
   utils::modifyList(c(ir_builtin_funs, lp), c(list(
     inprod = \(a, b) {
       if (length(a) != length(b)) stop(sprintf("inprod() of %d and %d numbers", length(a), length(b)), call. = FALSE)
@@ -387,5 +384,5 @@ ir_ref_funs <- function() {
       if (length(w) != length(lps)) stop("the mixture weights have the wrong length", call. = FALSE)
       mix(log(w), lps)
     }
-  ), if (is.null(reg)) list() else as.list(reg$fun), getOption("jaba.graph.custom_funs", list())))
+  ), getOption("jaba.graph.custom_funs", list())))
 }

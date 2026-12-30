@@ -31,7 +31,7 @@ test_that("cutpoints that increase are accepted", {
 })
 
 test_that("cutpoints that may not increase stop, and the message names the cause and the way out", {
-  hint <- "strict = FALSE in dsl_translate\\(\\) or cond_model\\(\\)"
+  hint <- "strict = FALSE in dsl_translate\\(\\)"
   cases <- list(
     list(quote(k[item, ] * dd[item]), "only if `dd\\[item\\]` is positive.*`dd` a prior on positive values"),
     list(quote(k[item, ] * ww[person]), "only if `ww\\[person\\]` is positive.*`ww` positive values"),

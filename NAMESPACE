@@ -2,6 +2,8 @@
 # jaba 的 NAMESPACE 是 import(jaba.graph, except = c(jaba))，它的 R/ 與 tests/ 不加前綴用到的名稱都要留
 
 export(dsl_dist_table)
+export(register_distribution)
+export(registered_distributions)
 export(dsl_dists)
 export(dsl_set_inference)
 export(dsl_translate)

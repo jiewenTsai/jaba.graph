@@ -321,7 +321,7 @@ dsl_rename_funs <- function(e, in_red = FALSE, strict = TRUE) {
     fn <- as.character(f)
     if (isTRUE(strict) && fn %in% names(dsl_fun_legacy)) {
       stop(sprintf(
-        "jaba_model (strict): use canonical R function `%s()` instead of `%s()` (or use strict = FALSE in dsl_translate() or cond_model())",
+        "jaba_model (strict): use canonical R function `%s()` instead of `%s()` (or use strict = FALSE in dsl_translate())",
         dsl_fun_legacy[[fn]], fn
       ), call. = FALSE)
     }
@@ -362,7 +362,7 @@ dsl_method <- function(m, name, strict = TRUE) {
   if (fn == "integrate") {
     if (isTRUE(strict)) {
       stop(sprintf(
-        "jaba_model (strict): `|> integrate()` is removed; use `|> quadrature()`, `|> laplace()`, `|> enumerate()`, `|> grid()`, or `|> latent()` for `%s` (or use strict = FALSE in dsl_translate() or cond_model())",
+        "jaba_model (strict): `|> integrate()` is removed; use `|> quadrature()`, `|> laplace()`, `|> enumerate()`, `|> grid()`, or `|> latent()` for `%s` (or use strict = FALSE in dsl_translate())",
         name
       ), call. = FALSE)
     }
@@ -694,7 +694,7 @@ dsl_statement <- function(s, strict = TRUE) {
   # 獨立裸 loglik(expr)：strict = TRUE 禁用，strict = FALSE 維持舊相容
   if (is.call(s) && identical(s[[1]], as.name("loglik"))) {
     if (isTRUE(strict)) {
-      stop("jaba_model (strict): bare `loglik(...)` is not allowed; write `y ~ loglik(expr) |> manifest()` or `c(y1, y2) ~ loglik(expr) |> manifest()` (or `observed = TRUE`; or use strict = FALSE in dsl_translate() or cond_model())",
+      stop("jaba_model (strict): bare `loglik(...)` is not allowed; write `y ~ loglik(expr) |> manifest()` or `c(y1, y2) ~ loglik(expr) |> manifest()` (or `observed = TRUE`; or use strict = FALSE in dsl_translate())",
         call. = FALSE)
     }
     if (length(s) != 2L) {
@@ -708,7 +708,7 @@ dsl_statement <- function(s, strict = TRUE) {
   # 獨立裸 mixture(w, ...)：strict = TRUE 禁用，strict = FALSE 維持舊相容
   if (is.call(s) && identical(s[[1]], as.name("mixture"))) {
     if (isTRUE(strict)) {
-      stop("jaba_model (strict): bare `mixture(...)` is not allowed; write `y ~ mixture(w, d1, d2) |> manifest()` or `c(y1, y2) ~ mixture(w, { ... }, { ... }) |> manifest()` (or `observed = TRUE`; or use strict = FALSE in dsl_translate() or cond_model())",
+      stop("jaba_model (strict): bare `mixture(...)` is not allowed; write `y ~ mixture(w, d1, d2) |> manifest()` or `c(y1, y2) ~ mixture(w, { ... }, { ... }) |> manifest()` (or `observed = TRUE`; or use strict = FALSE in dsl_translate())",
         call. = FALSE)
     }
     return(dsl_parse_mixture(s, lhs_vars = NULL, strict = strict))
@@ -814,24 +814,16 @@ dsl_match <- function(rhs) {
   list(dist = dist, args = args, dim = dim, lower = lower, upper = upper, observed = observed)
 }
 
-# 內建的分配加上使用者登記的。登記的方式是 options(jaba.graph.custom_dists = list(名稱 = 引數名稱的向量))，
-# 只收每列一個數、引數都是純量的分配，翻成 IR 的 d_<名稱>(引數 = ...)。
-# 密度不在 jaba.graph 裡：後端要認得 d_<名稱>（jaba 用 cond_distribution() 登記）
+# 內建的分配加上登記的（register_distribution()），登記的翻成 IR 的 d_<名稱>(引數 = ...)
 dsl_dist_table <- function() {
-  custom <- getOption("jaba.graph.custom_dists", list())
-  if (length(custom) == 0L) return(dsl_dists)
-  clash <- intersect(names(custom), names(dsl_dists))
-  if (length(clash) > 0L) {
-    stop(sprintf("jaba_model: custom distribution `%s` has the name of a built-in distribution", clash[1]), call. = FALSE)
-  }
-  c(dsl_dists, lapply(stats::setNames(names(custom), names(custom)), \(nm) {
-    args <- as.character(custom[[nm]])
+  c(dsl_dists, lapply(stats::setNames(ls(registered), sub("^d_", "", ls(registered))), \(nm) {
+    args <- registered[[nm]]$args
     list(args = args, ir = \(a) {
       missing <- setdiff(args, names(a))
       if (length(missing) > 0L) {
-        stop(sprintf("jaba_model: %s() needs the argument %s", nm, paste(missing, collapse = ", ")), call. = FALSE)
+        stop(sprintf("jaba_model: %s() needs the argument %s", sub("^d_", "", nm), paste(missing, collapse = ", ")), call. = FALSE)
       }
-      as.call(c(list(as.name(paste0("d_", nm))), a[args]))
+      as.call(c(list(as.name(nm)), a[args]))
     })
   }))
 }
@@ -2086,7 +2078,7 @@ dsl_check_cuts <- function(cp, dist, info) {
   # 一個切點（兩個類別）不必遞增；長度不對的在翻譯時檢查
   if (identical(d, "inc") || identical(d, "const")) return(invisible())
   txt <- deparse1(cp)
-  hint <- ". To skip this check, use strict = FALSE in dsl_translate() or cond_model(), or options(jaba.graph.strict = FALSE)"
+  hint <- ". To skip this check, use strict = FALSE in dsl_translate(), or options(jaba.graph.strict = FALSE)"
   why <- if (is.list(d)) d$why else "dec"
   unknown <- if (is.list(d) && !is.null(d$var)) !is.null(info$unknown[[d$var]]) else FALSE
   msg <- if (why == "free" && unknown) {
@@ -2587,7 +2579,7 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
           }
           if (isTRUE(strict) && !isTRUE(s$observed)) {
             stop(sprintf(
-              "jaba_model (strict): observed %s statement for `%s` must use `|> manifest()` (or `observed = TRUE`; or use strict = FALSE in dsl_translate() or cond_model())",
+              "jaba_model (strict): observed %s statement for `%s` must use `|> manifest()` (or `observed = TRUE`; or use strict = FALSE in dsl_translate())",
               if (!is.null(s$mixture)) "mixture()" else "loglik()", paste(s$lhs_vars, collapse = ", ")
             ), call. = FALSE)
           }
@@ -2611,7 +2603,7 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
           part_latent <- anyNA(data[[s$name]]) && !is.null(s$method)
           if (!part_latent) {
             stop(sprintf(
-              "jaba_model (strict): `%s` is in `data`; mark observed statements explicitly with `|> manifest()` (or `observed = TRUE`; or use strict = FALSE in dsl_translate() or cond_model())",
+              "jaba_model (strict): `%s` is in `data`; mark observed statements explicitly with `|> manifest()` (or `observed = TRUE`; or use strict = FALSE in dsl_translate())",
               s$name
             ), call. = FALSE)
           }

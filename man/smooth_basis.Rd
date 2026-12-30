@@ -62,12 +62,12 @@ the weights with or without it.
 In an item response model the item parameters hold the level.
 \item Give one value of \code{x} per unit that the curve belongs to: one age per
 person for a curve on ability, not one per response.
-\item With few data per bend use \code{cond_gibbs()} of the package jaba. This holds
+\item With few data per bend use \code{gibbs()} of jaba.rcpp. This holds
 for small samples of any kind, not only for binary responses. The prior
 and the mode both pull \code{curve_sd} down when the data say little about
 it, and the band is then too narrow. For a wave of 3 periods the 95\%
-band of \code{cond_ecm()} contained the curve 63\% of the time with 30 normal
-responses (\code{cond_gibbs()}: 77\%), and 96\% with 300. In small samples also
+band of \code{ecm()} contained the curve 63\% of the time with 30 normal
+responses (\code{gibbs()}: 77\%), and 96\% with 300. In small samples also
 fit again with a larger starting value of \code{curve_sd} (\code{init}) and
 compare the objective: there can be two maxima.
 }
@@ -116,16 +116,15 @@ u        ~ normal(0, u_sd, dim = N) |> laplace()
 theta    ~ normal(u[person] + curve, 1, dim = O) |> quadrature()
 }\if{html}{\out{</div>}}
 
-\code{cond_ecm()} integrates \code{u} out together with \code{w}. Without \code{laplace()},
-\code{u_sd} goes to 0. With more than about 100 persons \code{cond_gibbs()} is much
+\code{ecm()} integrates \code{u} out together with \code{w}. Without \code{laplace()},
+\code{u_sd} goes to 0. With more than about 100 persons \code{gibbs()} is much
 faster.
 }
 
 \section{Estimates of the SD}{
 
-\code{cond_ecm()} (jaba) and jaba.torch give the mode of \code{curve_sd}, jaba.rtmb
-the mode on the log scale, \code{cond_gibbs()} the posterior mean. In the first
-example these are 0.263, 0.263, 0.304 and a larger mean. The curves agree
+\code{ecm()} and jaba.torch give the mode of \code{curve_sd} (0.263 in the first example),
+\code{gibbs()} the posterior mean, which is larger. The curves agree
 closely; the SDs do not have to.
 }
 
@@ -148,8 +147,8 @@ m1 <- jaba_model({
 })
 dat <- list(y = y, line = sm$line, wiggle = sm$wiggle, K = sm$K)
 \dontrun{
-# needs the package jaba
-fit <- jaba.rcpp::cond_ecm(jaba.rcpp::cond_model(m1, dat))
+# needs the package jaba.rcpp
+fit <- fit(jaba_graph(m1, dat) |> integrate_out(w), jaba.rcpp::ecm())
 cv <- smooth_curve(fit, sm)
 matplot(cv$x, cv[c("curve", "lower", "upper")], type = "l", lty = c(1, 2, 2), col = 1,
   xlab = "age", ylab = "curve")

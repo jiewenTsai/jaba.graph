@@ -7,9 +7,7 @@
 # - alt：替代參數化。名稱是 BUGS 裡可寫的替代名稱，值是 dist_alt(標準名稱, 換算式)；
 #   換算式可以用同一個敘述裡的其他參數（例如 dweib 的 lambda 換成 scale 要用到 shape）
 #
-# 密度本身不在這裡：一律用 vec_dist（盡量是 RTMB 的 d* 函數，見 densities.R）。
-# 使用者用 jaba_register(dist = ) 登記的分配不必列在這裡：沒有這張表的資料時，
-# 位置參數和標準參數都取密度函數 x 之後的引數名稱。
+# 密度不在這裡，在 R/ir_logjoint.R。登記的分配在 R/register.R。
 
 dist_alt <- function(to, expr) list(to = to, expr = expr)
 
@@ -62,23 +60,11 @@ dist_spec <- list(
   dpc_prec = list(pos = c("u", "alpha"), canon = c("u", "alpha"), alt = list())
 )
 
-# 查分配表；表上沒有時，看使用者登記的密度函數（引數名稱就是參數名稱）
+# 查分配表；表上沒有時查登記的分配，引數名稱就是參數名稱
 dist_spec_of <- function(dist) {
-  spec <- dist_spec[[dist]]
-  if (!is.null(spec)) return(spec)
-  reg <- jaba_side(".jaba_reg")
-  fn <- if (!is.null(reg)) reg$dist[[dist]]
-  # 模型語言登記的分配（options(jaba.graph.custom_dists = )）：IR 名稱是 d_<名稱>，引數名稱就是參數名稱
-  custom <- getOption("jaba.graph.custom_dists", list())
-  if (is.null(fn) && startsWith(dist, "d_") && !is.null(custom[[substring(dist, 3)]])) {
-    par_names <- as.character(custom[[substring(dist, 3)]])
-    return(list(pos = par_names, canon = par_names, alt = list()))
-  }
-  if (is.null(fn)) {
-    stop(sprintf("jaba: unknown distribution %s(); add it with jaba_register(dist = )", dist), call. = FALSE)
-  }
-  par_names <- setdiff(names(formals(fn))[-1], "...")
-  list(pos = par_names, canon = par_names, alt = list())
+  args <- registered[[dist]]$args
+  dist_spec[[dist]] %||% if (is.null(args)) stop(sprintf("jaba: unknown distribution %s()", dist), call. = FALSE) else
+    list(pos = args, canon = args, alt = list())
 }
 
 # 一個分配呼叫 → list(dist, args)，args 依標準參數化命名

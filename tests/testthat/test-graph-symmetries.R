@@ -570,11 +570,10 @@ test_that("graph_symmetries() keeps the random numbers of the user, and gives no
   expect_length(graph_symmetries(jaba_graph(m, d)), 1L)
   expect_identical(runif(3), want)
 
-  old <- options(jaba.graph.custom_dists = list(my_normal = c("m", "s")))
-  on.exit(options(old))
+  register_distribution("t_normal", c("m", "s"), log_prob = \(x, m, s) dnorm(x, m, s, log = TRUE))
   m <- jaba_model({
     th ~ normal(0, 1, dim = P); a ~ normal(0, 1, dim = J)
-    y ~ my_normal(a[item] * th[person], 1) |> manifest()
+    y ~ t_normal(a[item] * th[person], 1) |> manifest()
   })
   expect_length(graph_symmetries(jaba_graph(m, d)), 0L)
 })

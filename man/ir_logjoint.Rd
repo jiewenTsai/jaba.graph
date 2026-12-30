@@ -33,11 +33,9 @@ constant is included, also the probability of the truncation interval
 Values censored with \code{censor()} count as the probability of their interval.
 Rows whose observed value is \code{NA} count as 0 when no other row reads that value.
 
-The function covers the distributions of \code{dsl_dists}. It stops, with the
+The function covers the distributions of \code{dsl_dist_table()}. It stops, with the
 name of the row, when a value is missing, when an argument has the wrong
-length or is not a number, and for a distribution or function that it does
-not know (for example one declared in \code{options(jaba.graph.custom_dists = )},
-whose density is known only to the engine).
+length or is not a number, and for a function that it does not know.
 }
 \examples{
 m <- jaba_model({

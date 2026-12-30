@@ -153,12 +153,11 @@ test_that("ir_logjoint() stops for what it cannot evaluate", {
   tab <- ir_logjoint(ir, v, by = "row")
   expect_identical(tab$node, c("b", "s", "y[1]", "y[2]", "y[3]"))
   expect_equal(sum(tab$logdens), ir_logjoint(ir, v))
-  old <- options(jaba.graph.custom_dists = list(mine = "a"))
-  on.exit(options(old))
+  register_distribution("t_mine", "a", log_prob = \(x, a) dnorm(x, a, 2, log = TRUE))
   ir2 <- build(jaba_model({
-    y ~ mine(1, observed = TRUE)
+    y ~ t_mine(1, observed = TRUE)
   }), list(y = 1))
-  expect_error(ir_logjoint(ir2, list()), "d_mine\\(\\) of `y\\[1\\]` is not supported")
+  expect_equal(ir_logjoint(ir2, list()), dnorm(1, 1, 2, log = TRUE))
   # 缺失的反應不計，但有別的敘述讀它時要給值
   ir3 <- build(m, list(x = 1:3, y = c(1, NA, 3)))
   expect_equal(ir_logjoint(ir3, v), dnorm(1, log = TRUE) + log(2) + dnorm(0.5, log = TRUE) + sum(dnorm(c(1, 3), c(1, 3), 0.5, log = TRUE)))

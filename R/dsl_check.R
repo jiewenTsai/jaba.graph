@@ -91,10 +91,9 @@ dsl_fold_env <- function(ctx) {
   list2env(as.list(ctx$env, all.names = TRUE), parent = funs)
 }
 
-# 使用者的函數：options(jaba.graph.custom_funs = )、jaba.rtmb 登記的、或模式所在環境裡的函數（R 內建套件的不算）
+# 使用者的函數：options(jaba.graph.custom_funs = ) 或模式所在環境裡的函數（R 內建套件的不算）
 dsl_user_fun <- function(fn, ctx) {
   f <- getOption("jaba.graph.custom_funs", list())[[fn]]
-  if (is.null(f) && !fn %in% names(ir_builtin_funs)) f <- (jaba_table("fun") %||% list())[[fn]]
   if (is.null(f) && is.environment(ctx$fun_env)) {
     f <- get0(fn, envir = ctx$fun_env, mode = "function")
     if (!is.null(f) && (is.primitive(f) || dsl_base_fun(f))) f <- NULL
@@ -222,7 +221,7 @@ dsl_check_rounding <- function(e, ctx, where, user = NULL) {
   show <- function(f) if (grepl("^%", f)) paste0("`", f, "`") else paste0("`", f, "()`")
   stop(sprintf(paste0("jaba_model: `%s` in `%s` %s the unknown `%s`. The result jumps and is flat between the jumps, ",
     "so an optimizer or quadrature cannot use it. Write a smooth function of `%s`, or a variable with a few values: ",
-    "`z ~ categorical(p) |> enumerate()`. For cond_gibbs() write comparisons, for example (%s > 0) + (%s > 1)"),
+    "`z ~ categorical(p) |> enumerate()`. For gibbs() write comparisons, for example (%s > 0) + (%s > 1)"),
   deparse1(e), where, if (is.null(user)) paste("applies", show(used), "to") else paste("uses", show(used[1]), "on"),
   paste(roots, collapse = "`, `"), roots[1], roots[1], roots[1]), call. = FALSE)
 }
@@ -246,7 +245,7 @@ dsl_check_fix <- function(name, vals, dims, stmt, dist, ctx) {
     if (length(x) %in% c(1L, length(vals))) rep_len(x, length(vals)) else rep(NA_real_, length(vals))
   }
   unit <- dist %in% c("beta", "beta_proportion")
-  pos <- unit || dist %in% c("lognormal", "exponential", "gamma", "inv_gamma", "weibull", "half_normal", "half_flat", "pc_sd", "pc_prec")
+  pos <- unit || dist_is_positive(dist)
   lo <- rep(if (pos) 0 else -Inf, length(vals))
   hi <- rep(if (unit) 1 else Inf, length(vals))
   narrow <- function(a, b) {

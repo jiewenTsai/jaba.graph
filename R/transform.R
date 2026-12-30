@@ -7,16 +7,11 @@
 # 分配的本質支撐域（未截斷前）
 ir_dist_support <- function(dist) {
   if (is.na(dist) || !nzchar(dist)) return(c(-Inf, Inf))
-  pos_open <- c("dgamma", "dexp", "dlnorm", "dinvgamma", "dweib", "dchisq", "dpar", "dhalfflat", "dpc_sd", "dpc_prec")
-  if (dist %in% pos_open) return(c(0, Inf))
+  if (dist %in% ir_positive_dists) return(c(0, Inf))
   if (dist %in% c("dbeta", "dbern", "ddirch")) return(c(0, 1))
   if (dist %in% c("dpois", "dzipois", "dbin", "dnegbin")) return(c(0, Inf))
   if (dist %in% c("dcat", "dcatlogit")) return(c(1, Inf))
-  if (startsWith(dist, "d_")) {
-    sup <- getOption("jaba.graph.custom_dists_support", list())[[substring(dist, 3)]]
-    if (is.numeric(sup) && length(sup) == 2L) return(as.numeric(sup))
-  }
-  c(-Inf, Inf)
+  registered[[dist]]$support %||% c(-Inf, Inf)
 }
 
 # 純量／向量的邊界雙射原語（供 jaba.graph、jaba、jaba.torch 共用）

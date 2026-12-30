@@ -35,12 +35,12 @@
 #'   In an item response model the item parameters hold the level.
 #' * Give one value of `x` per unit that the curve belongs to: one age per
 #'   person for a curve on ability, not one per response.
-#' * With few data per bend use `cond_gibbs()` of the package jaba. This holds
+#' * With few data per bend use `gibbs()` of jaba.rcpp. This holds
 #'   for small samples of any kind, not only for binary responses. The prior
 #'   and the mode both pull `curve_sd` down when the data say little about
 #'   it, and the band is then too narrow. For a wave of 3 periods the 95%
-#'   band of `cond_ecm()` contained the curve 63% of the time with 30 normal
-#'   responses (`cond_gibbs()`: 77%), and 96% with 300. In small samples also
+#'   band of `ecm()` contained the curve 63% of the time with 30 normal
+#'   responses (`gibbs()`: 77%), and 96% with 300. In small samples also
 #'   fit again with a larger starting value of `curve_sd` (`init`) and
 #'   compare the objective: there can be two maxima.
 #'
@@ -82,14 +82,13 @@
 #' theta    ~ normal(u[person] + curve, 1, dim = O) |> quadrature()
 #' ```
 #'
-#' `cond_ecm()` integrates `u` out together with `w`. Without `laplace()`,
-#' `u_sd` goes to 0. With more than about 100 persons `cond_gibbs()` is much
+#' `ecm()` integrates `u` out together with `w`. Without `laplace()`,
+#' `u_sd` goes to 0. With more than about 100 persons `gibbs()` is much
 #' faster.
 #'
 #' @section Estimates of the SD:
-#' `cond_ecm()` (jaba) and jaba.torch give the mode of `curve_sd`, jaba.rtmb
-#' the mode on the log scale, `cond_gibbs()` the posterior mean. In the first
-#' example these are 0.263, 0.263, 0.304 and a larger mean. The curves agree
+#' `ecm()` and jaba.torch give the mode of `curve_sd` (0.263 in the first example),
+#' `gibbs()` the posterior mean, which is larger. The curves agree
 #' closely; the SDs do not have to.
 #'
 #' @param x Numbers, one per unit that the curve belongs to.
@@ -127,8 +126,8 @@
 #' })
 #' dat <- list(y = y, line = sm$line, wiggle = sm$wiggle, K = sm$K)
 #' \dontrun{
-#' # needs the package jaba
-#' fit <- jaba.rcpp::cond_ecm(jaba.rcpp::cond_model(m1, dat))
+#' # needs the package jaba.rcpp
+#' fit <- fit(jaba_graph(m1, dat) |> integrate_out(w), jaba.rcpp::ecm())
 #' cv <- smooth_curve(fit, sm)
 #' matplot(cv$x, cv[c("curve", "lower", "upper")], type = "l", lty = c(1, 2, 2), col = 1,
 #'   xlab = "age", ylab = "curve")
@@ -258,7 +257,7 @@ print.smooth_basis <- function(x, ...) {
 #' estimated as 0, the curve is a straight line and the band ignores that a
 #' bend is possible.
 #'
-#' @param fit A fit from `cond_ecm()` or `cond_gibbs()` (package jaba), a
+#' @param fit A fit from `ecm()` or `gibbs()` (package jaba.rcpp), a
 #'   matrix of draws whose column names are the parameters (`slope`, `w[1]`,
 #'   ...), or a list with `estimate` (a named vector) and `vcov` (its
 #'   covariance matrix, in the same order).

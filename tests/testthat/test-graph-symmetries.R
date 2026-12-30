@@ -606,3 +606,51 @@ test_that("factor signs move with an lkj_corr() correlation", {
   al <- align_draws(g, rbind(one(c(1, 1, 1)), one(c(1, -1, 1))), chains = 2L)
   expect_equal(colMeans(al[21:40, ]), colMeans(al[1:20, ]), tolerance = 0.01)
 })
+
+test_that("what tells the labels, the signs, or the directions apart is seen in the lines", {
+  d <- c(list(N = 12L, J = 4L, K = 2L, al = c(1, 1), am = c(1, 2), m2 = c(-1, 1), y = rep(0:1, 24), x = rep(c(0, 1), 24), zero = c(0, 0), I2 = diag(2)),
+    as.list(expand.grid(person = 1:12, item = 1:4)))
+  n <- function(m) length(graph_symmetries(jaba_graph(m, d)))
+  lca <- function(w, p, y) bquote({
+    w ~ .(w)
+    p ~ .(p)
+    z ~ categorical(w, dim = N) |> enumerate()
+    y ~ .(y)
+  })
+  is_model <- function(e) eval(call("jaba_model", e))
+  same <- list(w = quote(dirichlet(al)), p = quote(normal(0, 1, dim = c(J, K))), y = quote(bernoulli(logit = p[item, z[person]], observed = TRUE)))
+  expect_equal(n(is_model(do.call(lca, same, quote = TRUE))), 1L)
+  # an unequal weight, a prior mean per class, the class as a number, one class by its number
+  expect_equal(n(is_model(do.call(lca, modifyList(same, list(w = quote(dirichlet(am)))), quote = TRUE))), 0L)
+  expect_equal(n(is_model(do.call(lca, modifyList(same, list(y = quote(bernoulli(logit = p[item, z[person]] + z[person] * x, observed = TRUE)))), quote = TRUE))), 0L)
+  expect_equal(n(is_model(do.call(lca, modifyList(same, list(y = quote(bernoulli(logit = p[item, z[person]] + p[item, 1], observed = TRUE)))), quote = TRUE))), 0L)
+
+  cfa <- function(l, y) is_model(bquote({
+    l ~ .(l)
+    f ~ normal(0, 1, dim = N) |> quadrature()
+    y ~ .(y)
+  }))
+  line <- quote(bernoulli(logit = l[item] * f[person], observed = TRUE))
+  expect_equal(n(cfa(quote(normal(0, 1, dim = J)), line)), 1L)
+  expect_equal(n(cfa(quote(normal(0.5, 1, dim = J)), line)), 0L)
+  expect_equal(n(cfa(quote(normal(0, 1, dim = J, lower = 0)), line)), 0L)
+  expect_equal(n(cfa(quote(normal(0, 1, dim = J)), quote(bernoulli(logit = l[item] * f[person] + f[person], observed = TRUE)))), 0L)
+  # an even function of the factor hides its sign, an odd one does not
+  expect_equal(n(cfa(quote(normal(0, 1, dim = J)), quote(bernoulli(logit = l[item] * tanh(f[person]), observed = TRUE)))), 0L)
+
+  efa <- function(l, y) is_model(bquote({
+    l ~ .(l)
+    f ~ multi_normal(zero, cov = I2, dim = N) |> quadrature()
+    y ~ .(y)
+  }))
+  both <- quote(bernoulli(logit = l[item, 1] * f[person, 1] + l[item, 2] * f[person, 2], observed = TRUE))
+  kind <- function(m) vapply(graph_symmetries(jaba_graph(m, d)), `[[`, "", "type")
+  expect_equal(kind(efa(quote(normal(0, 1, dim = c(J, 2))), both)), "procrustes")
+  expect_equal(kind(efa(quote(normal(0, 1, dim = c(J, 2))), quote(bernoulli(logit = l[item, 1] * f[person, 1] + 2 * l[item, 2] * f[person, 2], observed = TRUE)))), "sign")
+  # the random numbers of the user stay as they are
+  set.seed(1)
+  a <- runif(1)
+  set.seed(1)
+  kind(efa(quote(normal(0, 1, dim = c(J, 2))), both))
+  expect_identical(runif(1), a)
+})

@@ -1,13 +1,14 @@
 # Symmetries of a model, and the alignment of draws from several chains.
 #
-# Build: jaba_graph() gives the graph and its log joint density.
-# Rewrite: a transformation of the unknown variables of the graph, proposed from what the statements read:
+# Build: jaba_graph() gives the lines of the model.
+# Rewrite: a transformation of the unknown variables, proposed from what the lines read:
 #   1. "permute"    : the labels of a discrete class, or exchangeable parallel components (MIRT-NC).
 #   2. "procrustes" : an orthogonal rotation of the columns of two matrices (EFA, latent space IRT).
 #   3. "sign"       : the sign of a factor with its loadings, paths and covariances.
-# Evaluate: ir_logjoint() before and after the rewrite. The rewrite is a symmetry if and only if the value is the same.
+# Simplify: the rewritten lines are simplified. The rewrite is a symmetry when they are the lines of the model again
+# (R/graph_invariance.R). No value of an unknown is tried; what does not simplify is not reported.
 #
-# The proposals look at no prior, bound, fix() or ordered(): the evaluation decides about all of them.
+# The proposals look at no prior, bound, fix() or ordered(): the comparison decides about all of them.
 
 # Safely evaluate a constant/data expression against g$data and g$model$env
 sym_eval <- function(e, g) {
@@ -17,12 +18,14 @@ sym_eval <- function(e, g) {
 }
 
 # What the proposals read of every node
-sym_node_meta <- function(g, ir) {
+sym_node_meta <- function(g) {
   removed <- graph_with(g, "integrate_out")
+  inline <- graph_inliner(g)
+  size <- inv_dims(g)
   lapply(g$nodes, function(nd) {
-    dims <- as.integer(ir$vars[[nd$name]]$dims %||% graph_size(g)[[nd$name]]$dim)
+    dims <- as.integer(size[[nd$name]])
     list(name = nd$name, stoch = identical(nd$op, "~"), observed = isTRUE(nd$observed), dist = nd$dist %||% "", dims = dims,
-      n_el = prod(dims), rhs = nd$rhs, args = nd$args, integrated = nd$name %in% removed)
+      n_el = prod(dims), rhs = nd$rhs, line = inline(nd$rhs), inline = inline, args = nd$args, integrated = nd$name %in% removed)
   })
 }
 
@@ -32,101 +35,27 @@ sym_ref <- function(e) {
   if (is.name(e)) as.character(e) else ""
 }
 
-# ---- Evaluate: is a rewrite a symmetry? ----
-
-# Returns function(group, how): is the log joint density the same after sym_move(., group, how[[i]]) at point i?
-# The points lie close to the starting values, so inside the bounds of every row. A value outside (order, bounds) has density 0
-sym_invariant <- function(g, ir) {
-  vars <- ir_unknown_vars(ir)
-  discrete <- vars[vapply(vars, \(v) all(ir_row_dist(ir, ir_latent_rows(ir, v)) %in% ir_discrete_dists), NA)]
-  spaces <- lapply(stats::setNames(nm = setdiff(vars, discrete)), \(v) ir_var_transform(ir, v, ordered = g$cache$translated$ordered[[v]]))
-  free <- \(x, v) value_tr[[spaces[[v]]$kind]]$forward(x, spaces[[v]]$info, v)
-  start <- ir_fill_inits(ir, ordered = g$cache$translated$ordered)$values
-  point <- function() {
-    x <- start
-    for (v in names(spaces)) {
-      u <- free(x[[v]], v)
-      x[[v]] <- value_tr[[spaces[[v]]$kind]]$backward(u + stats::rnorm(length(u), 0, 0.1), x[[v]], spaces[[v]]$info)$x
-    }
-    # classes are drawn from the graph
-    given <- setdiff(names(ir$vars), c(discrete, vapply(Filter(\(d) d$type == "determ", ir$decls), `[[`, "", "target")))
-    if (length(discrete) > 0L) x <- sim_once(ir, sim_plan(ir), x, given, g$model$env %||% baseenv())
-    x[vars]
-  }
-  joint <- function(x) {
-    inside <- all(vapply(names(spaces), \(v) all(is.finite(free(x[[v]], v))), NA))
-    if (inside) ir_logjoint(ir, x) else -Inf
-  }
-  points <- list(point(), point())
-  value <- c(NA_real_, NA_real_)
-  function(group, how) {
-    for (i in seq_along(points)) {
-      x <- points[[i]]
-      row <- matrix(unlist(lapply(x, as.vector)), 1L, dimnames = list(NULL, unlist(lapply(names(x), \(v) {
-        if (length(x[[v]]) == 1L) v else sprintf("%s[%d]", v, seq_along(x[[v]]))
-      }))))
-      moved <- sym_move(row, group, how[[i]])
-      if (identical(moved, row)) return(FALSE)
-      after <- joint(utils::relist(as.vector(moved), x))
-      if (!is.finite(after)) return(FALSE)
-      if (is.na(value[i])) value[i] <<- joint(x)
-      if (!isTRUE(abs(after - value[i]) <= 1e-10 * (1 + abs(value[i])))) return(FALSE)
-    }
-    TRUE
-  }
-}
-
-# Keep what is a symmetry. The rewrites tried generate the whole group: a cycle and a swap, a rotation and a reflection,
-# every factor alone. A density that cannot be evaluated proves nothing, so nothing is kept
-sym_keep <- function(groups, invariant) {
-  ok <- \(group, how) tryCatch(suppressWarnings(invariant(group, how)), error = \(e) FALSE)
+# Keep what is a symmetry. The rewrites tried generate the whole group: a cycle and a swap, every factor alone
+sym_keep <- function(groups, g, lines, unknown) {
+  ok <- \(e) tryCatch(isTRUE(e), error = \(err) FALSE)
   Filter(Negate(is.null), lapply(groups, \(gr) {
     if (gr$type == "sign") {
       M <- length(gr$factors)
-      gr$factors <- gr$factors[vapply(seq_len(M), \(f) ok(gr, rep(list(t(replace(rep(1, M), f, -1))), 2L)), NA)]
+      gr$factors <- gr$factors[vapply(seq_len(M), \(f) ok(inv_sign(g, lines, unknown, gr, t(replace(rep(1, M), f, -1)))), NA)]
       return(if (length(gr$factors) > 0L) gr)
     }
-    how <- if (gr$type == "permute") {
-      list(t(c(seq_len(gr$K)[-1L], 1L)), t(replace(seq_len(gr$K), 1:2, 2:1)))
+    same <- if (gr$type == "permute") {
+      ok(inv_permute(g, lines, unknown, gr, t(c(seq_len(gr$K)[-1L], 1L)))) && ok(inv_permute(g, lines, unknown, gr, t(replace(seq_len(gr$K), 1:2, 2:1))))
     } else {
-      Q <- qr.Q(qr(matrix(stats::rnorm(gr$D^2), gr$D)))
-      list(list(Q), list(Q %*% diag(rep(c(-1, 1), c(1L, gr$D - 1L)))))
+      ok(inv_rotation(g, lines, gr))
     }
-    if (ok(gr, how)) gr
+    if (same) gr
   }))
 }
 
 # ---- Propose: read the statements ----
 
 sym_is_empty <- function(x) missing(x) || is.null(x) || identical(x, quote(expr = ))
-
-# Inline plain deterministic (<-) variable references in an expression
-sym_inline_determ <- function(e, meta, depth = 0L) {
-  if (depth > 8L || sym_is_empty(e)) return(e)
-  if (is.name(e)) {
-    v <- as.character(e)
-    if (v %in% names(meta) && !meta[[v]]$stoch) {
-      return(sym_inline_determ(meta[[v]]$rhs, meta, depth + 1L))
-    }
-    return(e)
-  }
-  if (!is.call(e)) return(e)
-  parts <- as.list(e)
-  if (identical(parts[[1L]], as.name("["))) {
-    for (k in seq_along(parts)[-(1:2)]) {
-      if (!identical(parts[[k]], quote(expr = ))) {
-        parts[[k]] <- sym_inline_determ(parts[[k]], meta, depth + 1L)
-      }
-    }
-    return(as.call(parts))
-  }
-  for (k in seq_along(parts)[-1L]) {
-    if (!identical(parts[[k]], quote(expr = ))) {
-      parts[[k]] <- sym_inline_determ(parts[[k]], meta, depth + 1L)
-    }
-  }
-  as.call(parts)
-}
 
 # Collect all bracket calls v[i1, i2, ...] inside an expression
 sym_collect_brackets <- function(e) {
@@ -151,7 +80,7 @@ sym_collect_brackets <- function(e) {
 
 sym_detect_permute <- function(g, meta, unknown) {
   groups <- list()
-  lines <- c(lapply(meta, `[[`, "rhs"), lapply(Filter(\(m) m$observed, meta), \(m) sym_inline_determ(m$rhs, meta)))
+  lines <- c(lapply(meta, `[[`, "rhs"), lapply(Filter(\(m) m$observed, meta), \(m) m$line))
   brackets <- Filter(\(br) br$var %in% unknown, unlist(lapply(lines, sym_collect_brackets), recursive = FALSE))
   along <- \(v, axis) list(var = v, kind = "axis", axis = as.integer(axis), dims = meta[[v]]$dims)
 
@@ -224,7 +153,7 @@ sym_detect_exchangeable_tuples <- function(meta, unknown) {
     if (op %in% c("*", "+") && length(x) == 3L) chains[[length(chains) + 1L]] <<- sym_flatten_op(x, op)
     for (p in as.list(x)[-1L]) if (!missing(p)) walk(p)
   }
-  for (m in Filter(\(m) m$observed, meta)) walk(sym_inline_determ(m$rhs, meta))
+  for (m in Filter(\(m) m$observed, meta)) walk(m$line)
   for (terms in chains) {
     vars <- lapply(terms, \(t) intersect(all.vars(t), unknown))
     vars <- lapply(vars, setdiff, Reduce(intersect, vars))
@@ -248,7 +177,7 @@ sym_detect_exchangeable_tuples <- function(meta, unknown) {
 # Two continuous matrices with the same number of columns that one observed line reads
 sym_detect_procrustes <- function(meta, unknown) {
   mats <- Filter(\(v) length(meta[[v]]$dims) == 2L && meta[[v]]$dims[2L] >= 2L && !meta[[v]]$dist %in% dsl_discrete, unknown)
-  lines <- lapply(Filter(\(m) m$observed, meta), \(m) all.vars(sym_inline_determ(m$rhs, meta)))
+  lines <- lapply(Filter(\(m) m$observed, meta), \(m) all.vars(m$line))
   groups <- list()
   for (a in mats) for (b in mats[seq_along(mats) > match(a, mats)]) {
     D <- meta[[a]]$dims[2L]
@@ -264,52 +193,21 @@ sym_detect_procrustes <- function(meta, unknown) {
 
 # ---- Propose 3: signs of factors ----
 
-# Expand an algebraic expression into additive terms (distributing * over + and -)
-sym_expand_terms <- function(e) {
+# The terms of an expression after it is multiplied out, each as the list of its factors. A factor is a reference, or `.`
+# for anything else (a power, a function)
+sym_terms <- function(e) {
   if (is.null(e) || sym_is_empty(e)) return(list())
-  if (is.call(e) && identical(e[[1L]], as.name("(")) && length(e) == 2L) {
-    return(sym_expand_terms(e[[2L]]))
-  }
-  if (is.call(e) && is.name(e[[1L]])) {
-    fn <- as.character(e[[1L]])
-    if (fn == "+" && length(e) == 3L) {
-      return(c(sym_expand_terms(e[[2L]]), sym_expand_terms(e[[3L]])))
-    }
-    if (fn == "-" && length(e) == 3L) {
-      return(c(sym_expand_terms(e[[2L]]), lapply(sym_expand_terms(e[[3L]]), function(t) call("-", t))))
-    }
-    if (fn == "-" && length(e) == 2L) {
-      return(lapply(sym_expand_terms(e[[2L]]), function(t) call("-", t)))
-    }
-    if (fn == "*" && length(e) == 3L) {
-      L <- sym_expand_terms(e[[2L]])
-      R <- sym_expand_terms(e[[3L]])
-      if (length(L) > 1L || length(R) > 1L) {
-        out <- list()
-        for (a in L) for (b in R) out[[length(out) + 1L]] <- call("*", a, b)
-        return(out)
-      }
-    }
-  }
-  list(e)
-}
-
-# Flatten a multiplicative term into its multiplicative factors (stripping unary - and parens)
-sym_mul_factors <- function(e) {
-  if (is.null(e) || sym_is_empty(e)) return(list())
-  if (is.call(e) && identical(e[[1L]], as.name("(")) && length(e) == 2L) {
-    return(sym_mul_factors(e[[2L]]))
-  }
-  if (is.call(e) && identical(e[[1L]], as.name("-")) && length(e) == 2L) {
-    return(sym_mul_factors(e[[2L]]))
-  }
-  if (is.call(e) && identical(e[[1L]], as.name("+")) && length(e) == 2L) {
-    return(sym_mul_factors(e[[2L]]))
-  }
-  if (is.call(e) && identical(e[[1L]], as.name("*")) && length(e) == 3L) {
-    return(c(sym_mul_factors(e[[2L]]), sym_mul_factors(e[[3L]])))
-  }
-  list(e)
+  o <- origin_new()
+  ref <- list()
+  p <- tryCatch(inv_poly(o, e, \(r) {
+    i <- origin_symbol(o, deparse1(r), "par")
+    ref[[as.character(i)]] <<- r
+    origin_one(o, i)
+  }), error = \(err) numeric())
+  lapply(names(p), \(k) {
+    q <- origin_parts(o, k)
+    Map(\(i, power) if (power == 1) ref[[as.character(i)]] %||% quote(.) else quote(.), q$i, q$e)
+  })
 }
 
 # Determine which elements of a loading variable `L` correspond to a factor occurrence in a multiplicative term
@@ -370,8 +268,8 @@ sym_detect_unfolding <- function(meta, unknown) {
 sym_detect_sign <- function(g, meta, unknown) {
   # Paths between latent variables: to ~ normal(coef * from + ..., sd)
   paths <- list()
-  for (to in unknown) for (tm in sym_expand_terms(meta[[to]]$args$mu)) {
-    vs <- intersect(unlist(lapply(sym_mul_factors(tm), all.vars)), unknown)
+  for (to in unknown) for (fs in sym_terms(meta[[to]]$args$mu)) {
+    vs <- intersect(unlist(lapply(fs, all.vars)), unknown)
     one <- vapply(meta[vs], \(m) m$n_el == 1L, NA)
     if (length(vs) == 2L && sum(one) == 1L && identical(meta[[vs[!one]]]$dims, meta[[to]]$dims)) {
       paths[[length(paths) + 1L]] <- list(var = vs[one], dims = meta[[vs[one]]]$dims, from = vs[!one], to = to)
@@ -389,10 +287,9 @@ sym_detect_sign <- function(g, meta, unknown) {
   }
   for (om in Filter(\(m) m$observed, meta)) {
     a <- om$args
-    line <- sym_inline_determ(a$mu %||% a$logit %||% a$probit %||% a$eta %||% a$log %||% a$p, meta)
+    line <- om$inline(a$mu %||% a$logit %||% a$probit %||% a$eta %||% a$log %||% a$p)
     same_dim <- list()
-    for (tm in sym_expand_terms(line)) {
-      fs <- sym_mul_factors(tm)
+    for (fs in sym_terms(line)) {
       refs <- vapply(fs, sym_ref, "")
       at <- which(refs %in% unknown)
       if (length(at) != 2L || refs[at[1L]] == refs[at[2L]]) next
@@ -437,8 +334,8 @@ sym_detect_sign <- function(g, meta, unknown) {
 #'
 #' A symmetry is a rewrite of the unknown variables under which the log joint
 #' density of the graph stays the same. `graph_symmetries()` proposes rewrites
-#' from the statements of the graph, evaluates [ir_logjoint()] before and after
-#' each one at two points, and keeps those that change nothing:
+#' from the lines of the model, simplifies the rewritten lines, and keeps the
+#' rewrites that give the lines of the model back:
 #'
 #' * `"permute"`: the labels of a discrete class, and exchangeable parallel
 #'   components (e.g., non-compensatory MIRT).
@@ -447,8 +344,8 @@ sym_detect_sign <- function(g, meta, unknown) {
 #' * `"sign"`: the sign of a factor with its loadings, path coefficients and
 #'   covariances.
 #'
-#' When the density cannot be evaluated, no symmetry is reported. The time is
-#' that of a few evaluations, and grows with the number of rows.
+#' No value of an unknown is tried. A symmetry that the simplification cannot
+#' show is not reported.
 #'
 #' @param g A `jaba_graph` object created by [jaba_graph()].
 #' @return An object of class `jaba_symmetries` (a list of symmetry group descriptors).
@@ -458,22 +355,15 @@ graph_symmetries <- function(g) {
   if (!inherits(g, "jaba_graph")) {
     stop("graph_symmetries: `g` must be a `jaba_graph` object", call. = FALSE)
   }
-  ir <- tryCatch(graph_ir(g), error = \(e) NULL)
-  if (is.null(ir)) return(structure(list(), class = "jaba_symmetries"))
-  meta <- sym_node_meta(g, ir)
+  if (is.null(tryCatch(graph_ir(g), error = \(e) NULL))) return(structure(list(), class = "jaba_symmetries"))
+  meta <- sym_node_meta(g)
   unknown <- names(Filter(\(m) m$stoch && !m$observed, meta))
+  lines <- inv_lines(g)
+  keep <- \(groups) sym_keep(groups, g, lines, unknown)
 
-  # The points are the same in every call, and the random numbers of the user stay as they were
-  seed <- get0(".Random.seed", globalenv(), inherits = FALSE)
-  on.exit(if (is.null(seed)) rm(".Random.seed", envir = globalenv()) else assign(".Random.seed", seed, globalenv()))
-  set.seed(1)
-  delayedAssign("at_points", sym_invariant(g, ir))
-  invariant <- \(group, how) at_points(group, how)
-
-  found <- c(sym_order_groups(g, sym_keep(sym_detect_permute(g, meta, unknown), invariant)),
-    sym_keep(sym_detect_procrustes(meta, unknown), invariant))
+  found <- c(sym_order_groups(g, keep(sym_detect_permute(g, meta, unknown))), keep(sym_detect_procrustes(meta, unknown)))
   covered <- unlist(lapply(found, \(gr) c(gr$anchors, gr$latents, lapply(gr$members, \(m) m$vars %||% m$var))))
-  structure(c(found, sym_keep(sym_detect_sign(g, meta, setdiff(unknown, covered)), invariant)), class = "jaba_symmetries")
+  structure(c(found, keep(sym_detect_sign(g, meta, setdiff(unknown, covered)))), class = "jaba_symmetries")
 }
 
 #' @param x A `jaba_symmetries` object from [graph_symmetries()].

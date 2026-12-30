@@ -38,53 +38,6 @@ spec_ast_to_json <- function(expr) {
   list(kind = "call", fn = op, args = args)
 }
 
-# Inline deterministic (`<-`) nodes into an AST, preserving matrix-vector `%*%` indexing
-spec_make_inliner <- function(g, dims) {
-  nodes <- g$nodes
-  data <- g$data
-  det_nodes <- names(nodes)[vapply(nodes, \(x) x$op == "<-", logical(1))]
-  if (length(det_nodes) == 0L) return(function(e) e)
-
-  det_map <- list()
-  bare_so_far <- list()
-  for (dn in det_nodes) {
-    rhs1 <- gllvam_ast_sub(nodes[[dn]]$rhs, det_map)
-    rhs <- if (length(bare_so_far) > 0L) gllvam_ast_sub(rhs1, bare_so_far) else rhs1
-    d_dim <- dims[[dn]] %||% 1L
-    det_map[[dn]] <- local({
-      r_expr <- rhs
-      d_len <- prod(d_dim)
-      function(ix) {
-        push_ix <- function(e) {
-          if (is.name(e)) {
-            nm <- as.character(e)
-            if (nm %in% names(dims) && !anyNA(dims[[nm]]) && prod(dims[[nm]]) == d_len && d_len > 1L) {
-              return(as.call(c(list(as.name("["), e), ix)))
-            }
-            if (nm %in% names(data) && length(data[[nm]]) == d_len && d_len > 1L) {
-              return(as.call(c(list(as.name("["), e), ix)))
-            }
-            return(e)
-          }
-          if (!is.call(e) || identical(e[[1L]], as.name("["))) return(e)
-          if (identical(e[[1L]], as.name("%*%"))) {
-            return(as.call(c(list(as.name("["), e), ix)))
-          }
-          as.call(lapply(as.list(e), \(a) if (missing(a)) quote(expr = ) else push_ix(a)))
-        }
-        push_ix(r_expr)
-      }
-    })
-    det_map[[paste0(".bare_", dn)]] <- rhs
-    bare_so_far[[dn]] <- rhs
-  }
-
-  function(e) {
-    e1 <- gllvam_ast_sub(e, det_map[det_nodes])
-    gllvam_ast_sub(e1, bare_so_far)
-  }
-}
-
 # Structurally collect all index variable symbols & indexed target symbols from ASTs
 spec_scan_indexing <- function(exprs, data_names) {
   index_cols <- character()
@@ -445,7 +398,7 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
   decl <- g$cache$decl_ir %||% ir_compile_decls(g)
   nodes <- g$nodes
   dims <- gllvam_resolve_shapes(nodes, decl$dims, g$data)
-  inline_fn <- spec_make_inliner(g, dims)
+  inline_fn <- graph_inliner(g, dims)
   empty_map <- structure(list(), names = character(0))
 
   obs_names <- names(view$slot1_outcomes)

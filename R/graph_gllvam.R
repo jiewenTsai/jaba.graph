@@ -1,24 +1,6 @@
 # Declaration-level GLLVAM 5-slot canonical view & 4-flag structural-feature bitset.
 # Operates strictly on g$nodes and ir_compile_decls(g) in O(#decls) time — NEVER calls graph_ir(g).
 
-gllvam_ast_sub <- function(expr, env_map) {
-  if (is.name(expr)) {
-    nm <- as.character(expr)
-    if (nm %in% names(env_map) && !is.function(env_map[[nm]])) return(env_map[[nm]])
-    return(expr)
-  }
-  if (!is.call(expr)) return(expr)
-  if (identical(expr[[1L]], as.name("[")) && is.name(expr[[2L]])) {
-    nm <- as.character(expr[[2L]])
-    if (nm %in% names(env_map) && is.function(env_map[[nm]])) {
-      ix <- as.list(expr)[-(1:2)]
-      ix <- lapply(ix, gllvam_ast_sub, env_map = env_map)
-      return(env_map[[nm]](ix))
-    }
-  }
-  as.call(lapply(as.list(expr), function(a) if (missing(a)) quote(expr = ) else gllvam_ast_sub(a, env_map)))
-}
-
 gllvam_scan_expr_features <- function(expr, unknown_vars) {
   nonsmooth_ops <- c("abs", "max", "min", "pmax", "pmin", "step", "ifelse", "sign")
   flags <- list(nonsmooth = character(), markov = character())
@@ -281,46 +263,8 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
     reasons <- c(reasons, "graph contains cut_from() feedback cut")
   }
 
-  # Step A: Topological inline of deterministic nodes (`<-`)
-  det_nodes <- names(nodes)[vapply(nodes, \(x) x$op == "<-", logical(1))]
-  det_map <- list()
-  bare_so_far <- list()
-  for (dn in det_nodes) {
-    rhs1 <- gllvam_ast_sub(nodes[[dn]]$rhs, det_map)
-    rhs <- if (length(bare_so_far) > 0L) gllvam_ast_sub(rhs1, bare_so_far) else rhs1
-    d_dim <- dims[[dn]] %||% 1L
-    det_map[[dn]] <- local({
-      r_expr <- rhs
-      d_len <- prod(d_dim)
-      function(ix) {
-        push_ix <- function(e) {
-          if (is.name(e)) {
-            nm <- as.character(e)
-            if (nm %in% names(dims) && !anyNA(dims[[nm]]) && prod(dims[[nm]]) == d_len && d_len > 1L) {
-              return(as.call(c(list(as.name("["), e), ix)))
-            }
-            if (nm %in% names(data) && length(data[[nm]]) == d_len && d_len > 1L) {
-              return(as.call(c(list(as.name("["), e), ix)))
-            }
-            return(e)
-          }
-          if (!is.call(e) || identical(e[[1L]], as.name("["))) return(e)
-          if (identical(e[[1L]], as.name("%*%"))) {
-            return(as.call(c(list(as.name("["), e), ix)))
-          }
-          as.call(lapply(as.list(e), \(a) if (missing(a)) quote(expr = ) else push_ix(a)))
-        }
-        push_ix(r_expr)
-      }
-    })
-    det_map[[paste0(".bare_", dn)]] <- rhs
-    bare_so_far[[dn]] <- rhs
-  }
-  inline_all <- function(e) {
-    if (length(det_nodes) == 0L) return(e)
-    e1 <- gllvam_ast_sub(e, det_map[det_nodes])
-    gllvam_ast_sub(e1, bare_so_far)
-  }
+  # Step A: put the `<-` lines into their readers
+  inline_all <- graph_inliner(g, dims)
 
   # Step B: Partition discrete vs continuous integrated latents; standardize continuous normal latents in topo order
   lat_order <- intersect(names(nodes), latents)
@@ -345,8 +289,8 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
     }
     mu_raw <- nd$args$mean %||% nd$args$mu %||% nd$args[[1L]] %||% quote(0)
     sd_raw <- nd$args$sd %||% nd$args$sigma %||% nd$args[[2L]] %||% quote(1)
-    mu_e <- gllvam_ast_sub(gllvam_ast_sub(inline_all(mu_raw), std_map), std_bare)
-    sd_e <- gllvam_ast_sub(gllvam_ast_sub(inline_all(sd_raw), std_map), std_bare)
+    mu_e <- graph_substitute(graph_substitute(inline_all(mu_raw), std_map), std_bare)
+    sd_e <- graph_substitute(graph_substitute(inline_all(sd_raw), std_map), std_bare)
     if (any(all.vars(sd_e) %in% z_syms)) {
       bitset[["has_nonlinear_latent"]] <- TRUE
       reasons <- c(reasons, sprintf("latent `%s` SD depends on another latent `%s`", lv, deparse1(sd_e)))
@@ -398,7 +342,7 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
       reasons <- c(reasons, lk$why)
       next
     }
-    eta_std <- gllvam_ast_sub(gllvam_ast_sub(inline_all(lk$eta), std_map), std_bare)
+    eta_std <- graph_substitute(graph_substitute(inline_all(lk$eta), std_map), std_bare)
     dec <- ir_linear_form(gllvam_open_functions(eta_std, z_syms), z_syms)
     if (is.null(dec$terms)) {
       bitset[["has_nonlinear_latent"]] <- TRUE

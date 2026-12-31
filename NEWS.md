@@ -1,5 +1,9 @@
 # jaba.graph (development version)
 
+- `variational()` follows `cut_from()`: it fits the model without the outcome, then the rest given that answer.
+- `variational()` with a loading that can be negative (`l ~ normal(0, 2)`) could stop at the wrong sign, and say that it converged. **Fit
+  these models again.** It now compares the other sign.
+- `variational()` warns, with the names of the variables, when their posterior is too far from normal for its estimates.
 - `variational()` takes hierarchical priors as they are written in Stan or PyMC: slopes, `student_t()` with an unknown df, `gamma()`,
   `beta()`, `weibull()`, `logistic()`, `multi_normal()` with `lkj_corr()`, `random_walk()`, `ar1()`, `normal(m, s, lower = 0)`, means such
   as `W %*% g`, and priors of priors. `integrate_out()` of such a parameter is no longer needed, and changes nothing. Only a variable

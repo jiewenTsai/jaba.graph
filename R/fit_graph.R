@@ -138,7 +138,8 @@ graph_check_fit <- function(g, method, name = "g") {
   }
   if (method$name == "nuts") graph_check_nuts(g, treated)
   if (maximises || identical(caps$mode, "bayes") || identical(caps$mode, "vi")) graph_check_maximised(g, method, name)
-  if (isTRUE(caps$requires_gllvam)) {
+  # 有 cut_from() 時，方法把它拆成兩個圖，各自再檢查
+  if (isTRUE(caps$requires_gllvam) && !"cut_from" %in% treated) {
     view <- graph_gllvam_view(g)
     graph_gllvam_validate(view, method)
   }

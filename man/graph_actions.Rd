@@ -6,6 +6,7 @@
 \alias{profile_out}
 \alias{condition_out}
 \alias{cut_from}
+\alias{undo}
 \title{Decide how each unknown is treated}
 \usage{
 integrate_out(g, ...)
@@ -15,6 +16,8 @@ profile_out(g, ...)
 condition_out(g, v)
 
 cut_from(g, v, y)
+
+undo(g, ...)
 }
 \arguments{
 \item{g}{A graph from \code{\link[=jaba_graph]{jaba_graph()}}.}
@@ -39,6 +42,8 @@ The graph keeps the actions in the order you wrote them, and \code{print()} show
 \item \code{condition_out()} conditions on the sufficient statistic of the variable (conditional maximum likelihood).
 \item \code{cut_from()} draws a variable without the information of one outcome. Only a Gibbs sampler can do this, and its result
 is not the posterior of the model.
+\item \code{undo()} takes back what an action, or \verb{|> latent()} in the model, says about the variables: they are plain unknowns again.
+For example, \code{undo(g, theta)} before a sampler that is to draw \code{theta}.
 }
 }
 \examples{

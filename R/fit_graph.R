@@ -162,9 +162,12 @@ graph_check_nuts <- function(g, treated) {
   out <- names(treated)[treated == "integrate_out"]
   summed <- out[discrete[out]]
   sum_out <- \(v) graph_code(if (length(v) > 0L) list(list(do = "integrate_out", vars = v)))
-  bad <- out[!discrete[out]]
+  # |> latent() 只說它是潛在變數，nuts() 直接抽。寫了 integrate_out() 才停
+  asked <- unlist(lapply(Filter(\(a) a$do == "integrate_out", g$actions), `[[`, "vars"))
+  bad <- asked[!discrete[asked]]
   if (length(bad) > 0L) {
-    graph_stop(sprintf("nuts() must also draw `%s`, but the graph has it integrated out.", bad[1L]), sprintf("fit(%s, nuts())", sum_out(summed)))
+    graph_stop(sprintf("nuts() must also draw `%s`, but the graph has it integrated out.", bad[1L]), sprintf("fit(%s, nuts())", sum_out(summed)),
+      sprintf("Or take it back: fit(undo(g, %s), nuts())", bad[1L]))
   }
   left <- Filter(\(v) discrete[[v]] && !v %in% out, graph_unknown(g))
   if (length(left) > 0L) {
@@ -203,8 +206,7 @@ graph_check_maximised <- function(g, method, name) {
   removed <- names(treated)[treated %in% c("integrate_out", "condition_out")]
   profiled <- names(treated)[treated == "profile_out"]
   self <- sprintf("%s(%s)", method$name, if (identical(method$objective, "ml")) "objective = \"ml\"" else "")
-  # variational() 取一個點的時候，階層先驗的參數要積掉就用它的預設
-  if (isTRUE(method_caps(method)$prior_argument)) self <- sprintf("%s()", method$name)
+  if (isTRUE(method_caps(method)$prior_argument)) self <- objective_code(method, method$objective)
   # 從還沒取最大的圖寫起，加上要積掉的
   first <- Filter(\(a) a$do != "profile_out", g$actions)
   with_int <- \(v) graph_code(c(first, list(list(do = "integrate_out", vars = v))))

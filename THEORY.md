@@ -3,6 +3,20 @@
 A model has latent variables of the units (theta), shared parameters (u) and hyperparameters (h).
 All engines read the same graph and solve the same problem. They differ in where they look for the answer.
 
+## 0. The aim
+
+**Turn a Bayesian posterior into an optimisation problem.** The user writes the likelihood and the priors. The posterior is the
+distribution, of all there are, with the smallest *expected loss of the data + distance from the prior*; so finding it, or the nearest
+one in a smaller set, is a task for automatic differentiation and optimisation. The other results below follow from this one:
+
+| Result | Section | Where it is in pyjaba |
+|---|---|---|
+| the posterior is the answer to an optimisation problem | 1 | `variational.py`: which set to search, for each layer |
+| an integral is the smallest value of an inner problem | 2 | `marginal.py`: `Marginal`; the fast form `rows.py`, `core.py` |
+| the outer gradient holds the inner answer (envelope theorem) | 2 | `eval_neg_log_post()`, `NormalUnits.value_grad()` |
+| natural gradient steps | 5 | `NormalUnits` for a unit, `settle()` for every other layer |
+| the exact curvature of what was integrated (Louis' identity) | 2 | `marginal.py`: `Units`; `core.py`: `louis()` |
+
 ## 1. A posterior is the answer to an optimisation problem
 
 Bayes' rule can be written as a minimisation over distributions (Csiszar, 1975; Donsker & Varadhan, 1975; Zellner, 1988):
@@ -42,12 +56,19 @@ the E step of EM). A restricted inner search stops above this smallest value; th
 That the best approximation of u is never worse with the exact q(theta | u) than with another one is Corollary 1 of Loaiza-Maya
 et al. (2022), who use it with draws of theta.
 
+The curvature of the outer problem is exact too. By Louis' identity it is the expected curvature of the loss with theta known, minus the
+covariance of its slope, both over p(theta | y_i, u, h): the second part is what is lost by not knowing theta. It sets the steps of
+section 5 and the standard errors.
+
 ## 3. Each method as a choice for each layer
 
 | Method | theta | u | h |
 |---|---|---|---|
 | marginal maximum likelihood, `variational(parameters = "point", prior = FALSE)`, `ecm()` | all distributions, by quadrature | one point | one point, with u |
+| posterior mode, `variational(parameters = "point")`, `ecm()` | all distributions, by quadrature | one point | one point, with u |
+| the two above with random effects | all distributions, by quadrature | random effects normal, the others one point | one point |
 | `variational()` | all distributions, by quadrature | normal | all distributions, on a grid or by importance sampling |
+| `variational(theta = "normal", parameters = "normal")` | weighted points of a normal | normal | all distributions, on a grid or by importance sampling |
 | Loaiza-Maya et al. (2022; not in jaba) | all distributions, by drawing | normal or copula | with u |
 | `variational(theta = "normal", K = 1)` | normal for each unit | one point | one point, with u |
 | GVEM (Cho et al., 2021; not in jaba) | normal for each unit, and a looser bound | one point | one point |
@@ -97,8 +118,16 @@ One rule, with three things that can be made simpler (Khan & Rue, 2023, Table 1)
 | gradient descent | at the centre | fixed | all, or minibatches |
 
 jaba starts from the first row and goes down only for size. `variational(theta = "normal", K = 1)` takes full natural gradient steps for each
-unit, `variational()` takes them for u (sections 6 and 7), and Adam is for minibatches and neural networks. L-BFGS, which searches over u at
-one point, is not in their table; it builds S from past gradients.
+unit, `variational()` takes them for u (sections 6 and 7), and Adam is for minibatches and neural networks. A layer at one point is
+searched with L-BFGS in the coordinates of its curvature, which is renewed every few steps: a natural gradient step first, corrected by
+the gradients that follow.
+
+**One kind of part.** Each layer offers its smallest value for given outer values, with the gradient and the curvature there, and one
+routine (`settle()`) finds the point of any layer. For a loss f of N(m, S) with its entropy, whatever its form, the rule above is
+
+    S^-1 <- S^-1 + 2 df/dS            m <- m - S df/dm
+
+and automatic differentiation gives both, so an objective of your own needs no derivation (`plugin.py` of pyjaba).
 
 ## 6. Checked, not only claimed (2026-12-30)
 
@@ -133,7 +162,8 @@ one point, is not in their table; it builds S from past gradients.
 - **The mode is kept** when the variational bound is not higher at the mean, the mean steps do not get shorter, or the curvature
   there is not positive (`mean_corrected = FALSE` in the diagnostics). In 150 simulated 3PL data sets this was always so, and
   without the test of the bound 3 of them gave useless slopes.
-- With an unknown prior scale the joint density of (u, scale) has no mode. `variational()` integrates the scale; `variational(theta = "normal")` stops.
+- With an unknown prior scale the joint density of (u, scale) has no mode. So the variables with that prior always keep a distribution,
+  also when all other parameters are one point.
 
 ## 8. In the graph
 
@@ -148,8 +178,9 @@ the likelihood is a table of nodes by such cells, and a unit adds up its cells w
 of its own around its mode. The expressions and the index columns decide; the cost decides between the two when both are right.
 Shared nodes cover the whole range of theta, so they are also right when a posterior has two modes.
 
-A new likelihood or prior needs a new term, not a new algorithm. What the graph does not have yet: a per-node request for "point" or
-"normal" (today the engine decides), and one shared E step (jaba.rcpp and pyjaba each have their own).
+A new likelihood or prior needs a new term, not a new algorithm. "point" or "normal" can be asked for each parameter
+(`variational(parameters = c(b = "normal"))`). There is no shared E step on purpose: jaba.rcpp and pyjaba each have their own, so that
+jaba.rcpp needs no Python, and tests compare the answers.
 
 ## References
 

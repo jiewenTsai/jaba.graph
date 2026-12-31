@@ -10,6 +10,8 @@
 #' * `condition_out()` conditions on the sufficient statistic of the variable (conditional maximum likelihood).
 #' * `cut_from()` draws a variable without the information of one outcome. Only a Gibbs sampler can do this, and its result
 #'   is not the posterior of the model.
+#' * `undo()` takes back what an action, or `|> latent()` in the model, says about the variables: they are plain unknowns again.
+#'   For example, `undo(g, theta)` before a sampler that is to draw `theta`.
 #'
 #' @param g A graph from [jaba_graph()].
 #' @param ... Names of variables, without quotes.
@@ -43,6 +45,22 @@ condition_out <- function(g, v) graph_act(g, "condition_out", graph_names(substi
 #' @export
 cut_from <- function(g, v, y) graph_act(g, "cut_from", graph_names(substitute(list(v))), from = graph_names(substitute(list(y))))
 
+#' @rdname graph_actions
+#' @export
+undo <- function(g, ...) {
+  vars <- graph_names(substitute(list(...)))
+  if (!inherits(g, "jaba_graph")) stop("undo(): the first argument must be a graph from jaba_graph()", call. = FALSE)
+  none <- setdiff(vars, names(graph_treated(g)))
+  if (length(none) > 0L) {
+    done <- names(graph_treated(g))
+    stop(sprintf("undo(): nothing was done with `%s`%s", none[1L], if (length(done) > 0L) paste0("; there is ", paste(done, collapse = ", ")) else ""), call. = FALSE)
+  }
+  for (v in vars) g$nodes[[v]]$mark <- NULL
+  g$model$inference[vars] <- NULL
+  g$actions <- Filter(\(a) length(a$vars) > 0L, lapply(g$actions, \(a) utils::modifyList(a, list(vars = setdiff(a$vars, vars)))))
+  graph_fresh(g)
+}
+
 graph_verbs <- c(integrate_out = "integrated out", profile_out = "maximised", condition_out = "conditioned out", cut_from = "drawn without")
 
 graph_names <- function(call) {
@@ -70,9 +88,7 @@ graph_act <- function(g, do, vars, from = NULL) {
     graph_stop("profile_out() must be the last action.", graph_code(c(before, list(action), last)))
   }
   g$actions <- c(g$actions, list(action))
-  # 大小、盤和分組不受動作影響，留著。IR 要重新翻譯
-  keep <- intersect(c("size", "plates", "factors", "data", grep("^groups ", names(g$cache), value = TRUE)), names(g$cache))
-  g$cache <- list2env(mget(keep, envir = g$cache), parent = emptyenv())
+  g <- graph_fresh(g)
   if (do == "condition_out") {
     origin <- graph_origin_free_of(g, vars)
     say <- \(v) paste0("`", v, "`", collapse = " and ")
@@ -84,6 +100,13 @@ graph_act <- function(g, do, vars, from = NULL) {
       warning(sprintf("Origin not checked: the line for %s cannot be read, so condition_out(%s) may leave an origin free.", say(graph_line_name(g, origin$line$node)), vars), call. = FALSE)
     }
   }
+  g
+}
+
+# 大小、盤和分組不受動作影響，留著。IR 要重新翻譯
+graph_fresh <- function(g) {
+  keep <- intersect(c("size", "plates", "factors", "data", grep("^groups ", names(g$cache), value = TRUE)), names(g$cache))
+  g$cache <- list2env(mget(keep, envir = g$cache), parent = emptyenv())
   g
 }
 

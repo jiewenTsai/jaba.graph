@@ -811,6 +811,10 @@ dsl_match <- function(rhs) {
   if (length(pos) > length(free)) stop(sprintf("jaba_model: too many arguments in %s()", dist), call. = FALSE)
   nm[pos] <- free[seq_along(pos)]
   names(args) <- nm
+  if (dist %in% dsl_needs_all && !all(spec$args %in% nm)) {
+    stop(sprintf("jaba_model: %s() needs %s; write %s(%s)", dist, paste(setdiff(spec$args, nm), collapse = " and "), dist,
+      paste(spec$args, collapse = ", ")), call. = FALSE)
+  }
   list(dist = dist, args = args, dim = dim, lower = lower, upper = upper, observed = observed)
 }
 
@@ -827,6 +831,10 @@ dsl_dist_table <- function() {
     })
   }))
 }
+
+# 每個引數都要寫的分配。少寫一個時，後面的步驟會把別的引數當成它
+dsl_needs_all <- c("normal", "lognormal", "half_normal", "student_t", "exponential", "gamma", "inv_gamma", "beta", "uniform",
+  "double_exponential", "asymmetric_laplace", "weibull", "logistic", "beta_proportion")
 
 # lower =、upper = 可用的分配：翻成截斷 T(分配, lower, upper)
 dsl_truncatable <- c("normal", "lognormal", "student_t", "exponential", "gamma", "beta")

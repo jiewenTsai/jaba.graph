@@ -19,6 +19,68 @@ gllvam_scan_expr_features <- function(expr, unknown_vars) {
   flags
 }
 
+# 文字和 factor 的索引欄換成圖編好的號碼（座標的順序）。自己重編會照字母排，人和題目就對錯了
+gllvam_coded <- function(g) {
+  used <- unique(unlist(lapply(g$nodes, \(x) all.vars(x$rhs))))
+  words <- names(g$data)[vapply(g$data, \(v) is.character(v) || is.factor(v), NA)]
+  words <- intersect(words, used)
+  if (length(words) > 0L) g$data[words] <- graph_data(g)[words]
+  g
+}
+
+# 交給 jaba.torch 之前的關卡：敘述裡的每一部分都要有對應的地方，沒有的就停，不能略過
+gllvam_check_statements <- function(g, allow_3pl, disc_lats, inline_fn) {
+  refuse <- function(v, what) {
+    graph_stop(sprintf("jaba.torch does not take %s of `%s`.", what, v), more = "Fit the model with another method: ecm(), gibbs() or nuts().")
+  }
+  inside <- function(e, part) identical(e, part) || is.call(e) && any(vapply(as.list(e)[-1L], \(p) !identical(p, quote(expr = )) && inside(p, part), NA))
+  latents <- names(graph_treated(g))
+  for (x in g$nodes) {
+    if (x$op != "~") next
+    takes <- if (x$observed || x$name %in% latents) character() else c("ordered", "fix")
+    e <- x$rhs
+    while (is.call(e) && is.name(e[[1L]]) && as.character(e[[1L]]) %in% c("fix", "tie", "ordered", "cut", "censor")) {
+      fn <- as.character(e[[1L]])
+      if (!fn %in% takes && !(fn == "fix" && !x$observed)) refuse(x$name, sprintf("the %s()", fn))
+      e <- e[[2L]]
+    }
+    if (is.call(e) && !identical(x$dist, "uniform")) {
+      bound <- intersect(c("lower", "upper"), names(e))
+      if (length(bound) > 0L) refuse(x$name, sprintf("the `%s =`", bound[1L]))
+    }
+    if (!x$observed) next
+    lk <- gllvam_extract_outcome_link(x, allow_3pl = allow_3pl, disc_lats = disc_lats, inline_fn = inline_fn)
+    if (!isTRUE(lk$ok)) next
+    parts <- Filter(Negate(is.null), c(list(lk$eta), unname(lk$extra)))
+    for (a in names(x$args)) {
+      if (!any(vapply(parts, \(p) inside(x$args[[a]], p), NA))) refuse(x$name, sprintf("the argument `%s =` in %s()", a, x$dist))
+    }
+    gllvam_check_answers(g$data[[x$name]], x$name, x$dist, tryCatch(eval(x$args$n, g$data), error = \(e) NULL))
+  }
+}
+
+# 作答要在分配的範圍裡。超出範圍的作答照樣算得出數字，而且會收斂
+gllvam_check_answers <- function(y, v, dist, size = NULL) {
+  y <- y[!is.na(y)]
+  if (!is.numeric(y) && !is.logical(y) || length(y) == 0L) return()
+  y <- as.numeric(y)
+  whole <- all(y == round(y))
+  want <- if (dist %in% c("bernoulli", "bernoulli_3pl")) {
+    if (!all(y %in% 0:1)) "0 and 1"
+  } else if (dist %in% c("poisson", "negative_binomial", "binomial")) {
+    if (!whole || any(y < 0)) "whole numbers from 0" else if (dist == "binomial" && !is.null(size) && any(y > max(size))) "whole numbers from 0 to n"
+  } else if (dist %in% c("ordered_logistic", "ordered_probit", "partial_credit", "categorical")) {
+    if (!whole || any(y < 1)) "whole numbers from 1"
+  } else if (dist == "lognormal") {
+    if (any(y <= 0)) "numbers above 0"
+  }
+  if (is.null(want)) return()
+  graded <- dist == "bernoulli" && whole && all(y >= 0)
+  graph_stop(sprintf("`%s` has values from %g to %g, but %s() takes %s.", v, min(y), max(y), dist, want), more = c(
+    if (graded) "Graded answers: use ordered_logistic() or partial_credit().",
+    if (graded) "A column that is no item, such as an id, or a table with one row per answer? See ?jaba_data."))
+}
+
 gllvam_extract_outcome_link <- function(node, allow_3pl = TRUE, disc_lats = character(), inline_fn = identity) {
   dist <- node$dist %||% ""
   args <- node$args %||% list()
@@ -215,6 +277,7 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
   act_key <- paste(vapply(g$actions, \(a) paste(a$do, paste(a$vars, collapse = ","), a$from %||% "", sep = ":"), ""), collapse = "|")
   cached <- g$cache[[cache_key]]
   if (!is.null(cached) && identical(cached$act_key, act_key)) return(cached$view)
+  g <- gllvam_coded(g)
 
   decl <- g$cache$decl_ir %||% ir_compile_decls(g)
   nodes <- g$nodes

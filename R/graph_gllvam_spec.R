@@ -268,6 +268,7 @@ spec_canonical_prior_args <- function(dist, raw_args, inline_fn) {
 #' @return A list with `spec`, `view`, and (when `out_dir` is provided) `spec_path` and `bin_path`.
 #' @export
 graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
+  g <- gllvam_coded(g)
   view <- graph_gllvam_view(g, allow_3pl = allow_3pl)
   graph_gllvam_validate(view)
 
@@ -276,6 +277,8 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
   dims <- gllvam_resolve_shapes(nodes, decl$dims, g$data)
   inline_fn <- graph_inliner(g, dims)
   empty_map <- structure(list(), names = character(0))
+
+  gllvam_check_statements(g, allow_3pl, view$slot3_latent$layer1_disc$vars, inline_fn)
 
   obs_names <- names(view$slot1_outcomes)
   if (length(obs_names) == 0L) stop("graph_gllvam_spec: graph has no observed outcome nodes", call. = FALSE)

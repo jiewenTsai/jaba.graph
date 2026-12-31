@@ -152,6 +152,15 @@ graph_check_fit <- function(g, method, name = "g") {
 graph_check_predictions <- function(g) {
   read <- unique(unlist(lapply(g$nodes, \(x) graph_kids(g, x))))
   for (x in g$nodes) if (x$op == "~" && !x$observed && !x$name %in% names(g$data) && !x$name %in% read) {
+    # 先看是不是別的敘述打錯字，讀了一個不存在的名字
+    known <- c(unlist(lapply(g$nodes, `[[`, "vars")), names(g$data))
+    for (z in g$nodes) {
+      lost <- setdiff(all.vars(z$rhs), known)
+      lost <- lost[utils::adist(lost, x$name)[, 1L] <= max(1L, nchar(x$name) %/% 3L)]
+      if (length(lost) > 0L) {
+        graph_stop(sprintf("`%s` reads `%s`, which is not in the model or the data.", z$name, lost[1L]), more = sprintf("Did you mean `%s`?", x$name))
+      }
+    }
     graph_stop(sprintf("`%s` is a prediction: it is not observed and no data read it.", x$name), more = "Take it out of the model. After the fit, use predict() or simulate().")
   }
 }

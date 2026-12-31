@@ -1,0 +1,65 @@
+# 交給 jaba.torch 的每一部分都要有對應的地方，沒有的要停，不能略過
+
+gate_data <- function() list(y = rep(c(0, 1, 1), 8), person = rep(1:6, 4), item = rep(1:4, each = 6), N = 6, J = 4, grp = c(1, 1, 2, 2))
+
+test_that("a part of a statement that jaba.torch does not have stops the export", {
+  d <- gate_data()
+  send <- function(m, data = d) graph_gllvam_spec(jaba_graph(m, data))
+  expect_error(send(jaba_model({
+    b ~ normal(0, 2, dim = J) |> tie(grp)
+    theta ~ normal(0, 1, dim = N) |> latent()
+    y ~ bernoulli(logit = theta[person] - b[item]) |> manifest()
+  })), "does not take the tie() of `b`", fixed = TRUE)
+  expect_error(send(jaba_model({
+    b ~ normal(0, 2, dim = J)
+    theta ~ normal(0, 1, dim = N) |> latent()
+    y ~ normal(theta[person] - b[item], 1, lower = 0) |> manifest()
+  })), "does not take the `lower =` of `y`", fixed = TRUE)
+  expect_error(send(jaba_model({
+    b ~ normal(0, 2, dim = J)
+    phi ~ half_normal(2)
+    theta ~ normal(0, 1, dim = N) |> latent()
+    y ~ negative_binomial(exp(theta[person] - b[item]), phi) |> manifest()
+  })), "does not take the argument `phi =`", fixed = TRUE)
+})
+
+test_that("answers outside the range of their distribution stop", {
+  m <- jaba_model({
+    b ~ normal(0, 2, dim = J)
+    theta ~ normal(0, 1, dim = N) |> latent()
+    y ~ bernoulli(logit = theta[person] - b[item]) |> manifest()
+  })
+  d <- gate_data()
+  d$y <- rep(1:6, 4)
+  expect_error(graph_gllvam_spec(jaba_graph(m, d)), "values from 1 to 6, but bernoulli() takes 0 and 1", fixed = TRUE)
+})
+
+test_that("labels keep the order of the coordinates", {
+  d <- gate_data()
+  id <- c("33", "205", "7", "110", "4", "62")
+  d$pid <- id[d$person]
+  d$person <- NULL
+  m <- jaba_model({
+    b ~ normal(0, 2, dim = J)
+    theta ~ normal(0, 1, dim = "pid") |> latent()
+    y ~ bernoulli(logit = theta[pid] - b[item]) |> manifest()
+  })
+  dir <- tempfile()
+  graph_gllvam_spec(jaba_graph(m, d, coords = list(pid = id)), out_dir = dir)
+  at <- jsonlite::read_json(file.path(dir, "spec.json"))$data_manifest$pid
+  bytes <- readBin(file.path(dir, "data.bin"), "raw", at$offset + at$nbytes)
+  expect_identical(readBin(utils::tail(bytes, at$nbytes), "integer", 24L, size = 4L), rep(1:6, 4))
+})
+
+test_that("a missing argument and a misspelt name are named", {
+  expect_error(jaba_graph(jaba_model({
+    theta ~ normal(sigma = 2, dim = N) |> latent()
+    y ~ bernoulli(logit = theta[person]) |> manifest()
+  }), gate_data()), "normal() needs mu", fixed = TRUE)
+  g <- jaba_graph(jaba_model({
+    bb ~ normal(0, 2, dim = J)
+    theta ~ normal(0, 1, dim = N) |> latent()
+    y ~ bernoulli(logit = theta[person] - b[item]) |> manifest()
+  }), gate_data())
+  expect_error(graph_ir(g), "`y` reads `b`, which is not in the model or the data.\n  Did you mean `bb`?", fixed = TRUE)
+})

@@ -1,5 +1,11 @@
 # jaba.graph (development version)
 
+- `variational()` gave wrong numbers without a message in five cases, and now is right or stops. **Fit these models again.** (1) People or
+  items with text labels and `coords`: the labels were numbered in alphabetical order. (2) `tie()`, `censor()`, `lower =` or `upper =`, and
+  an argument such as `scale =` or `phi =`, that jaba.torch does not have: they were left out. (3) Answers outside the range of their
+  distribution, such as 1 to 6 with `bernoulli()`. (4) `normal(sigma = 2)` without `mu`: 2 became the mean too.
+- A misspelt name in a model is named, with the likely right one.
+- `plot(fit, "trace")` and `plot(fit, "coef")` work again.
 - `plot()` of a `jaba_graph()` draws the statements that `print()` shows: small nodes with the formula beside them, a filled circle for a
   latent variable, an open circle for a parameter, a square for data, a dashed box for what is computed. `plot()` of a fit adds what the
   method did with each variable (integrated on nodes, drawn, one point, units merged). Engines give this with `fit_layers()`.

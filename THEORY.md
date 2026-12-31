@@ -87,7 +87,7 @@ section 5 and the standard errors.
 
 | Replace KL between | Keeps the target? | Examples |
 |---|---|---|
-| q and the *posterior* | yes: a better or other approximation of the same posterior | importance-weighted bounds (IWAE, IW-GVEM, `K > 1`), Renyi bounds |
+| q and the *posterior* | yes: a better or other approximation of the same posterior | Renyi bounds; importance-weighted bounds (IWAE, IW-GVEM, `K > 1`), which are KL on a larger space (Domke & Sheldon, 2018) |
 | q and the *prior* | no: another posterior, with other uncertainty | generalized variational inference (Knoblauch et al., 2019) |
 
 - `K > 1` is of the first kind. Its bound rises to the marginal likelihood as K grows, so it repairs the gap of a normal
@@ -95,14 +95,15 @@ section 5 and the standard errors.
 - The second kind, and a loss other than the log-likelihood, are what *generalized* means. jaba uses neither. The framework is their
   special case with the log-likelihood and KL, that is, standard variational inference with a family chosen for each layer.
 - With a divergence other than KL for theta, the inner problem has no integral but can still be solved: for an alpha divergence it is
-  one number for each unit, and the envelope gradient still holds.
+  one number for each unit, and the envelope gradient still holds. But then solving layer by layer is no longer the same as solving
+  everything at once: only KL has a chain rule that splits a joint distance into those of the layers (Lacker, 2018).
 
 ## 5. The normal family: the Bayesian learning rule (BLR)
 
 For the collapsed loss `l(u)`, prior included, and `q(u) = N(m, S^-1)`, natural gradient steps on this problem are
 (Khan & Rue, 2023, eq. 12)
 
-    m <- m - r S^-1 E_q[grad l(u)]            S <- (1 - r) S + r E_q[hess l(u)]
+    S <- (1 - r) S + r E_q[hess l(u)]         m <- m - r S^-1 E_q[grad l(u)]        with the new S
 
 At a fixed point the expected gradient is zero and the precision is the expected curvature. Replacing an expectation by the
 value at `m` is the *delta method*. With both replaced, the rule is Newton's method and its fixed point is the Laplace
@@ -118,9 +119,10 @@ One rule, with three things that can be made simpler (Khan & Rue, 2023, Table 1)
 | gradient descent | at the centre | fixed | all, or minibatches |
 
 jaba starts from the first row and goes down only for size. `variational(theta = "normal", K = 1)` takes full natural gradient steps for each
-unit, `variational()` takes them for u (sections 6 and 7), and Adam is for minibatches and neural networks. A layer at one point is
-searched with L-BFGS in the coordinates of its curvature, which is renewed every few steps: a natural gradient step first, corrected by
-the gradients that follow.
+unit. `variational()` is simpler for u: from the mode, two steps for the centre with the curvature held, and then the curvature at
+the new centre (section 7). So its normal is close to, but not, the best one in KL. Adam is for minibatches and neural networks. A layer at one point is
+searched with L-BFGS in the coordinates of its curvature, which is renewed every few steps: the first direction is that of
+Newton's method, corrected by the gradients that follow.
 
 **One kind of part.** Each layer offers its smallest value for given outer values, with the gradient and the curvature there, and one
 routine (`settle()`) finds the point of any layer. For a loss f of N(m, S) with its entropy, whatever its form, the rule above is
@@ -162,7 +164,8 @@ and automatic differentiation gives both, so an objective of your own needs no d
 - **The mode is kept** when the variational bound is not higher at the mean, the mean steps do not get shorter, or the curvature
   there is not positive (`mean_corrected = FALSE` in the diagnostics). In 150 simulated 3PL data sets this was always so, and
   without the test of the bound 3 of them gave useless slopes.
-- With an unknown prior scale the joint density of (u, scale) has no mode. So the variables with that prior always keep a distribution,
+- With an unknown prior scale the joint density of (u, scale) has no mode, unless the prior of the scale falls to 0 fast enough near 0
+  (a lognormal does, a half-normal does not). So the variables with that prior always keep a distribution,
   also when all other parameters are one point.
 
 ## 8. In the graph

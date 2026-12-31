@@ -1,5 +1,6 @@
 # jaba.graph (development version)
 
+- All methods give the parameters the same names, `k[2,3]` or `k[item02,3]`, in the order of the model (`graph_name_elements()`).
 - `variational()` gave wrong numbers without a message in five cases, and now is right or stops. **Fit these models again.** (1) People or
   items with text labels and `coords`: the labels were numbered in alphabetical order. (2) `tie()`, `censor()`, `lower =` or `upper =`, and
   an argument such as `scale =` or `phi =`, that jaba.torch does not have: they were left out. (3) Answers outside the range of their

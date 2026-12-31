@@ -28,6 +28,41 @@ method_of <- function(f) attr(f, "jaba_method")
 method_caps <- function(m) m$capabilities %||% graph_legacy_capabilities(m$name)
 fit_maximises <- function(f) identical(method_caps(method_of(f))$mode, "point")
 
+#' One set of names for the parameters, for the packages of the engines
+#'
+#' All methods name an element `b[2]` or `k[2,3]`, with the labels of the data where there are any (`b[item02]`), and list the
+#' variables in the order of the model.
+#'
+#' @param g A `jaba_graph`.
+#' @param names Names of an engine with numbers, `k[2,3]`.
+#' @return A data frame with one row for each name, in the order of the model: `at`, its place in `names`, and `name`.
+#' @keywords internal
+#' @export
+graph_name_elements <- function(g, names) {
+  var <- sub("\\[.*$", "", names)
+  vars <- unlist(lapply(g$nodes, `[[`, "vars"), use.names = FALSE)
+  at <- order(match(var, vars), seq_along(names))
+  out <- gsub(", ", ",", names, fixed = TRUE)
+  words <- any(vapply(g$data, \(v) is.character(v) || is.factor(v), NA))
+  labels <- if (words || !is.null(g$coords)) {
+    graph_ir(g)
+    g$cache$translated$labels
+  }
+  for (v in intersect(unique(var), base::names(labels))) {
+    here <- which(var == v & grepl("[", out, fixed = TRUE))
+    if (length(here) == 0L) next
+    inside <- strsplit(sub("\\]$", "", sub("^[^[]*\\[", "", out[here])), ",", fixed = TRUE)
+    parts <- do.call(rbind, inside)
+    for (a in seq_len(min(ncol(parts), length(labels[[v]])))) {
+      i <- suppressWarnings(as.integer(parts[, a]))
+      l <- labels[[v]][[a]]
+      if (!is.null(l) && !anyNA(i) && max(i) <= length(l)) parts[, a] <- as.character(l)[i]
+    }
+    out[here] <- sprintf("%s[%s]", v, apply(parts, 1L, paste, collapse = ","))
+  }
+  data.frame(at = at, name = out[at])
+}
+
 # 方法寫成使用者會打的程式。換一項時其他引數照抄
 method_code <- function(method, ..., name = method$name) {
   call <- if (name == method$name) method$call

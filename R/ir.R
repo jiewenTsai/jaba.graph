@@ -974,11 +974,11 @@ ir_row_name <- function(ir, g) {
   ir_node_names(ir$decls[[k]])[g - ir$gid0[k]]
 }
 
-# 元素的名稱（"b[2]"、"S[1, 2]"、純量是 "a"）
+# 元素的名稱（"b[2]"、"S[1,2]"、純量是 "a"）
 ir_elem_names <- function(ir, v, elems) {
   dims <- ir$vars[[v]]$dims
   if (prod(dims) == 1 && length(dims) == 1) return(rep(v, length(elems)))
   sub <- arrayInd(elems, dims)
-  sprintf("%s[%s]", v, apply(sub, 1, paste, collapse = ", "))
+  sprintf("%s[%s]", v, apply(sub, 1, paste, collapse = ","))
 }
 

@@ -17,6 +17,11 @@ one in a smaller set, is a task for automatic differentiation and optimisation. 
 | natural gradient steps | 5 | `NormalUnits` for a unit, `settle()` for every other layer |
 | the exact curvature of what was integrated (Louis' identity) | 2 | `marginal.py`: `Units`; `core.py`: `louis()` |
 
+**Where it matters most.** For short tests with categorical answers the layer of the persons decides: each has a few answers, so its
+posterior is far from normal, and more persons do not help. Coverage of 95% intervals for the log slopes of a 2PL with 5 items (300
+simulated data sets of 500 persons, slopes and intercepts drawn from their priors): 0.93 with theta integrated on nodes, 0.68 with
+Laplace's method for theta, 0.04 with one normal approximation for persons and items together. With 20 items the first two agree.
+
 ## 1. A posterior is the answer to an optimisation problem
 
 Bayes' rule can be written as a minimisation over distributions (Csiszar, 1975; Donsker & Varadhan, 1975; Zellner, 1988):

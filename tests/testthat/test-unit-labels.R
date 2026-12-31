@@ -83,3 +83,17 @@ test_that("long expressions do not stop the outline", {
   deep <- eval(parse(text = paste0("jaba_model({", paste(st, collapse = "\n"), "})")))
   expect_s3_class(ir_outline(compiled(deep, list(x = 1:3 / 3, y = rnorm(3)))), "jaba_outline")
 })
+
+test_that("all engines get one set of names: the order of the model, and labels of the data", {
+  d <- list(y = rep(0:1, 6), item = factor(rep(c("read", "add"), 6), levels = c("read", "add")), person = rep(1:6, each = 2), N = 6)
+  g <- jaba_graph(jaba_model({
+    s ~ half_normal(1)
+    L ~ normal(0, 1, dim = c(2, 3))
+    b ~ normal(0, s, dim = 2)
+    theta ~ normal(0, 1, dim = c(N, 3)) |> latent()
+    y ~ bernoulli(logit = L[item, 1] * theta[person, 1] - b[item]) |> manifest()
+  }), d)
+  got <- graph_name_elements(g, c("b[1]", "b[2]", sprintf("L[%d, %d]", rep(1:2, 3), rep(1:3, each = 2)), "s"))
+  expect_identical(got$name, c("s", "L[read,1]", "L[add,1]", "L[read,2]", "L[add,2]", "L[read,3]", "L[add,3]", "b[read]", "b[add]"))
+  expect_identical(got$at, c(9L, 3:8, 1:2))
+})

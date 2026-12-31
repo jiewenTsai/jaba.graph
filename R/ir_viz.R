@@ -635,6 +635,7 @@ ir_plot <- function(x, view = c("plan", "dag", "moral"), engine = c("base", "Dia
 }
 
 #' @param show_determ `FALSE` leaves out the variables that are computed from others.
+#' @param type For a fit: `"graph"` (default), or a picture that the engine draws, `"coef"` or `"trace"`.
 #' @details `plot()` draws the same graph: one node for each statement, with the numbers that it holds and what an operation such as
 #'   `integrate_out()` does to it. `ir_dot()` gives it as Graphviz text and `ir_mermaid()` as Mermaid text.
 #' @rdname jaba_graph
@@ -645,8 +646,15 @@ plot.jaba_graph <- function(x, show_determ = TRUE, ...) ir_plot(x, view = "dag",
 #'   integrated, on how many nodes, drawn, or one point.
 #' @rdname jaba_graph
 #' @export
-plot.jaba_graph_fit <- function(x, show_determ = TRUE, ...) {
-  ir_plot(graph_picture(graph_of(x), show_determ, fit_layers(x)), ...)
+plot.jaba_graph_fit <- function(x, type = c("graph", "coef", "trace"), show_determ = TRUE, ...) {
+  type <- match.arg(type)
+  if (type == "graph") return(ir_plot(graph_picture(graph_of(x), show_determ, fit_layers(x)), ...))
+  engine <- setdiff(class(x), "jaba_graph_fit")
+  if (!any(vapply(engine, \(k) !is.null(utils::getS3method("plot", k, optional = TRUE)), NA))) {
+    stop(sprintf("plot(fit, \"%s\") is for fits of ecm() and gibbs(). For %s() use confint(fit), or plot(fit) for the graph", type, method_of(x)$name),
+      call. = FALSE)
+  }
+  NextMethod()
 }
 
 #' @rdname fit_values

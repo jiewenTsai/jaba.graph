@@ -5,6 +5,7 @@
 \alias{print.jaba_graph}
 \alias{as.data.frame.jaba_graph}
 \alias{plot.jaba_graph}
+\alias{plot.jaba_graph_fit}
 \title{Build the graph of a model and its data}
 \usage{
 jaba_graph(model, data, coords = NULL)
@@ -14,6 +15,8 @@ jaba_graph(model, data, coords = NULL)
 \method{as.data.frame}{jaba_graph}(x, row.names = NULL, optional = FALSE, ...)
 
 \method{plot}{jaba_graph}(x, show_determ = TRUE, ...)
+
+\method{plot}{jaba_graph_fit}(x, type = c("graph", "coef", "trace"), show_determ = TRUE, ...)
 }
 \arguments{
 \item{model}{A model from \code{\link[=jaba_model]{jaba_model()}}.}
@@ -34,6 +37,8 @@ branches. \code{TRUE} prints one branch per operation.}
 \item{row.names, optional}{Not used.}
 
 \item{show_determ}{\code{FALSE} leaves out the variables that are computed from others.}
+
+\item{type}{For a fit: \code{"graph"} (default), or a picture that the engine draws, \code{"coef"} or \code{"trace"}.}
 }
 \value{
 An object of class \code{jaba_graph}.
@@ -45,6 +50,9 @@ the data; nothing is expanded to rows until it is needed. \code{print()} shows i
 \details{
 \code{plot()} draws the same graph: one node for each statement, with the numbers that it holds and what an operation such as
 \code{integrate_out()} does to it. \code{ir_dot()} gives it as Graphviz text and \code{ir_mermaid()} as Mermaid text.
+
+\code{plot()} of a fit draws the graph again, with one shape for each layer, and says for each variable what the method did with it:
+integrated, on how many nodes, drawn, or one point.
 }
 \examples{
 rasch <- jaba_model({

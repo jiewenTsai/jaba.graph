@@ -130,3 +130,19 @@ test_that("plot() draws a graph with the statements and the treatments that prin
   expect_setequal(paste(short$edges$from, short$edges$to), c("tau b", "theta y", "b y"))
   expect_match(ir_dot(g), "n_tau -> n_b", fixed = TRUE)
 })
+
+test_that("plot(fit) draws the graph, and leaves the other pictures to the engine", {
+  g <- jaba_graph(jaba_model({
+    b ~ normal(0, 1, dim = 2)
+    y ~ normal(b[i], 1) |> manifest()
+  }), list(y = c(1, 2, 3), i = c(1L, 2L, 2L)))
+  fit <- structure(list(), class = c("jaba_graph_fit", "with_plot"), jaba_graph = g, jaba_method = list(name = "own"))
+  registerS3method("plot", "with_plot", function(x, type = "coef", ...) paste("engine", type), envir = asNamespace("jaba.graph"))
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off())
+  expect_setequal(plot(fit)$nodes$id, c("b", "y"))
+  expect_identical(plot(fit, "trace"), "engine trace")
+  expect_identical(plot(fit, type = "coef"), "engine coef")
+  class(fit)[2L] <- "without_plot"
+  expect_error(plot(fit, "coef"), "use confint(fit)", fixed = TRUE)
+})

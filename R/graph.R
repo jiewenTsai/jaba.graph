@@ -178,6 +178,7 @@ graph_tag <- function(g, x) {
 graph_treatment <- function(g, v) {
   do <- graph_treated(g)[v]
   if (is.na(do)) return()
+  if (do == "given") return(paste("given", Filter(\(a) a$do == do && v %in% a$vars, g$actions)[[1L]]$from))
   if (do == "cut_from") return(paste("drawn without", Filter(\(a) a$do == do && v %in% a$vars, g$actions)[[1L]]$from))
   graph_verbs[[do]]
 }

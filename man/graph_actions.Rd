@@ -6,6 +6,7 @@
 \alias{profile_out}
 \alias{condition_out}
 \alias{cut_from}
+\alias{given}
 \alias{undo}
 \title{Decide how each unknown is treated}
 \usage{
@@ -17,6 +18,8 @@ condition_out(g, v)
 
 cut_from(g, v, y)
 
+given(g, fit, ...)
+
 undo(g, ...)
 }
 \arguments{
@@ -25,6 +28,8 @@ undo(g, ...)
 \item{...}{Names of variables, without quotes.}
 
 \item{v}{Name of a variable, without quotes.}
+
+\item{fit}{A fit of another model, with the same variables.}
 
 \item{y}{Name of an observed variable, without quotes.}
 }
@@ -43,6 +48,8 @@ The graph keeps the actions in the order you wrote them, and \code{print()} show
 \item \code{cut_from()} estimates a variable without the information of one outcome. \code{gibbs()} leaves that outcome out of the step of the
 variable; \code{variational()} fits the model without the outcome first, and then the rest given that answer. The result is not
 the posterior of the model.
+\item \code{given()} holds variables at what another fit says about them, with its uncertainty, and estimates the rest. The other fit can be
+the measurement model of a structural model, or the calibration of an item bank. \code{variational()} does this.
 \item \code{undo()} takes back what an action, or \verb{|> latent()} in the model, says about the variables: they are plain unknowns again.
 For example, \code{undo(g, theta)} before a sampler that is to draw \code{theta}.
 }

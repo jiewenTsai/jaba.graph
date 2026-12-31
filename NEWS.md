@@ -1,5 +1,9 @@
 # jaba.graph (development version)
 
+- `given(g, fit, a, b)` holds variables at what another fit says about them, with its uncertainty: the measurement model before the
+  structural model (SAM), or a calibrated item bank. `variational()` follows it.
+- `variational()` finds the centre and the width of the parameters together. Rare categories: 1.2 posterior sds from `nuts()` before,
+  0.05 now. The result no longer depends on `seed`, except for the draws.
 - `variational()` follows `cut_from()`: it fits the model without the outcome, then the rest given that answer.
 - `variational()` with a loading that can be negative (`l ~ normal(0, 2)`) could stop at the wrong sign, and say that it converged. **Fit
   these models again.** It now compares the other sign.

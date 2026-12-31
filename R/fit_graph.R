@@ -132,6 +132,9 @@ graph_check_fit <- function(g, method, name = "g") {
     v <- names(treated)[treated == "condition_out"][1L]
     graph_stop(sprintf("%s cannot use the conditional likelihood from condition_out(%s).", self, v), sprintf("fit(%s, %s)", name, c("gibbs()", "ecm()")))
   }
+  if ("given" %in% bad) {
+    graph_stop(sprintf("%s cannot follow given().", self), sprintf("fit(%s, variational())", name))
+  }
   if ("cut_from" %in% bad) {
     a <- Filter(\(a) a$do == "cut_from", g$actions)[[1L]]
     graph_stop(sprintf("After cut_from(), only gibbs() can leave `%s` out of the step for `%s`.", a$from, a$vars), sprintf("fit(%s, gibbs())", name))
@@ -139,7 +142,7 @@ graph_check_fit <- function(g, method, name = "g") {
   if (method$name == "nuts") graph_check_nuts(g, treated)
   if (maximises || identical(caps$mode, "bayes") || identical(caps$mode, "vi")) graph_check_maximised(g, method, name)
   # 有 cut_from() 時，方法把它拆成兩個圖，各自再檢查
-  if (isTRUE(caps$requires_gllvam) && !"cut_from" %in% treated) {
+  if (isTRUE(caps$requires_gllvam) && !any(c("cut_from", "given") %in% treated)) {
     view <- graph_gllvam_view(g)
     graph_gllvam_validate(view, method)
   }

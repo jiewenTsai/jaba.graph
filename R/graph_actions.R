@@ -11,6 +11,8 @@
 #' * `cut_from()` estimates a variable without the information of one outcome. `gibbs()` leaves that outcome out of the step of the
 #'   variable; `variational()` fits the model without the outcome first, and then the rest given that answer. The result is not
 #'   the posterior of the model.
+#' * `given()` holds variables at what another fit says about them, with its uncertainty, and estimates the rest. The other fit can be
+#'   the measurement model of a structural model, or the calibration of an item bank. `variational()` does this.
 #' * `undo()` takes back what an action, or `|> latent()` in the model, says about the variables: they are plain unknowns again.
 #'   For example, `undo(g, theta)` before a sampler that is to draw `theta`.
 #'
@@ -47,6 +49,30 @@ condition_out <- function(g, v) graph_act(g, "condition_out", graph_names(substi
 cut_from <- function(g, v, y) graph_act(g, "cut_from", graph_names(substitute(list(v))), from = graph_names(substitute(list(y))))
 
 #' @rdname graph_actions
+#' @param fit A fit of another model, with the same variables.
+#' @export
+given <- function(g, fit, ...) {
+  vars <- graph_names(substitute(list(...)))
+  if (!inherits(fit, "jaba_graph_fit")) stop("given(): the second argument must be a fit from fit()", call. = FALSE)
+  first <- graph_of(fit)
+  for (v in intersect(vars, names(g$nodes))) {
+    if (!v %in% graph_unknown(first)) stop(sprintf("given(): the fit has no unknown `%s`; it has %s", v, paste(graph_unknown(first), collapse = ", ")), call. = FALSE)
+    a <- graph_size(first)[[v]]$dim
+    b <- graph_size(g)[[v]]$dim
+    if (!identical(as.integer(a), as.integer(b))) {
+      stop(sprintf("given(): `%s` has %s elements in the fit and %s in this model", v, paste(a, collapse = " x "), paste(b, collapse = " x ")), call. = FALSE)
+    }
+  }
+  # 題名對不上時，第 3 題可能是另一題
+  for (k in intersect(names(first$coords), names(g$coords))) {
+    if (!identical(as.character(first$coords[[k]]), as.character(g$coords[[k]]))) {
+      stop(sprintf("given(): the names of `%s` are not the same, or not in the same order, in the fit and in this model", k), call. = FALSE)
+    }
+  }
+  graph_act(g, "given", vars, from = deparse1(substitute(fit)), fit = fit)
+}
+
+#' @rdname graph_actions
 #' @export
 undo <- function(g, ...) {
   vars <- graph_names(substitute(list(...)))
@@ -62,7 +88,7 @@ undo <- function(g, ...) {
   graph_fresh(g)
 }
 
-graph_verbs <- c(integrate_out = "integrated out", profile_out = "maximised", condition_out = "conditioned out", cut_from = "drawn without")
+graph_verbs <- c(integrate_out = "integrated out", profile_out = "maximised", condition_out = "conditioned out", cut_from = "drawn without", given = "given")
 
 graph_names <- function(call) {
   out <- vapply(as.list(call)[-1L], \(e) if (is.name(e) && !identical(e, quote(expr = ))) as.character(e) else "", "", USE.NAMES = FALSE)
@@ -70,7 +96,7 @@ graph_names <- function(call) {
   unique(out)
 }
 
-graph_act <- function(g, do, vars, from = NULL) {
+graph_act <- function(g, do, vars, from = NULL, fit = NULL) {
   if (!inherits(g, "jaba_graph")) stop(sprintf("%s(): the first argument must be a graph from jaba_graph()", do), call. = FALSE)
   unknown <- graph_unknown(g)
   for (v in vars) {
@@ -81,8 +107,8 @@ graph_act <- function(g, do, vars, from = NULL) {
     # 積掉之前可以先 cut，其他不能重複
     if (!is.na(done)) stop(sprintf("%s(): `%s` is already %s", do, v, graph_verbs[[done]]), call. = FALSE)
   }
-  if (!is.null(from) && !isTRUE(g$nodes[[from]]$observed)) stop(sprintf("cut_from(): `%s` is not an observed variable of the model", from), call. = FALSE)
-  action <- list(do = do, vars = vars, from = from)
+  if (do == "cut_from" && !isTRUE(g$nodes[[from]]$observed)) stop(sprintf("cut_from(): `%s` is not an observed variable of the model", from), call. = FALSE)
+  action <- c(list(do = do, vars = vars, from = from), if (!is.null(fit)) list(fit = fit))
   last <- Filter(\(a) a$do == "profile_out", g$actions)
   if (length(last) > 0L && do != "profile_out") {
     before <- Filter(\(a) a$do != "profile_out", g$actions)
@@ -135,7 +161,7 @@ graph_code <- function(actions, start = "g") {
     if (n > 0L && out[[n]]$do == a$do && a$do %in% c("integrate_out", "profile_out")) out[[n]]$vars <- c(out[[n]]$vars, a$vars) else out[[n + 1L]] <- a
     out
   }, actions, list())
-  paste(c(start, vapply(actions, \(a) sprintf("%s(%s)", a$do, paste(c(a$vars, a$from), collapse = ", ")), "")), collapse = " |> ")
+  paste(c(start, vapply(actions, \(a) sprintf("%s(%s)", a$do, paste(if (a$do == "given") c(a$from, a$vars) else c(a$vars, a$from), collapse = ", ")), "")), collapse = " |> ")
 }
 
 # 停下的訊息：原因，然後是可以跑的那幾行

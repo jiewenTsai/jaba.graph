@@ -1,5 +1,8 @@
 # jaba.graph (development version)
 
+- `plot()` of a `jaba_graph()` draws the statements that `print()` shows: small nodes with the formula beside them, a filled circle for a
+  latent variable, an open circle for a parameter, a square for data, a dashed box for what is computed. `plot()` of a fit adds what the
+  method did with each variable (integrated on nodes, drawn, one point, units merged). Engines give this with `fit_layers()`.
 - `graph_gllvam_spec()` sent every `exponential(rate)` prior to jaba.torch with rate 1. Refit models in jaba.torch that have an
   exponential prior with another rate. An argument that the export does not know now stops.
 - `ir_graph_plan()`, `ir_cse()`, `ir_sparsity_pattern()`, `ir_detect_bifactor()` and `ir_prior_constant()` moved to jaba.legacy. Only

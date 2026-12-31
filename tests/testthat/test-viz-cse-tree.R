@@ -108,3 +108,25 @@ test_that("graph data from another package is drawn as given: own roles, colours
   unlink(tf)
   expect_identical(res$title, "messages")
 })
+
+test_that("plot() draws a graph with the statements and the treatments that print() shows", {
+  dat <- list(y = c(0L, 1L, 1L, 0L, 1L, 0L), person = c(1L, 1L, 2L, 2L, 3L, 3L), item = c(1L, 2L, 1L, 2L, 1L, 2L))
+  g <- jaba_graph(jaba_model({
+    tau ~ half_normal(2)
+    b ~ normal(0, tau, dim = 2)
+    theta ~ normal(0, 1, dim = 3) |> latent()
+    eta <- theta[person] - b[item]
+    y ~ bernoulli(logit = eta) |> manifest()
+  }), dat) |> integrate_out(b)
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off())
+  pic <- plot(g)
+  label <- stats::setNames(pic$nodes$label, pic$nodes$id)
+  expect_identical(label[["b"]], "b\nnormal(0, tau)\n2 values, integrated out")
+  expect_identical(label[["tau"]], "tau\nhalf_normal(2)\n1 value")
+  expect_identical(label[["y"]], "y\nbernoulli(logit = eta)\n6 values, observed")
+  expect_setequal(paste(pic$edges$from, pic$edges$to), c("tau b", "theta eta", "b eta", "eta y"))
+  short <- plot(g, show_determ = FALSE)
+  expect_setequal(paste(short$edges$from, short$edges$to), c("tau b", "theta y", "b y"))
+  expect_match(ir_dot(g), "n_tau -> n_b", fixed = TRUE)
+})

@@ -65,6 +65,7 @@ ir_graph_data <- function(x, view = c("plan", "dag", "moral"), show_determ = TRU
   view <- match.arg(view)
   # 已經建好的圖資料（例如 jaba.code 的訊息圖）直接畫，不再從 IR 重建
   if (inherits(x, "jaba_graph_data")) return(x)
+  if (inherits(x, "jaba_graph")) return(graph_picture(x, show_determ))
   gp <- ir_outline_of(x)
   decls <- gp$decls
   ord <- gp$decl_order
@@ -196,6 +197,45 @@ ir_graph_data <- function(x, view = c("plan", "dag", "moral"), show_determ = TRU
   ), class = "jaba_graph_data")
 }
 
+# jaba_graph() 的圖：節點、敘述和標示都和 print() 印的樹相同，只是換成畫的
+# layers：這次怎麼解每個變數（fit_layers()），給了就照層上色，並多寫一行
+graph_picture <- function(g, show_determ = TRUE, layers = NULL) {
+  nodes <- g$nodes
+  rows <- lapply(nodes, \(x) {
+    s <- graph_size(g)[[x$name]]
+    formula <- paste(trimws(deparse(x$rhs, width.cutoff = 500L)), collapse = " ")
+    treated <- graph_treatment(g, x$name)
+    role <- if (x$observed || s$observed > 0L) "observed" else if (x$op == "<-") "computed" else if (!is.null(x$mark)) "latent" else "parameter"
+    k <- match(x$name, layers$var)
+    how <- if (!is.na(k)) layers$how[k]
+    if (!is.na(k) && !is.na(layers$layer[k])) role <- switch(layers$layer[k], theta = "latent", parameters = "parameter", hyper = "hyperparameter")
+    tag <- gsub("^ *\\[|\\]$", "", graph_tag(g, x))
+    if (!is.na(k)) tag <- sub(", integrated out", "", tag, fixed = TRUE)
+    look <- switch(role, observed = c("#1F2937", "#1F2937"), computed = c("#FFFFFF", "#9CA3AF"), hyperparameter = c("#D5EFDD", "#2F855A"),
+      parameter = c("#FFFFFF", "#2B6CB0"), c("#FBDCC6", "#C2410C"))
+    says <- strwrap(formula, 28L)
+    note <- paste(c(says, if (!is.null(how)) strwrap(how, 28L), tag), collapse = "\n")
+    data.frame(id = x$name, label = paste(x$name, note, sep = "\n"), note = note, role = role,
+      n_formula = length(says), dim = paste(s$dim, collapse = "x"), dist = if (is.call(x$rhs)) deparse1(x$rhs[[1L]]) else "", n_fixed = 0L,
+      shape = switch(role, observed = "square", computed = "dashed", hyperparameter = "triangle", "circle"), fill = look[1L], border = look[2L], stringsAsFactors = FALSE)
+  })
+  out <- do.call(rbind, unname(rows))
+  computed <- out$id[out$role == "computed"]
+  # 不畫算出來的變數時，直接連到它讀的那些
+  parents <- function(v) {
+    p <- graph_kids(g, nodes[[v]])
+    if (show_determ) p else unique(unlist(lapply(p, \(k) if (k %in% computed) parents(k) else k)))
+  }
+  if (!show_determ) out <- out[!out$id %in% computed, , drop = FALSE]
+  edges <- do.call(rbind, lapply(out$id, \(v) {
+    p <- parents(v)
+    if (length(p)) data.frame(from = p, to = v, kind = "dag", stringsAsFactors = FALSE)
+  }))
+  rownames(out) <- NULL
+  structure(list(nodes = out, edges = edges %||% data.frame(from = character(), to = character(), kind = character()),
+    view = "dag", title = ""), class = "jaba_graph_data")
+}
+
 ir_viz_id <- function(x) paste0("n_", gsub("[^A-Za-z0-9_]", "_", x))
 
 # 每個節點的形狀與顏色：先照角色給預設，`nodes` 自己帶 shape、fill、border 欄位時以它為準。
@@ -318,7 +358,15 @@ ir_dot <- function(x, view = c("plan", "dag", "moral"), rankdir = c("TB", "LR"),
       rounded = "box, style=\"rounded,filled\"",
       "box"
     )
-    lines <- c(lines, sprintf("  %s [label=\"%s\", shape=%s, fillcolor=\"%s\", color=\"%s\"];", nid, lbl, sh, st$fill[i], st$border[i]))
+    if (is.null(nodes$note)) {
+      lines <- c(lines, sprintf("  %s [label=\"%s\", shape=%s, fillcolor=\"%s\", color=\"%s\"];", nid, lbl, sh, st$fill[i], st$border[i]))
+    } else {
+      # 圓裡只有名字，其他的字放旁邊
+      lines <- c(lines, sprintf("  %s [label=\"%s\", xlabel=\"%s\", shape=%s, fixedsize=true, width=0.45, height=0.45, fillcolor=\"%s\", color=\"%s\", fontcolor=\"%s\"];",
+        nid, nodes$id[i], gsub("\"", "'", gsub("\n", "\\l", paste0(nodes$note[i], "\n"), fixed = TRUE), fixed = TRUE),
+        if (st$shape[i] == "dashed") "box, style=\"filled,dashed\"" else st$shape[i], st$fill[i], st$border[i],
+        if (nodes$role[i] == "observed") "#FFFFFF" else "#111827"))
+    }
   }
   for (i in seq_len(nrow(edges))) {
     a <- ir_viz_id(edges$from[i])
@@ -354,19 +402,24 @@ ir_layout_layered <- function(nodes, edges) {
     }
     if (!changed) break
   }
+  # 沒有上游的節點放在它影響的節點正上方，不全部擠在最上層
+  for (v in setdiff(ids, dag_e$to)) if (any(dag_e$from == v)) layer[[v]] <- min(layer[dag_e$to[dag_e$from == v]]) - 1L
   # 觀測節點靠最底層對齊
   max_l <- max(layer)
-  if (any(nodes$role == "obs")) {
-    layer[nodes$id[nodes$role == "obs"]] <- max(max_l, 2L)
+  if (any(nodes$role %in% c("obs", "observed"))) {
+    layer[nodes$id[nodes$role %in% c("obs", "observed")]] <- max(max_l, 2L)
     max_l <- max(layer)
   }
   x <- numeric(n)
   y <- numeric(n)
   slot <- vector("list", max_l)
+  # 每一排的間距相同，整排置中
+  widest <- max(tabulate(layer))
+  place <- \(k) 0.5 + (seq_len(k) - (k + 1) / 2) / widest
   for (lv in seq_len(max_l)) {
     idx <- which(layer == lv)
     slot[[lv]] <- idx
-    x[idx] <- seq_along(idx) / (length(idx) + 1)
+    x[idx] <- place(length(idx))
     y[idx] <- if (max_l == 1L) 0.5 else 1 - (lv - 1) / (max_l - 1)
   }
   # 減少交叉：每一層照鄰居的平均 x 排序，往下掃（看父母）再往上掃（看子女），做兩輪
@@ -384,11 +437,71 @@ ir_layout_layered <- function(nodes, edges) {
         score[is.na(score)] <- x[idx][is.na(score)]
         idx <- idx[order(score, x[idx])]
         slot[[lv]] <- idx
-        x[idx] <- seq_along(idx) / (length(idx) + 1)
+        x[idx] <- place(length(idx))
       }
     }
   }
   data.frame(x = x, y = y, layer = as.integer(layer))
+}
+
+# 每一層一種形狀：資料方形，潛在變項塗色的圓，參數空心的圓，超參數三角形，算出來的虛線框。r 是英寸，inch 是一英寸在圖上的長度
+draw_shape <- function(x, y, r, shape, fill, border, inch) {
+  at <- switch(shape,
+    circle = seq(0, 2 * pi, length.out = 61L)[-1L], triangle = pi / 2 + seq(0, 2) * 2 * pi / 3,
+    (seq(0, 3) + 0.5) * pi / 2)
+  # 各種形狀看起來一樣大。三角形往下移一點，名字才在寬的地方
+  size <- r * switch(shape, circle = 1, triangle = 1.5, 1.25)
+  low <- if (shape == "triangle") 0.2 * r else 0
+  graphics::polygon(x + size * cos(at) * inch[1L], y + (size * sin(at) + low) * inch[2L], col = fill, border = border, lwd = 1.6,
+    lty = if (shape == "dashed") 2 else 1)
+}
+
+# 小節點的畫法：形狀裡只放符號，分布和怎麼處理寫在旁邊。左半邊的字寫左邊，右半邊的寫右邊，避開中間的線
+draw_beside <- function(nodes, edges, main = NULL) {
+  old_par <- graphics::par(mar = c(0.2, 0.2, if (is.null(main)) 0.2 else 2, 0.2))
+  on.exit(graphics::par(old_par), add = TRUE)
+  graphics::plot.new()
+  graphics::plot.window(xlim = c(0, 1), ylim = c(-0.3, 1.12), xaxs = "i", yaxs = "i")
+  if (!is.null(main)) graphics::title(main = main, cex.main = 1.05)
+  pos <- ir_layout_layered(nodes, edges)
+  gap <- 1 / (max(tabulate(pos$layer)) + 1)
+  x <- 0.5 + (pos$x - 0.5) * gap * max(tabulate(pos$layer)); y <- pos$y
+  # 一英寸在圖上的長度，圓才會是圓的
+  inch <- c(diff(graphics::par("usr")[1:2]) / graphics::par("pin")[1L], diff(graphics::par("usr")[3:4]) / graphics::par("pin")[2L])
+  r <- min(0.21, 0.15 * graphics::par("pin")[2L] / max(pos$layer))
+  side <- ifelse(x < 0.5 - 1e-9, -1, 1)
+  a <- match(edges$from, nodes$id); b <- match(edges$to, nodes$id)
+  for (k in seq_along(a)) {
+    d <- (c(x[b[k]], y[b[k]]) - c(x[a[k]], y[a[k]])) / inch
+    d <- d / sqrt(sum(d^2)) * (1.3 * r + 0.03) * inch
+    graphics::arrows(x[a[k]] + d[1L], y[a[k]] + d[2L], x[b[k]] - d[1L], y[b[k]] - d[2L], length = 0.07, angle = 20, col = "#6B7280", lwd = 1.3)
+  }
+  for (i in seq_along(x)) draw_shape(x[i], y[i], r, nodes$shape[i], nodes$fill[i], nodes$border[i], inch)
+  # 放不進圓的名字移到旁邊
+  fits <- graphics::strwidth(nodes$id, cex = 0.9, units = "inches") < 1.8 * r
+  graphics::text(x[fits], y[fits], nodes$id[fits], cex = 0.9, col = ifelse(nodes$role == "observed", "#FFFFFF", "#111827")[fits])
+  words <- strsplit(ifelse(fits, nodes$note, nodes$label), "\n", fixed = TRUE)
+  wide <- max(graphics::strwidth(unlist(words), units = "inches"))
+  cex <- min(0.8, (gap / inch[1L] - 2 * r - 0.2) / wide)
+  step <- graphics::strheight("M") * 1.75 * cex
+  for (i in seq_along(x)) {
+    # 字的那一側有線進來就往下移，有線出去就往上移
+    beside <- \(from, to) any((x[to[from == i]] - x[i]) * side[i] > 1e-9)
+    move <- if (y[i] <= 0) -0.5 else beside(a, b) - beside(b, a)
+    n <- length(words[[i]])
+    at <- y[i] + ((n + 1) / 2 - seq_len(n) + move * (n - 1) / 2) * step
+    graphics::text(x[i] + side[i] * (1.35 * r + 0.07) * inch[1L], at, words[[i]], adj = c(if (side[i] > 0) 0 else 1, 0.5), cex = cex,
+      col = ifelse(seq_len(n) <= nodes$n_formula[i] + !fits[i], "#111827", "#4B5563"), font = if (fits[i]) 1L else c(2L, rep(1L, n - 1L)))
+  }
+  first <- !duplicated(nodes$role)
+  first <- which(first)
+  wide <- graphics::strwidth(nodes$role[first], cex = 0.8) + 0.42 * inch[1L]
+  at <- 0.5 - sum(wide) / 2 + cumsum(c(0, wide[-length(wide)]))
+  low <- 0.18 * inch[2L] - 0.3
+  for (k in seq_along(first)) {
+    draw_shape(at[k] + 0.08 * inch[1L], low, 0.07, nodes$shape[first[k]], nodes$fill[first[k]], nodes$border[first[k]], inch)
+    graphics::text(at[k] + 0.2 * inch[1L], low, nodes$role[first[k]], adj = c(0, 0.5), cex = 0.8, col = "#4B5563")
+  }
 }
 
 #' Plot an IR dependency or inference-plan graph
@@ -425,6 +538,10 @@ ir_plot <- function(x, view = c("plan", "dag", "moral"), engine = c("base", "Dia
     return(invisible(gd))
   }
 
+  if (!is.null(gd$nodes$note)) {
+    draw_beside(gd$nodes, gd$edges, main)
+    return(invisible(gd))
+  }
   nodes <- gd$nodes
   edges <- gd$edges
   pos <- ir_layout_layered(nodes, edges)
@@ -516,6 +633,33 @@ ir_plot <- function(x, view = c("plan", "dag", "moral"), engine = c("base", "Dia
   }
   invisible(gd)
 }
+
+#' @param show_determ `FALSE` leaves out the variables that are computed from others.
+#' @details `plot()` draws the same graph: one node for each statement, with the numbers that it holds and what an operation such as
+#'   `integrate_out()` does to it. `ir_dot()` gives it as Graphviz text and `ir_mermaid()` as Mermaid text.
+#' @rdname jaba_graph
+#' @export
+plot.jaba_graph <- function(x, show_determ = TRUE, ...) ir_plot(x, view = "dag", show_determ = show_determ, ...)
+
+#' @details `plot()` of a fit draws the graph again, with one shape for each layer, and says for each variable what the method did with it:
+#'   integrated, on how many nodes, drawn, or one point.
+#' @rdname jaba_graph
+#' @export
+plot.jaba_graph_fit <- function(x, show_determ = TRUE, ...) {
+  ir_plot(graph_picture(graph_of(x), show_determ, fit_layers(x)), ...)
+}
+
+#' @rdname fit_values
+#' @details `fit_layers()` says what the method did with each variable: a data frame with `var`, `layer` (`"theta"`, `"parameters"`,
+#'   `"hyper"`, or `NA` for a method without layers) and `how`. `NULL`: the method does not say.
+#' @export
+fit_layers <- function(f) UseMethod("fit_layers")
+
+#' @exportS3Method
+fit_layers.jaba_graph_fit <- function(f) NextMethod()
+
+#' @exportS3Method
+fit_layers.default <- function(f) NULL
 
 #' @export
 plot.jaba_ir <- function(x, ...) ir_plot(x, ...)

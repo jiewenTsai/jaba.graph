@@ -22,6 +22,7 @@ fit.jaba_graph <- function(object, method, ...) {
   }
   if (...length() > 0L) stop(sprintf("fit(): the settings go inside the method: fit(g, %s(...))", method$name), call. = FALSE)
   name <- substitute(object)
+  method <- method_for_graph(method, object)
   graph_check_fit(object, method, if (is.name(name) && !identical(name, quote(.))) as.character(name) else graph_code(object$actions))
   graph_fit_result(fit_graph(graph_default_crossed(object, method), object), object, method)
 }
@@ -61,9 +62,6 @@ graph_legacy_capabilities <- function(name) {
     nuts = list(mode = "mcmc", supports_actions = c("integrate_out", "condition_out"), supports_crossed_mixed = TRUE, has_marginal_lik = FALSE),
     elgm = list(mode = "bayes", supports_actions = "integrate_out", has_marginal_lik = TRUE),
     vi = list(mode = "vi", supports_actions = "integrate_out", has_marginal_lik = FALSE),
-    cvb = list(mode = "bayes", supports_actions = "integrate_out", supports_crossed_mixed = TRUE, requires_gllvam = TRUE, max_d_theta = 6L, max_C = 64L, max_dim_h = 15L, supports_fix_integrated = TRUE, has_marginal_lik = TRUE),
-    cvi = list(mode = "vi", supports_actions = "integrate_out", supports_crossed_mixed = TRUE, requires_gllvam = TRUE, max_d_theta = 6L, max_C = 64L, max_dim_h = 15L, supports_fix_integrated = TRUE, has_marginal_lik = FALSE),
-    iwvi = list(mode = "vi", supports_actions = "integrate_out", supports_crossed_mixed = TRUE, requires_gllvam = TRUE, max_d_theta = Inf, max_C = 64L, max_dim_h = 0L, supports_fix_integrated = TRUE, has_marginal_lik = FALSE),
     list()
   )
   utils::modifyList(base, over)
@@ -82,6 +80,15 @@ graph_method <- function(name, objective = NULL, integral = NULL, args = list(),
 #' @rdname graph_method
 #' @export
 fit_graph <- function(method, g) UseMethod("fit_graph")
+
+#' @rdname graph_method
+#' @details `method_for_graph()` is called first by `fit()`. A method with settings that follow from the graph, such as the number
+#'   of latent variables, returns itself with these filled in; the default returns the method as it is.
+#' @export
+method_for_graph <- function(method, g) UseMethod("method_for_graph")
+
+#' @export
+method_for_graph.default <- function(method, g) method
 
 #' @export
 fit_graph.default <- function(method, g) stop(sprintf("fit(): no loaded package can run %s()", method$name), call. = FALSE)
@@ -184,14 +191,20 @@ graph_note_maximised <- function(g, what = NULL) {
   message(sprintf("Maximised: %s. If a variable here has one value per person, the coefficients are biased, and AIC and standard errors are not valid.", each))
 }
 
+# 同一個方法換目標時怎麼寫
+objective_code <- function(method, objective) {
+  if (isTRUE(method_caps(method)$prior_argument)) return(sprintf("%s(parameters = \"point\"%s)", method$name, if (objective == "ml") ", prior = FALSE" else ""))
+  sprintf("%s(objective = \"%s\")", method$name, objective)
+}
+
 # 取最大的方法：每個需要決定的變數都要處理過，而且真的有最大值
 graph_check_maximised <- function(g, method, name) {
   treated <- graph_treated(g)
   removed <- names(treated)[treated %in% c("integrate_out", "condition_out")]
   profiled <- names(treated)[treated == "profile_out"]
   self <- sprintf("%s(%s)", method$name, if (identical(method$objective, "ml")) "objective = \"ml\"" else "")
-  # mml() 把沒有積掉的參數都取一個點，階層先驗的參數要積掉就換 cvb()
-  if (isTRUE(method_caps(method)$one_objective)) self <- "cvb()"
+  # variational() 取一個點的時候，階層先驗的參數要積掉就用它的預設
+  if (isTRUE(method_caps(method)$prior_argument)) self <- sprintf("%s()", method$name)
   # 從還沒取最大的圖寫起，加上要積掉的
   first <- Filter(\(a) a$do != "profile_out", g$actions)
   with_int <- \(v) graph_code(c(first, list(list(do = "integrate_out", vars = v))))
@@ -215,7 +228,7 @@ graph_check_maximised <- function(g, method, name) {
     can_max <- identical(caps_m$mode, "point") && !any(vapply(open$node, \(v) length(setdiff(graph_scale_of(g, v), removed)) > 0L, NA)) &&
       !any(vapply(open$node, \(v) g$nodes[[v]]$dist %in% dsl_discrete, NA))
     ml_stops <- identical(method$objective, "ml") && length(graph_ml_loses(g, removed, union(profiled, open$node))) > 0L
-    max_self <- if (ml_stops) sprintf("%s(objective = \"map\")", method$name) else self
+    max_self <- if (ml_stops) objective_code(method, "map") else self
     nothing <- length(removed) == 0L
     choose <- if (nothing && nrow(open) > 1L) open$node else list(open$node)
     graph_stop(sprintf("The graph does not say how to treat %s.%s", what,
@@ -231,7 +244,7 @@ graph_check_maximised <- function(g, method, name) {
     if (length(lost) > 0L) {
       nothing <- length(removed) == 0L
       graph_stop(sprintf("With objective = \"ml\", `%s` loses its distribution, and some of its values may have no finite maximum.", lost[1L]),
-        c(vapply(if (nothing) lost else lost[1L], \(v) sprintf("fit(%s, %s)", with_int(v), self), ""), sprintf("fit(%s, %s(objective = \"map\"))", name, method$name)))
+        c(vapply(if (nothing) lost else lost[1L], \(v) sprintf("fit(%s, %s)", with_int(v), self), ""), sprintf("fit(%s, %s)", name, objective_code(method, "map"))))
     }
     graph_check_left_out(g, method, name, removed)
     graph_check_origin(g, method, name)
@@ -268,7 +281,7 @@ graph_check_origin <- function(g, method, name) {
     trade = sprintf("With objective = \"ml\", %s %s not fixed: %s and every line stays the same.", say(what), if (length(what) > 1L) "are" else "is",
       if (length(what) > 1L) "they can change together" else "its values can change together")),
     "Change the model, for example:", paste0("  ", x$fix), "Or keep the priors."),
-    sprintf("fit(%s, %s(objective = \"map\"))", name, method$name))
+    sprintf("fit(%s, %s)", name, objective_code(method, "map")))
 }
 
 # 取最大而在 "ml" 時不能取最大的變數（只看索引欄）：
@@ -299,8 +312,8 @@ graph_check_left_out <- function(g, method, name, removed) {
   b <- readers[[1L]]$name
   first <- Filter(\(a) a$do != "profile_out", g$actions)
   graph_stop(sprintf("With objective = \"ml\", `%s` is no longer in the target, because `%s` was maximised and lost its distribution.", gone[1L], b),
-    c(sprintf("fit(%s, %s(objective = \"ml\"))", graph_code(c(first, list(list(do = "integrate_out", vars = b)))), method$name),
-      sprintf("fit(%s, %s(objective = \"map\"))", name, method$name)))
+    c(sprintf("fit(%s, %s)", graph_code(c(first, list(list(do = "integrate_out", vars = b)))), objective_code(method, "ml")),
+      sprintf("fit(%s, %s)", name, objective_code(method, "map"))))
 }
 
 # v 的先驗裡，尺度那幾個引數讀到的未知數；寫在外面的 sb * z[item] 也算

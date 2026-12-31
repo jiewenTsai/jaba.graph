@@ -34,7 +34,6 @@ test_that("graph_method() legacy capability facade preserves frozen jaba.rtmb co
   dm <- graph_method("direct_max", "map")
   el <- graph_method("elgm")
   nu <- graph_method("nuts")
-  cv <- graph_method("cvb")
 
   expect_equal(dm$capabilities$mode, "point")
   expect_true(dm$capabilities$has_marginal_lik)
@@ -42,8 +41,5 @@ test_that("graph_method() legacy capability facade preserves frozen jaba.rtmb co
   expect_true(el$capabilities$has_marginal_lik)
   expect_equal(nu$capabilities$mode, "mcmc")
   expect_false(nu$capabilities$has_marginal_lik)
-  expect_true(cv$capabilities$supports_crossed_mixed)
-  expect_true(cv$capabilities$requires_gllvam)
-  expect_equal(cv$capabilities$max_d_theta, 6L)
 })
 

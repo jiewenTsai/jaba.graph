@@ -3,6 +3,7 @@
 \name{graph_method}
 \alias{graph_method}
 \alias{fit_graph}
+\alias{method_for_graph}
 \alias{graph_integrals}
 \alias{graph_marked_model}
 \alias{graph_method_dots}
@@ -12,6 +13,8 @@
 graph_method(name, objective = NULL, integral = NULL, args = list(), capabilities = NULL)
 
 fit_graph(method, g)
+
+method_for_graph(method, g)
 
 graph_integrals(g, integral)
 
@@ -47,5 +50,9 @@ graph_with(g, do)
 \description{
 An engine makes its methods with \code{graph_method()} and registers a \code{fit_graph()} method for the class
 \verb{jaba_method_<name>}. \code{graph_marked_model()} gives the model with the integration method of every variable written in.
+}
+\details{
+\code{method_for_graph()} is called first by \code{fit()}. A method with settings that follow from the graph, such as the number
+of latent variables, returns itself with these filled in; the default returns the method as it is.
 }
 \keyword{internal}

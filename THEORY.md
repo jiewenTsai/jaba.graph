@@ -46,30 +46,30 @@ et al. (2022), who use it with draws of theta.
 
 | Method | theta | u | h |
 |---|---|---|---|
-| marginal maximum likelihood, `mml()`, `ecm()` | all distributions, by quadrature | one point | one point, with u |
-| `cvb()` | all distributions, by quadrature | normal | all distributions, on a grid or by importance sampling |
+| marginal maximum likelihood, `variational(parameters = "point", prior = FALSE)`, `ecm()` | all distributions, by quadrature | one point | one point, with u |
+| `variational()` | all distributions, by quadrature | normal | all distributions, on a grid or by importance sampling |
 | Loaiza-Maya et al. (2022; not in jaba) | all distributions, by drawing | normal or copula | with u |
-| `iwvi(K = 1, rule = "gh")` | normal for each unit | one point | one point, with u |
+| `variational(theta = "normal", K = 1)` | normal for each unit | one point | one point, with u |
 | GVEM (Cho et al., 2021; not in jaba) | normal for each unit, and a looser bound | one point | one point |
 | `gibbs()`, `nuts()` | all distributions, by drawing | drawn | drawn |
 
 - **EM is a way to solve, not another problem.** It alternates between the inner problem (E step) and the outer one with q held (M
-  step). ECM solves the outer one in blocks. `mml()` moves all of u at once with the gradient of section 2; the target
-  is the same. `ecm()` and `cvb()` report different points because `ecm()` maximises in the scale of the model, and `cvb()` works in
-  the unconstrained scale, which adds the log Jacobian.
-- **GVEM and `iwvi(K = 1)`** share every choice. GVEM also replaces the logistic likelihood by the Jaakkola-Jordan bound, which
-  gives closed-form steps and a second gap. `iwvi()` computes that expectation by quadrature.
-- **Standard errors.** One point has none. `ecm()` and `iwvi()` add the curvature of their loss afterwards.
+  step). ECM solves the outer one in blocks. `variational(parameters = "point", prior = FALSE)` moves all of u at once with the gradient of section 2; the target
+  is the same. `ecm()` and `variational(parameters = "point")` maximise in the scale of the model and give the same point. The other two
+  rows of `variational()` work in the unconstrained scale, which adds the log Jacobian, so their centre is another point.
+- **GVEM and `variational(theta = "normal", K = 1)`** share every choice. GVEM also replaces the logistic likelihood by the Jaakkola-Jordan bound, which
+  gives closed-form steps and a second gap. `variational(theta = "normal")` computes that expectation by quadrature.
+- **Standard errors.** One point has none. `ecm()` and `variational(theta = "normal")` add the curvature of their loss afterwards.
 - **Drawing** has the answer over all distributions as its target, and reaches it by simulation.
 
 ## 4. Two places where KL could be replaced
 
 | Replace KL between | Keeps the target? | Examples |
 |---|---|---|
-| q and the *posterior* | yes: a better or other approximation of the same posterior | importance-weighted bounds (IWAE, IW-GVEM, `iwvi(K > 1)`), Renyi bounds |
+| q and the *posterior* | yes: a better or other approximation of the same posterior | importance-weighted bounds (IWAE, IW-GVEM, `K > 1`), Renyi bounds |
 | q and the *prior* | no: another posterior, with other uncertainty | generalized variational inference (Knoblauch et al., 2019) |
 
-- `iwvi(K > 1)` is of the first kind. Its bound rises to the marginal likelihood as K grows, so it repairs the gap of a normal
+- `K > 1` is of the first kind. Its bound rises to the marginal likelihood as K grows, so it repairs the gap of a normal
   q(theta). Where theta is searched over all distributions there is no gap, and nothing to repair.
 - The second kind, and a loss other than the log-likelihood, are what *generalized* means. jaba uses neither. The framework is their
   special case with the log-likelihood and KL, that is, standard variational inference with a family chosen for each layer.
@@ -96,15 +96,15 @@ One rule, with three things that can be made simpler (Khan & Rue, 2023, Table 1)
 | RMSprop, Adam | at the centre | diagonal, with a square root and momentum | minibatches |
 | gradient descent | at the centre | fixed | all, or minibatches |
 
-jaba starts from the first row and goes down only for size. `iwvi(K = 1, rule = "gh")` takes full natural gradient steps for each
-unit, `cvb()` takes them for u (sections 6 and 7), and Adam is for minibatches and neural networks. L-BFGS, which searches over u at
+jaba starts from the first row and goes down only for size. `variational(theta = "normal", K = 1)` takes full natural gradient steps for each
+unit, `variational()` takes them for u (sections 6 and 7), and Adam is for minibatches and neural networks. L-BFGS, which searches over u at
 one point, is not in their table; it builds S from past gradients.
 
 ## 6. Checked, not only claimed (2026-12-30)
 
-- Gradient of the `cvb()` log posterior at the `ecm()` estimate, 2PL with N = 300, J = 10: 1 for every `log a` and 0 for every
+- Gradient of the `variational()` log posterior at the `ecm()` estimate, 2PL with N = 300, J = 10: 1 for every `log a` and 0 for every
   `b`, to 8e-6. That is the Jacobian and nothing else.
-- Length of `S^-1 E_q[grad]` in posterior sd: 0.08 to 0.30 at the mode, 0.03 to 0.08 at the centre that `cvb()` uses (4 data sets).
+- Length of `S^-1 E_q[grad]` in posterior sd: 0.08 to 0.30 at the mode, 0.03 to 0.08 at the centre that `variational()` uses (4 data sets).
 - Slope bias against NUTS, in posterior sd: 0.29, 0.33, 0.40, 0.63 at the mode for J = 10, 20, 40, 100; 0.05, 0.05, 0.05, 0.12 at
   the mean. One data set each.
 - Coverage of the 95% interval of the slopes with parameters drawn from the prior (2PL): N = 100, J = 10, 300 data sets, 0.926 at
@@ -114,18 +114,18 @@ one point, is not in their table; it builds S from past gradients.
   5 points, 0.950; three, 5 points per dimension, 0.957, 0.923 and 0.973 (mean, prior sd, residual sd). With 3 points per
   dimension the prior sd had 0.896.
 
-- GVEM against `iwvi(K = 1)`, 2PL with two dimensions, 100 data sets for each of 4 designs (N = 500, 2000; 5, 15 items per
-  dimension): mean relative bias of the slopes -22, -22, -8, -9% for GVEM, between -1.0 and 0.2% for `iwvi(K = 1)`, between -0.3 and
-  0.8% for `cvb()`. jaba had weak priors and GVEM had none; how much of the difference is the prior was not separated.
+- GVEM against `variational(theta = "normal", K = 1)`, 2PL with two dimensions, 100 data sets for each of 4 designs (N = 500, 2000; 5, 15 items per
+  dimension): mean relative bias of the slopes -22, -22, -8, -9% for GVEM, between -1.0 and 0.2% for `variational(theta = "normal", K = 1)`, between -0.3 and
+  0.8% for `variational()`. jaba had weak priors and GVEM had none; how much of the difference is the prior was not separated.
 
-- Natural gradient steps against one joint search, for the same bound (`iwvi(K = 1)`), ten dimensions with 5 items each: the joint search
+- Natural gradient steps against one joint search, for the same bound (`variational(theta = "normal", K = 1)`), ten dimensions with 5 items each: the joint search
   stopped at a slope bias of -9% (N = 500) or diverged (N = 2000); solving each unit first gives 0.3 and 0.6%. One data set each.
 - The same against maximum likelihood (mirt, QMCEM), 30 data sets each. Slope RMSE 0.227 and 0.239 (ten dimensions, N = 500), 0.108 and
   0.112 (ten, 2000), 0.111 and 0.117 (five, 2000). Coverage of the 95% interval of the slopes: 94.6, 94.7 and 95.1%. Ten times more
   nodes did not change the slopes of mirt in five dimensions, so the smaller RMSE there probably comes from a slight shrinkage of the normal
   approximation, not from a better integral.
 
-## 7. Where cvb() departs from the fixed point, on purpose
+## 7. Where variational() departs from the fixed point, on purpose
 
 - **Curvature at the mean, not expected.** With `E_q[hess]` the sd was 5 to 10% too small against NUTS; at the mean, within 1 to 5%.
 - **`log_evidence` stays the Laplace value.** The variational bound was not clearly closer to an importance sampling reference
@@ -133,7 +133,7 @@ one point, is not in their table; it builds S from past gradients.
 - **The mode is kept** when the variational bound is not higher at the mean, the mean steps do not get shorter, or the curvature
   there is not positive (`mean_corrected = FALSE` in the diagnostics). In 150 simulated 3PL data sets this was always so, and
   without the test of the bound 3 of them gave useless slopes.
-- With an unknown prior scale the joint density of (u, scale) has no mode. `cvb()` integrates the scale; `iwvi()` stops.
+- With an unknown prior scale the joint density of (u, scale) has no mode. `variational()` integrates the scale; `variational(theta = "normal")` stops.
 
 ## 8. In the graph
 

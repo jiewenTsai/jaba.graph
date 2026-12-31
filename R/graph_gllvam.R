@@ -580,7 +580,7 @@ graph_gllvam_validate <- function(view, method = NULL) {
     mname <- method$name %||% "method"
     if (!is.null(caps$max_d_theta) && is.finite(caps$max_d_theta) &&
         !isTRUE(cnt$is_bifactor) && cnt$d_theta > caps$max_d_theta) {
-      errs <- c(errs, sprintf("%s() requires d_theta <= %d (got %d); use iwvi() or jaba.rcpp::gibbs().",
+      errs <- c(errs, sprintf("%s() requires d_theta <= %d (got %d); use variational(theta = \"normal\") or jaba.rcpp::gibbs().",
                               mname, as.integer(caps$max_d_theta), as.integer(cnt$d_theta)))
     }
     if (!is.null(caps$max_C) && is.finite(caps$max_C) && cnt$C_classes > caps$max_C) {

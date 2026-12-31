@@ -36,8 +36,11 @@ method_code <- function(method, ..., name = method$name) {
   args[names(new)] <- new
   args <- Filter(Negate(is.null), args)
   if (identical(args$objective, "map") && is.null(new$objective)) args$objective <- NULL
-  # 只有一種目標的方法（mml()）沒有這個引數
-  if (name == method$name && isTRUE(method_caps(method)$one_objective)) args$objective <- NULL
+  # variational() 不寫 objective，寫要不要先驗
+  if (name == method$name && isTRUE(method_caps(method)$prior_argument)) {
+    args$prior <- if (identical(args$objective, "ml")) FALSE
+    args$objective <- NULL
+  }
   sprintf("%s(%s)", name, paste(names(args), vapply(args, deparse1, ""), sep = " = ", collapse = ", "))
 }
 
@@ -59,7 +62,7 @@ refit_lines <- function(g, method, objective = "ml", drop = c("profile_out", "cu
     }
     for (o in unique(c(objective, "map"))) {
       ok <- tryCatch({
-        suppressMessages(graph_check_fit(h, graph_method(new, o)))
+        suppressMessages(graph_check_fit(h, graph_method(new, o, capabilities = if (new == method$name) method_caps(method))))
         TRUE
       }, error = \(e) FALSE)
       if (ok) return(sprintf("fit(%s, %s)", graph_code(h$actions), method_code(method, objective = o, name = new)))
@@ -147,7 +150,7 @@ check_likelihood <- function(f, what, ml_only = FALSE, allow_marginal = FALSE) {
   if (fit_maximises(f)) check_overfit(f, what)
   check_converged(f, what)
   if (ml_only && !identical(method$objective, "ml")) {
-    runs <- grep("objective = \"ml\"", refit_lines(g, method, "ml", drop = character()), value = TRUE, fixed = TRUE)
+    runs <- grep("objective = \"ml\"|prior = FALSE", refit_lines(g, method, "ml", drop = character()), value = TRUE)
     result_stop(sprintf("%s needs the maximum of the likelihood; the fit is a posterior mode.", what), runs, wrap)
   }
   invisible(TRUE)

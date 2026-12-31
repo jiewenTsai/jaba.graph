@@ -109,7 +109,7 @@ test_that("structural feature bitset refuses nonlinear, nonsmooth, 3PL-strict, a
   expect_true(graph_gllvam_view(g_3pl, allow_3pl = TRUE)$certified)
   expect_false(graph_gllvam_view(g_3pl, allow_3pl = FALSE)$certified)
 
-  # High-dim d_theta = 8: rejected by cvb() (max_d_theta = 6), allowed by iwvi() (max_d_theta = Inf)
+  # High-dim d_theta = 8: the limit is that of the method
   m_hd <- jaba_model({
     b ~ normal(0, 2, dim = J)
     t1 ~ normal(0, 1, dim = N); t2 ~ normal(0, 1, dim = N); t3 ~ normal(0, 1, dim = N); t4 ~ normal(0, 1, dim = N)
@@ -119,8 +119,8 @@ test_that("structural feature bitset refuses nonlinear, nonsmooth, 3PL-strict, a
   v_hd <- graph_gllvam_view(jaba_graph(m_hd, d) |> integrate_out(t1, t2, t3, t4, t5, t6, t7, t8))
   expect_true(v_hd$certified)
   expect_equal(v_hd$counts$d_theta, 8L)
-  expect_error(graph_gllvam_validate(v_hd, graph_method("cvb")), "d_theta <= 6")
-  expect_true(graph_gllvam_validate(v_hd, graph_method("iwvi")))
+  expect_error(graph_gllvam_validate(v_hd, graph_method("own", capabilities = list(max_d_theta = 6L))), "d_theta <= 6")
+  expect_true(graph_gllvam_validate(v_hd, graph_method("own")))
 })
 
 test_that("declaration-level lazy graph scales to N = 100,000, J = 50 in < 2 s without row expansion", {

@@ -1,5 +1,8 @@
 # jaba.graph (development version)
 
+- `plot()` of a graph in a small window shows the names only, and says so. Lines no longer run through nodes, and no words are cut.
+- The note on maximised variables comes only for variables that may have one value per person.
+- `jaba_data()` stops when an `id` is given twice. It gave the persons new numbers.
 - All methods give the parameters the same names, `k[2,3]` or `k[item02,3]`, in the order of the model (`graph_name_elements()`).
 - `variational()` gave wrong numbers without a message in five cases, and now is right or stops. **Fit these models again.** (1) People or
   items with text labels and `coords`: the labels were numbered in alphabetical order. (2) `tie()`, `censor()`, `lower =` or `upper =`, and

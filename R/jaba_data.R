@@ -88,6 +88,11 @@ jaba_data <- function(resp, time = NULL, log_time = NULL, cov = NULL, id = NULL,
       items <- paste0("item", seq_len(J))
     }
     ids <- if (!is.null(id)) as.character(grab_col(id, "id")) else rownames(Y)
+    if (!is.null(id) && (anyNA(ids) || anyDuplicated(ids))) {
+      twice <- unique(ids[duplicated(ids)])
+      stop(sprintf("jaba_data: every row of a wide table is one person, but `id` %s", if (anyNA(ids)) "has missing values" else
+        sprintf("has %s more than once. Is this a long table? Use `person =` and `item =`", paste(utils::head(twice, 3), collapse = ", "))), call. = FALSE)
+    }
     if (is.null(ids) || length(ids) != N0 || any(!nzchar(ids)) || anyDuplicated(ids)) {
       ids <- as.character(seq_len(N0))
     }

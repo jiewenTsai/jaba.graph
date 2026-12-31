@@ -197,7 +197,11 @@ graph_note_missing <- function(g) {
 # 取最大的變數有索引欄時說一聲：每人一個值的話，係數、標準誤和 AIC 都不能用。從圖分不出來，所以一定印
 graph_note_maximised <- function(g, what = NULL) {
   cols <- graph_columns(g)
-  v <- Filter(\(v) length(cols[[v]]) > 0L, setdiff(graph_unknown(g), graph_with(g, c("integrate_out", "condition_out"))))
+  gone <- graph_with(g, c("integrate_out", "condition_out"))
+  v <- Filter(\(v) length(cols[[v]]) > 0L, setdiff(graph_unknown(g), gone))
+  # 已經積掉每人的變數時，只有用同一個索引的變數才可能是一人一個。題目參數沒有問題，不用說
+  units <- unlist(cols[gone])
+  if (length(units) > 0L) v <- Filter(\(v) any(cols[[v]] %in% units), v)
   if (length(v) == 0L) return(invisible())
   each <- paste(sprintf("`%s` (index %s)", v, vapply(cols[v], paste, "", collapse = ", ")), collapse = ", ")
   message(sprintf("Maximised: %s. If a variable here has one value per person, the coefficients are biased, and AIC and standard errors are not valid.", each))

@@ -63,3 +63,20 @@ test_that("a missing argument and a misspelt name are named", {
   }), gate_data())
   expect_error(graph_ir(g), "`y` reads `b`, which is not in the model or the data.\n  Did you mean `bb`?", fixed = TRUE)
 })
+
+test_that("the note on maximised variables is about variables of the persons only", {
+  d <- gate_data()
+  m <- jaba_model({
+    b ~ normal(0, 2, dim = J)
+    theta ~ normal(0, 1, dim = N)
+    y ~ bernoulli(logit = theta[person] - b[item]) |> manifest()
+  })
+  expect_no_message(graph_note_maximised(jaba_graph(m, d) |> integrate_out(theta)))
+  expect_message(graph_note_maximised(jaba_graph(m, d)), "Maximised: `b`.*`theta`")
+})
+
+test_that("an id that is given twice stops, and does not become a new number", {
+  Y <- matrix(0:1, 4, 3)
+  expect_error(jaba_data(Y, id = c("a", "b", "b", "c")), "`id` has b more than once. Is this a long table?", fixed = TRUE)
+  expect_identical(attr(jaba_data(Y, id = letters[1:4]), "id"), letters[1:4])
+})

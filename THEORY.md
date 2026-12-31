@@ -20,7 +20,8 @@ one in a smaller set, is a task for automatic differentiation and optimisation. 
 **Where it matters most.** For short tests with categorical answers the layer of the persons decides: each has a few answers, so its
 posterior is far from normal, and more persons do not help. Coverage of 95% intervals for the log slopes of a 2PL with 5 items (300
 simulated data sets of 500 persons, slopes and intercepts drawn from their priors): 0.93 with theta integrated on nodes, 0.68 with
-Laplace's method for theta, 0.04 with one normal approximation for persons and items together. With 20 items the first two agree.
+Laplace's method for theta, 0.04 with one normal approximation for persons and items together. A second-order Laplace approximation has
+0.88 here, 0.80 with 2000 persons, and agrees with the nodes from 10 items on.
 
 ## 1. A posterior is the answer to an optimisation problem
 

@@ -384,7 +384,8 @@ ir_dot <- function(x, view = c("plan", "dag", "moral"), rankdir = c("TB", "LR"),
 }
 
 # 零外部依賴拓撲分層座標佈局
-ir_layout_layered <- function(nodes, edges) {
+# low：每個節點都盡量放低，緊貼它影響的節點，線就少跨層、不穿過別的節點
+ir_layout_layered <- function(nodes, edges, low = FALSE) {
   n <- nrow(nodes)
   if (n == 0L) return(data.frame(x = numeric(), y = numeric(), layer = integer()))
   ids <- nodes$id
@@ -403,7 +404,8 @@ ir_layout_layered <- function(nodes, edges) {
     if (!changed) break
   }
   # 沒有上游的節點放在它影響的節點正上方，不全部擠在最上層
-  for (v in setdiff(ids, dag_e$to)) if (any(dag_e$from == v)) layer[[v]] <- min(layer[dag_e$to[dag_e$from == v]]) - 1L
+  if (low) for (v in ids[order(-layer)]) if (any(dag_e$from == v)) layer[[v]] <- min(layer[dag_e$to[dag_e$from == v]]) - 1L
+  if (!low) for (v in setdiff(ids, dag_e$to)) if (any(dag_e$from == v)) layer[[v]] <- min(layer[dag_e$to[dag_e$from == v]]) - 1L
   # 觀測節點靠最底層對齊
   max_l <- max(layer)
   if (any(nodes$role %in% c("obs", "observed"))) {
@@ -461,14 +463,30 @@ draw_beside <- function(nodes, edges, main = NULL) {
   old_par <- graphics::par(mar = c(0.2, 0.2, if (is.null(main)) 0.2 else 2, 0.2))
   on.exit(graphics::par(old_par), add = TRUE)
   graphics::plot.new()
-  graphics::plot.window(xlim = c(0, 1), ylim = c(-0.3, 1.12), xaxs = "i", yaxs = "i")
   if (!is.null(main)) graphics::title(main = main, cex.main = 1.05)
-  pos <- ir_layout_layered(nodes, edges)
+  # 觀察到的節點先往下推到底，其他的再跟著放低
+  pos <- ir_layout_layered(nodes, edges, low = TRUE)
   gap <- 1 / (max(tabulate(pos$layer)) + 1)
   x <- 0.5 + (pos$x - 0.5) * gap * max(tabulate(pos$layer)); y <- pos$y
+  # 尺寸都先用英寸算：圓、字的大小，和最上最下一排的字要留多少
+  size <- graphics::par("pin")
+  r <- min(0.21, 0.15 * size[2L] / max(pos$layer))
+  fits <- graphics::strwidth(nodes$id, cex = 0.9, units = "inches") < 1.8 * r
+  words <- strsplit(ifelse(fits, nodes$note, nodes$label), "\n", fixed = TRUE)
+  room <- gap * size[1L] - 2 * r - 0.2
+  cex <- min(0.8, room / max(graphics::strwidth(unlist(words), units = "inches")))
+  if (cex < 0.45) {  # 看不清楚的字不如不寫
+    message("plot(): the window is too small for the formulas, so it shows the names only. Make it larger, or use print().")
+    words <- lapply(seq_along(words), \(i) if (fits[i]) character() else nodes$id[i])
+    cex <- 0.6
+  }
+  line <- 0.19 * cex / 0.8
+  top <- max(1.4 * r, max(lengths(words)[y == max(y)]) * line / 2) + 0.06
+  low <- max(1.4 * r, max(lengths(words)[y == min(y)]) * line) + 0.42
+  unit <- 1 / max(size[2L] - top - low, 0.3 * size[2L])
+  graphics::plot.window(xlim = c(0, 1), ylim = c(-low * unit, 1 + top * unit), xaxs = "i", yaxs = "i")
   # 一英寸在圖上的長度，圓才會是圓的
-  inch <- c(diff(graphics::par("usr")[1:2]) / graphics::par("pin")[1L], diff(graphics::par("usr")[3:4]) / graphics::par("pin")[2L])
-  r <- min(0.21, 0.15 * graphics::par("pin")[2L] / max(pos$layer))
+  inch <- c(diff(graphics::par("usr")[1:2]), diff(graphics::par("usr")[3:4])) / size
   side <- ifelse(x < 0.5 - 1e-9, -1, 1)
   a <- match(edges$from, nodes$id); b <- match(edges$to, nodes$id)
   for (k in seq_along(a)) {
@@ -477,30 +495,29 @@ draw_beside <- function(nodes, edges, main = NULL) {
     graphics::arrows(x[a[k]] + d[1L], y[a[k]] + d[2L], x[b[k]] - d[1L], y[b[k]] - d[2L], length = 0.07, angle = 20, col = "#6B7280", lwd = 1.3)
   }
   for (i in seq_along(x)) draw_shape(x[i], y[i], r, nodes$shape[i], nodes$fill[i], nodes$border[i], inch)
-  # 放不進圓的名字移到旁邊
-  fits <- graphics::strwidth(nodes$id, cex = 0.9, units = "inches") < 1.8 * r
   graphics::text(x[fits], y[fits], nodes$id[fits], cex = 0.9, col = ifelse(nodes$role == "observed", "#FFFFFF", "#111827")[fits])
-  words <- strsplit(ifelse(fits, nodes$note, nodes$label), "\n", fixed = TRUE)
-  wide <- max(graphics::strwidth(unlist(words), units = "inches"))
-  cex <- min(0.8, (gap / inch[1L] - 2 * r - 0.2) / wide)
-  step <- graphics::strheight("M") * 1.75 * cex
+  step <- line * inch[2L]
   for (i in seq_along(x)) {
     # 字的那一側有線進來就往下移，有線出去就往上移
     beside <- \(from, to) any((x[to[from == i]] - x[i]) * side[i] > 1e-9)
     move <- if (y[i] <= 0) -0.5 else beside(a, b) - beside(b, a)
     n <- length(words[[i]])
+    if (n == 0L) next
     at <- y[i] + ((n + 1) / 2 - seq_len(n) + move * (n - 1) / 2) * step
-    graphics::text(x[i] + side[i] * (1.35 * r + 0.07) * inch[1L], at, words[[i]], adj = c(if (side[i] > 0) 0 else 1, 0.5), cex = cex,
+    # 墊白底，經過的線不壓到字
+    from <- x[i] + side[i] * (1.35 * r + 0.07) * inch[1L]
+    graphics::rect(from, min(at) - step / 2, from + side[i] * max(graphics::strwidth(words[[i]], cex = cex, font = 2L)), max(at) + step / 2, col = "#FFFFFF", border = NA)
+    graphics::text(from, at, words[[i]], adj = c(if (side[i] > 0) 0 else 1, 0.5), cex = cex,
       col = ifelse(seq_len(n) <= nodes$n_formula[i] + !fits[i], "#111827", "#4B5563"), font = if (fits[i]) 1L else c(2L, rep(1L, n - 1L)))
   }
-  first <- !duplicated(nodes$role)
-  first <- which(first)
-  wide <- graphics::strwidth(nodes$role[first], cex = 0.8) + 0.42 * inch[1L]
+  first <- which(!duplicated(nodes$role))
+  small <- min(0.8, 0.8 * 0.96 * size[1L] / sum(graphics::strwidth(nodes$role[first], cex = 0.8, units = "inches") + 0.42))
+  wide <- graphics::strwidth(nodes$role[first], cex = small) + 0.42 * inch[1L] * small / 0.8
   at <- 0.5 - sum(wide) / 2 + cumsum(c(0, wide[-length(wide)]))
-  low <- 0.18 * inch[2L] - 0.3
+  low <- graphics::par("usr")[3L] + 0.16 * inch[2L]
   for (k in seq_along(first)) {
-    draw_shape(at[k] + 0.08 * inch[1L], low, 0.07, nodes$shape[first[k]], nodes$fill[first[k]], nodes$border[first[k]], inch)
-    graphics::text(at[k] + 0.2 * inch[1L], low, nodes$role[first[k]], adj = c(0, 0.5), cex = 0.8, col = "#4B5563")
+    draw_shape(at[k] + 0.08 * inch[1L], low, 0.07 * small / 0.8, nodes$shape[first[k]], nodes$fill[first[k]], nodes$border[first[k]], inch)
+    graphics::text(at[k] + 0.2 * inch[1L] * small / 0.8, low, nodes$role[first[k]], adj = c(0, 0.5), cex = small, col = "#4B5563")
   }
 }
 

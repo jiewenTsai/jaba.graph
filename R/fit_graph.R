@@ -230,6 +230,11 @@ graph_check_maximised <- function(g, method, name) {
       sprintf("fit(%s, %s)", with_int(v), self), "Or give the SD a number in the model.")
   }
   open <- graph_undeclared(g, names(treated), removed)
+  if (isTRUE(method_caps(method)$keeps_distributions)) {
+    # 這個方法替每個先驗未知的參數保留分布，只需要知道哪個變數是一人一個
+    size <- vapply(graph_size(g), \(s) as.integer(s$dim[1L]), 1L)
+    open <- open[if (any(size[removed] >= max(size[open$node], 0L))) integer() else size[open$node] == max(size[open$node], 0L), , drop = FALSE]
+  }
   if (nrow(open) > 0L) {
     # 觀察變數缺了幾個值，又被別的節點讀到
     gaps <- Filter(\(v) isTRUE(g$nodes[[v]]$observed), open$node)

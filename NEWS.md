@@ -1,5 +1,9 @@
 # jaba.graph (development version)
 
+- `variational()` takes hierarchical priors as they are written in Stan or PyMC: slopes, `student_t()` with an unknown df, `gamma()`,
+  `beta()`, `weibull()`, `logistic()`, `multi_normal()` with `lkj_corr()`, `random_walk()`, `ar1()`, `normal(m, s, lower = 0)`, means such
+  as `W %*% g`, and priors of priors. `integrate_out()` of such a parameter is no longer needed, and changes nothing. Only a variable
+  with one value per person goes to the layer of the latent variables. `double_exponential()` still stops.
 - `plot()` of a graph in a small window shows the names only, and says so. Lines no longer run through nodes, and no words are cut.
 - The note on maximised variables comes only for variables that may have one value per person.
 - `jaba_data()` stops when an `id` is given twice. It gave the persons new numbers.

@@ -59,11 +59,11 @@ test_that("graph_gllvam_spec errors explicitly instead of silently dropping unsu
   # Truncated bounds on non-uniform prior must error
   m_bnd <- jaba_model({
     theta ~ normal(0, 1, dim = N)
-    b ~ normal(0, 1, lower = 0, dim = J)
+    b ~ normal(0, 1, upper = 0, dim = J)
     y ~ bernoulli(logit = theta[person] + b[item], observed = TRUE)
   })
   g_bnd <- jaba_graph(m_bnd, d_list) |> integrate_out(theta)
-  expect_error(graph_gllvam_spec(g_bnd), "lower")
+  expect_error(graph_gllvam_spec(g_bnd), "upper")
 
   # fix(..., as_data = TRUE) must error
   m_fixd <- jaba_model({

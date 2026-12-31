@@ -46,6 +46,7 @@ gllvam_check_statements <- function(g, allow_3pl, disc_lats, inline_fn) {
     }
     if (is.call(e) && !identical(x$dist, "uniform")) {
       bound <- intersect(c("lower", "upper"), names(e))
+      if (length(takes) > 0L && gllvam_above_0(x)) bound <- character()
       if (length(bound) > 0L) refuse(x$name, sprintf("the `%s =`", bound[1L]))
     }
     if (!x$observed) next
@@ -57,6 +58,13 @@ gllvam_check_statements <- function(g, allow_3pl, disc_lats, inline_fn) {
     }
     gllvam_check_answers(g$data[[x$name]], x$name, x$dist, tryCatch(eval(x$args$n, g$data), error = \(e) NULL))
   }
+}
+
+# 參數的先驗 normal(m, s, lower = 0)：唯一支援的截斷
+gllvam_above_0 <- function(x) {
+  e <- x$rhs
+  while (is.call(e) && as.character(e[[1L]])[1L] %in% c("fix", "ordered")) e <- e[[2L]]
+  identical(x$dist, "normal") && identical(e[["lower"]], 0) && is.null(e[["upper"]])
 }
 
 # 作答要在分配的範圍裡。超出範圍的作答照樣算得出數字，而且會收斂
@@ -204,7 +212,7 @@ gllvam_open_functions <- function(e, lat_syms) {
 }
 
 gllvam_bijector_of <- function(dist) {
-  if (dist %in% c("lognormal", "half_normal", "half_t", "exponential", "gamma", "inv_gamma", "pc_sd", "pc_prec")) "log"
+  if (dist %in% c("lognormal", "half_normal", "half_t", "exponential", "gamma", "inv_gamma", "pc_sd", "pc_prec", "weibull", "half_flat", "normal_above_0")) "log"
   else if (dist %in% c("beta")) "logit"
   else if (dist %in% c("uniform")) "interval"
   else if (dist %in% c("dirichlet")) "simplex"
@@ -212,6 +220,28 @@ gllvam_bijector_of <- function(dist) {
   else if (dist %in% c("lkj_corr_cholesky")) "corr_cholesky"
   else if (dist %in% c("inv_wishart")) "cov"
   else "identity"
+}
+
+# 哪些變數在第一層：每人（單位最多的那一種）一個的。其他就算被積掉也是參數，先驗怎麼寫都可以，它們一律保留分布
+gllvam_units <- function(g, latents, dims) {
+  discrete <- Filter(\(v) isTRUE(g$nodes[[v]]$dist %in% dsl_discrete), latents)
+  rest <- setdiff(latents, discrete)
+  if (length(latents) < 2L || length(rest) == 0L) return(latents)
+  marked <- Filter(\(v) !is.null(g$nodes[[v]]$mark), latents)
+  size <- vapply(latents, \(v) as.integer((dims[[v]] %||% 1L)[1L]), 1L)
+  most <- max(size[if (length(marked) > 0L) marked else latents])
+  top <- names(size)[size == most]
+  # 人和題目剛好一樣多時，看標了 latent() 的（或第一個）用哪個索引
+  cols <- lapply(graph_columns(g), graph_unit_of(g))
+  own <- cols[[if (length(marked) > 0L) intersect(marked, top)[1L] else top[1L]]]
+  top <- Filter(\(v) length(own) == 0L || length(cols[[v]]) == 0L || any(cols[[v]] %in% own), top)
+  union(discrete, top)
+}
+
+# 先驗裡只決定位置的引數。讀到其他引數的未知數（尺度、形狀、相關）放最外層：它和它管的變數一起取最高點時沒有最高點
+gllvam_shape_args <- function(x) {
+  location <- if (isTRUE(x$dist %in% c("normal", "lognormal", "student_t", "logistic", "multi_normal"))) c("mu", "mean") else character()
+  x$args[setdiff(names(x$args), location)]
 }
 
 gllvam_resolve_shapes <- function(nodes, dims, data) {
@@ -288,7 +318,7 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
   observed <- names(nodes)[vapply(nodes, \(x) x$op == "~" && isTRUE(x$observed), logical(1))]
   integrated <- graph_with(g, "integrate_out")
   marked <- names(nodes)[vapply(nodes, \(x) !is.null(x$mark), logical(1))]
-  latents <- unique(c(integrated, marked))
+  latents <- gllvam_units(g, unique(c(integrated, marked)), dims)
 
   bitset <- c(
     has_nonlinear_latent = FALSE,
@@ -300,7 +330,7 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
 
   # Scan all nodes for structural traits
   for (x in nodes) {
-    if (isTRUE(x$dist %in% c("markov", "ar1", "random_walk"))) {
+    if (isTRUE(x$dist %in% c("markov", "ar1", "random_walk")) && (x$observed || x$name %in% latents || x$dist == "markov")) {
       bitset[["has_markov_ssm"]] <- TRUE
       reasons <- c(reasons, sprintf("node `%s`: Markov/SSM distribution `%s`", x$name, x$dist))
     }
@@ -312,7 +342,7 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
       bitset[["has_nonsmooth"]] <- TRUE
       reasons <- c(reasons, sprintf("node `%s`: nonsmooth distribution `%s`", x$name, x$dist))
     }
-    sf <- gllvam_scan_expr_features(x$rhs, unknowns)
+    sf <- gllvam_scan_expr_features(as.call(c(list(quote(c)), unname(x$args))), unknowns)
     if (length(sf$nonsmooth) > 0L) {
       bitset[["has_nonsmooth"]] <- TRUE
       reasons <- c(reasons, sprintf("node `%s`: %s", x$name, paste(sf$nonsmooth, collapse = "; ")))
@@ -451,6 +481,12 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
                                           if (length(nd$args) >= 2L) nd$args[[2L]] else NULL))
     unique(unlist(lapply(cands, \(e) intersect(all.vars(inline_all(e)), non_lat_params))))
   })))
+
+  # 能力的標準差不受這個限制：能力已經積掉。它們太多時（例如每組一個）和其他參數一起用常態
+  wide <- sum(vapply(hyper_vars, \(v) prod(dims[[v]] %||% 1L), 1)) > 15
+  if (wide) hyper_vars <- Filter(\(v) prod(dims[[v]] %||% 1L) == 1, hyper_vars)
+  shaping <- unique(unlist(lapply(nodes[non_lat_params], \(x) lapply(gllvam_shape_args(x), \(e) all.vars(inline_all(e))))))
+  hyper_vars <- union(hyper_vars, intersect(shaping, non_lat_params))
 
   layer_of <- list()
   gmrf_blocks <- list()

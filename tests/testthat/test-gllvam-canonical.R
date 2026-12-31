@@ -83,7 +83,7 @@ test_that("declaration-level gllvam view is invariant across 2PL, raters, growth
   vr2 <- graph_gllvam_view(jaba_graph(mr2, d_rat) |> integrate_out(zt, zu))
   expect_true(vr1$certified && vr2$certified)
   expect_equal(vr1$slot5_structure$layer_of$theta, "layer1_theta_std")
-  expect_equal(vr1$slot5_structure$layer_of$u, "layer2_u_centered")
+  expect_equal(vr1$slot5_structure$layer_of$u, "layer2_u")
   expect_equal(vr1$counts$dim_h, 2L)
 })
 

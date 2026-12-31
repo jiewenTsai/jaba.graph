@@ -173,7 +173,8 @@ spec_canonical_prior_args <- function(dist, raw_args, inline_fn) {
 
   out_exprs <- switch(
     dist,
-    normal = match_slots(list(
+    normal = ,
+    normal_above_0 = match_slots(list(
       list(keys = c("mean", "mu"), default = quote(0)),
       list(keys = c("sd", "sigma"), default = quote(1))
     )),
@@ -236,6 +237,28 @@ spec_canonical_prior_args <- function(dist, raw_args, inline_fn) {
     lkj_corr_cholesky = match_slots(list(
       list(keys = c("eta", "shape"), default = quote(1))
     )),
+    random_walk = match_slots(list(
+      list(keys = "sigma", default = NULL),
+      list(keys = "init_sigma", default = NULL)
+    )),
+    ar1 = match_slots(list(
+      list(keys = "rho", default = NULL),
+      list(keys = "sigma", default = NULL)
+    )),
+    weibull = match_slots(list(
+      list(keys = "shape", default = NULL),
+      list(keys = "scale", default = NULL)
+    )),
+    logistic = match_slots(list(
+      list(keys = "mu", default = NULL),
+      list(keys = "s", default = NULL)
+    )),
+    multi_normal = {
+      if (!is.null(raw_args$prec)) stop("jaba.torch does not take `prec =` in the prior of a parameter; use `cov =`, or `sd =` with `corr =`.", call. = FALSE)
+      if (is.null(raw_args$cov)) raw_args[c("mu", "sd", "corr")] else raw_args[c("mu", "cov")]
+    },
+    flat = ,
+    half_flat = list(),
     inv_wishart = match_slots(list(
       list(keys = c("df", "nu"), default = quote(3)),
       list(keys = c("Sigma", "S", "scale", "Psi"), default = quote(1))
@@ -250,9 +273,9 @@ spec_canonical_prior_args <- function(dist, raw_args, inline_fn) {
       list(keys = c("mean", "mu", "loc"), default = quote(0)),
       list(keys = c("sd", "sigma", "scale"), default = quote(1))
     )),
-    unname(raw_args)
+    graph_stop(sprintf("jaba.torch does not have %s() as the prior of a parameter.", dist), more = "Fit the model with another method: ecm(), gibbs() or nuts().")
   )
-  lapply(out_exprs, \(e) spec_ast_to_json(inline_fn(e)))
+  lapply(unname(out_exprs), \(e) spec_ast_to_json(inline_fn(e)))
 }
 
 #' Export a certified GLLVAM `jaba_graph` to JSON Schema v1.0 + binary Fortran-order data
@@ -503,13 +526,14 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
   prior_block_spec <- function(v, layer_tag) {
     nd <- nodes[[v]]
     dist <- nd$dist %||% "normal"
+    if (gllvam_above_0(nd)) dist <- "normal_above_0"
     bij <- gllvam_bijector_of(dist)
     dm <- as.integer(dims[[v]] %||% 1L)
     nat_dim <- as.integer(prod(dm))
     wrap <- spec_parse_wrappers(nd$rhs, dm, g$data, var_name = v)
     base_nms <- if (is.call(wrap$base)) (names(wrap$base) %||% character()) else character()
     arg_nms <- names(nd$args %||% list()) %||% character()
-    if (!identical(dist, "uniform") && any(c("lower", "upper") %in% c(base_nms, arg_nms))) {
+    if (!dist %in% c("uniform", "normal_above_0") && any(c("lower", "upper") %in% c(base_nms, arg_nms))) {
       stop(sprintf("graph_gllvam_spec: truncated bounds (`lower`/`upper`) on `%s` (%s) are not supported by GLLVAM spec export", v, dist),
            call. = FALSE)
     }

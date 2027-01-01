@@ -794,7 +794,9 @@ dsl_match <- function(rhs) {
   lower <- args[["lower"]]
   upper <- args[["upper"]]
   observed <- dsl_parse_observed_flag(args[["observed"]], paste0(dist, "()"))
-  extra <- c("dim", "lower", "upper", "observed")
+  # lower、upper 是 uniform() 自己的引數，不是截斷
+  if (any(c("lower", "upper") %in% spec$args)) lower <- upper <- NULL
+  extra <- setdiff(c("dim", "lower", "upper", "observed"), spec$args)
   args <- args[!nm %in% extra]
   nm <- nm[!nm %in% extra]
   bad <- setdiff(nm[nm != ""], spec$args)
@@ -2445,6 +2447,34 @@ dsl_validate_coords <- function(coords) {
   coords
 }
 
+# 一個敘述讀到的名稱
+dsl_stmt_vars <- function(s) {
+  c(all.vars(s$value), unlist(lapply(s$args, all.vars)),
+    if (!is.null(s$mixture)) c(all.vars(s$mixture$weight), unlist(lapply(s$mixture$comps, all.vars))))
+}
+
+# mixture() 和 loglik() 的遺漏值：整列都缺的列不算（obs 是 NA）。別的敘述沒讀到的變數，NA 換成 0（fill），
+# 免得後面以為還有沒建模的遺漏值
+dsl_ll_rows <- function(s, n, data, stmts, what) {
+  out <- list(obs = numeric(n), fill = list())
+  if (length(s$lhs_vars) == 0L) return(out)
+  gone <- vapply(s$lhs_vars, \(v) {
+    x <- data[[v]]
+    if (length(dim(x)) < 2L) return(if (length(x) == n) as.vector(is.na(x)) else rep(FALSE, n))
+    if (nrow(x) == n) apply(is.na(x), 1L, any) else rep(FALSE, n)
+  }, logical(n))
+  gone <- rowSums(matrix(gone, n))
+  if (any(gone > 0 & gone < length(s$lhs_vars))) {
+    stop(sprintf("jaba_model: multi-outcome %s() target c(%s) has partly missing rows; all outcomes on a row must be jointly observed or jointly missing",
+      what, paste(s$lhs_vars, collapse = ", ")), call. = FALSE)
+  }
+  if (!any(gone > 0)) return(out)
+  out$obs[gone > 0] <- NA_real_
+  read <- unique(unlist(lapply(stmts, \(st) if (!identical(st$name, s$name)) dsl_stmt_vars(st))))
+  out$fill <- lapply(data[setdiff(s$lhs_vars, read)], \(x) replace(x, is.na(x), 0))
+  out
+}
+
 #' Translate the embedded DSL syntax to IR statements
 #'
 #' @param model A `jaba_dsl` object from [jaba_model()].
@@ -2684,40 +2714,9 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
         }
         ll_call <- as.call(c(list(as.name("log_mix_k"), rw$expr), comp_idx))
       }
-      # 處理 mixture() 觀測結果中的遺漏值 NA：將遺漏列的 .jaba_ll_k 標為 NA（ir$row_obs = FALSE），
-      # 並於該變數未被其他敘述引用時將 NA 位置以 0 安全填補，避免 check_missing 誤報未建模
-      ll_obs_vec <- numeric(n_ll)
-      if (length(s$lhs_vars) > 0L) {
-        row_na_mat <- lapply(s$lhs_vars, \(lv) {
-          dv <- data[[lv]]
-          if (is.null(dim(dv)) || length(dim(dv)) == 1L) {
-            if (length(dv) == n_ll) is.na(dv) else rep(FALSE, n_ll)
-          } else {
-            if (nrow(dv) == n_ll) apply(is.na(dv), 1L, any) else rep(FALSE, n_ll)
-          }
-        })
-        if (length(row_na_mat) > 1L) {
-          na_sum <- Reduce(`+`, lapply(row_na_mat, as.integer))
-          if (any(na_sum > 0L & na_sum < length(row_na_mat))) {
-            stop(sprintf("jaba_model: multi-outcome mixture() target c(%s) has partly missing rows; all outcomes on a row must be jointly observed or jointly missing",
-              paste(s$lhs_vars, collapse = ", ")), call. = FALSE)
-          }
-        }
-        na_rows_ll <- Reduce(`|`, row_na_mat)
-        if (any(na_rows_ll)) {
-          ll_obs_vec[na_rows_ll] <- NA_real_
-          other_refs <- unique(unlist(lapply(stmts, \(st) {
-            if (identical(st$name, s$name)) return(character())
-            c(all.vars(st$value), unlist(lapply(st$args, all.vars)),
-              if (!is.null(st$mixture)) c(all.vars(st$mixture$weight), unlist(lapply(st$mixture$comps, all.vars))))
-          })))
-          for (lv in setdiff(s$lhs_vars, other_refs)) {
-            dv_clean <- data[[lv]]
-            dv_clean[is.na(dv_clean)] <- 0
-            overrides[[lv]] <- dv_clean
-          }
-        }
-      }
+      ll_rows <- dsl_ll_rows(s, n_ll, data, stmts, "mixture")
+      overrides[names(ll_rows$fill)] <- ll_rows$fill
+      ll_obs_vec <- ll_rows$obs
       overrides[[s$name]] <- ll_obs_vec
       ctx$dims[[s$name]] <- as.integer(n_ll)
       stmt_ll <- call("~", call("[", as.name(s$name), iv$i), call("dloglik", ll = ll_call))
@@ -2736,31 +2735,9 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
           }
         }
         n_ll <- dsl_rows(s$args$ll, ctx$dims)
-        ll_obs_vec <- numeric(n_ll)
-        if (length(s$lhs_vars) > 0L) {
-          row_na_mat <- lapply(s$lhs_vars, \(lv) {
-            dv <- data[[lv]]
-            if (is.null(dim(dv)) || length(dim(dv)) == 1L) {
-              if (length(dv) == n_ll) is.na(dv) else rep(FALSE, n_ll)
-            } else {
-              if (nrow(dv) == n_ll) apply(is.na(dv), 1L, any) else rep(FALSE, n_ll)
-            }
-          })
-          na_rows_ll <- Reduce(`|`, row_na_mat)
-          if (any(na_rows_ll)) {
-            ll_obs_vec[na_rows_ll] <- NA_real_
-            other_refs <- unique(unlist(lapply(stmts, \(st) {
-              if (identical(st$name, s$name)) return(character())
-              c(all.vars(st$value), unlist(lapply(st$args, all.vars)),
-                if (!is.null(st$mixture)) c(all.vars(st$mixture$weight), unlist(lapply(st$mixture$comps, all.vars))))
-            })))
-            for (lv in setdiff(s$lhs_vars, other_refs)) {
-              dv_clean <- data[[lv]]
-              dv_clean[is.na(dv_clean)] <- 0
-              overrides[[lv]] <- dv_clean
-            }
-          }
-        }
+        ll_rows <- dsl_ll_rows(s, n_ll, data, stmts, "loglik")
+        overrides[names(ll_rows$fill)] <- ll_rows$fill
+        ll_obs_vec <- ll_rows$obs
         overrides[[s$name]] <- ll_obs_vec
         ctx$dims[[s$name]] <- as.integer(n_ll)
         s$kind <- "obs"
@@ -2902,10 +2879,7 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
   }
 
   # 未知數不在 data 裡，模式裡也沒有東西用到它：多半是忘了給資料
-  used <- unique(unlist(lapply(stmts, \(s) {
-    c(all.vars(s$value), unlist(lapply(s$args, all.vars)), all.vars(s$lower), all.vars(s$upper),
-      if (!is.null(s$mixture)) c(all.vars(s$mixture$weight), unlist(lapply(s$mixture$comps, all.vars))))
-  })))
+  used <- unique(unlist(lapply(stmts, \(s) c(dsl_stmt_vars(s), all.vars(s$lower), all.vars(s$upper)))))
   unused <- vapply(stmts, \(s) s$kind == "stoch" && !isTRUE(s$standalone_ll) && is.null(data[[s$name]]) && !s$name %in% used, logical(1))
   if (any(unused)) {
     v <- defined[unused][1]

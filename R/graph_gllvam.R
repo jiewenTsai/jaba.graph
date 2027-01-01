@@ -164,12 +164,10 @@ gllvam_extract_outcome_link <- function(node, allow_3pl = TRUE, disc_lats = char
     return(list(ok = TRUE, dist = "lognormal", link = "log", eta = mu, extra = list(sd = sd)))
   }
   if (dist %in% c("poisson", "neg_binomial", "negative_binomial")) {
-    if (!is.null(args$log)) return(list(ok = TRUE, dist = dist, link = "log", eta = args$log, extra = args[setdiff(names(args), "log")]))
-    lam <- args$lambda %||% args$mu %||% args[[1L]]
-    if (is.call(lam) && is.name(lam[[1L]]) && as.character(lam[[1L]]) == "exp") {
-      return(list(ok = TRUE, dist = dist, link = "log", eta = lam[[2L]], extra = list()))
-    }
-    return(list(ok = TRUE, dist = dist, link = "identity", eta = lam, extra = list()))
+    extra <- args[setdiff(names(args), c("mu", "log"))]
+    if (!is.null(args$log)) return(list(ok = TRUE, dist = dist, link = "log", eta = args$log, extra = extra))
+    exp_of <- is.call(args$mu) && identical(args$mu[[1L]], as.name("exp"))
+    return(list(ok = TRUE, dist = dist, link = if (exp_of) "log" else "identity", eta = if (exp_of) args$mu[[2L]] else args$mu, extra = extra))
   }
   if (dist %in% c("ordered_logistic", "ordered_probit", "ordlogit", "ordprobit")) {
     eta <- args$eta %||% args$logit %||% args$mu %||% args[[1L]]
@@ -220,6 +218,33 @@ gllvam_bijector_of <- function(dist) {
   else if (dist %in% c("lkj_corr_cholesky")) "corr_cholesky"
   else if (dist %in% c("inv_wishart")) "cov"
   else "identity"
+}
+
+# 類別有幾個：機率那個向量的長度。逐項看式子，讀不出來時是 NA（不猜）。n 是有幾個單位：式子裡每單位一個的變數算 1
+gllvam_n_classes <- function(e, dims, data, n = -1L) {
+  shape <- \(x) {
+    v <- as.character(x)
+    as.integer(if (v %in% names(dims)) dims[[v]] else dim(data[[v]]) %||% length(data[[v]]))
+  }
+  known <- \(x) is.name(x) && as.character(x) %in% c(names(dims), names(data))
+  if (is.numeric(e)) return(length(e))
+  if (is.name(e)) return(if (!known(e)) NA_integer_ else if (length(shape(e)) == 1L && shape(e) == n) 1L else utils::tail(shape(e), 1L))
+  if (!is.call(e)) return(NA_integer_)
+  f <- deparse1(e[[1L]])
+  if (f == "[") {
+    # 最後一個索引：空著是整列，1:K 是 K 個，其他是一個
+    whole <- identical(e[[length(e)]], quote(expr = ))
+    if (whole) return(if (known(e[[2L]])) utils::tail(shape(e[[2L]]), 1L) else NA_integer_)
+    k <- e[[length(e)]]
+    if (!is.call(k) || !identical(k[[1L]], as.name(":"))) return(1L)
+    return(tryCatch(length(eval(k, data, baseenv())), error = \(e) NA_integer_))
+  }
+  args <- as.list(e)[-1L]
+  if (f == "%*%") return(if (known(args[[1L]])) shape(args[[1L]])[1L] else NA_integer_)
+  size <- vapply(args, gllvam_n_classes, 1L, dims = dims, data = data, n = n)
+  if (f == "c") return(sum(size))
+  if (f %in% c("(", "+", "-", "*", "/", "^", "exp", "log", "softmax")) return(max(size))
+  tryCatch(length(eval(e, data, baseenv())), error = \(e) NA_integer_)  # 只有資料的式子，例如 rep(1 / C, C)
 }
 
 # 哪些變數在第一層：每人（單位最多的那一種）一個的。其他就算被積掉也是參數，先驗怎麼寫都可以，它們一律保留分布
@@ -284,6 +309,10 @@ gllvam_resolve_shapes <- function(nodes, dims, data) {
         }
       }
       shapes[[nm]] <- if (!is.na(d_k) && d_k >= 2L) c(n_rows, as.integer(d_k)) else dm
+    } else if (dist == "dirichlet" && !is.null(nd$dim_expr)) {
+      # dim = J 是 J 列，每列一個機率向量；長度是 alpha 的長度
+      k <- tryCatch(length(eval(nd$args[["alpha"]], envir = data)), error = \(e) NA_integer_)
+      shapes[[nm]] <- if (is.na(k)) dm else c(dm, as.integer(k))
     } else {
       shapes[[nm]] <- dm
     }
@@ -408,7 +437,7 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
           if (identical(e[[1L]], as.name("%*%"))) {
             return(as.call(c(list(as.name("["), e), ix)))
           }
-          as.call(lapply(as.list(e), \(a) if (missing(a)) quote(expr = ) else push_z(a)))
+          as.call(c(e[[1L]], lapply(as.list(e)[-1L], \(a) if (missing(a)) quote(expr = ) else push_z(a))))
         }
         mu_ix <- push_z(mu_loc)
         z_ix <- as.call(c(list(as.name("["), z_loc), ix))
@@ -590,17 +619,19 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
         dm_d <- dims[[dv]] %||% 1L
         if (length(dm_d) >= 2L) as.integer(2L^as.integer(dm_d[2L])) else 2L
       } else {
-        p_arg <- nd$args$prob %||% nd$args$p %||% nd$args$logit %||% nd$args[[1L]]
-        if (is.name(p_arg) && as.character(p_arg) %in% names(dims) && !anyNA(dims[[as.character(p_arg)]])) {
-          as.integer(prod(dims[[as.character(p_arg)]]))
-        } else {
-          as.integer(tryCatch({
-            ev <- eval(p_arg, envir = data)
-            if (is.matrix(ev)) ncol(ev) else length(ev)
-          }, error = \(e) 2L))
+        {
+          p <- nd$args[["p"]] %||% nd$args[["logit"]]
+          # 只寫一個名稱時它就是那個向量，和單位一樣長也是
+          gllvam_n_classes(inline_all(p), dims, data, if (is.name(p)) -1L else as.integer((dims[[dv]] %||% 1L)[1L]))
         }
       }
-      C_classes <- as.integer(C_classes * max(2L, k_c))
+      if (is.na(k_c)) {
+        bitset[["has_nonlinear_latent"]] <- TRUE
+        reasons <- c(reasons, sprintf("the number of classes of `%s` cannot be read from `%s`; write the probabilities as one variable, such as p or p[g, ]",
+          dv, deparse1(nd$args[["p"]] %||% nd$args[["logit"]])))
+        k_c <- 1L
+      }
+      C_classes <- as.integer(C_classes * k_c)
     }
   }
 

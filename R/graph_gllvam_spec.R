@@ -541,7 +541,7 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
     unc_dim <- if (!is.null(wrap$fix_vals)) {
       as.integer(sum(is.na(wrap$fix_vals)))
     } else if (identical(bij, "simplex")) {
-      as.integer(nat_dim - 1L)
+      as.integer(nat_dim - nat_dim / dm[length(dm)])  # 每列少一個：一列的機率加起來是 1
     } else if (bij %in% c("corr", "corr_cholesky") && length(dm) == 2L) {
       as.integer(dm[1L] * (dm[1L] - 1L) / 2L)
     } else if (identical(bij, "cov") && length(dm) == 2L) {

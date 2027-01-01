@@ -33,7 +33,7 @@ graph_inliner <- function(g, dims = lapply(graph_size(g), `[[`, "dim")) {
           if (identical(e[[1L]], as.name("%*%"))) {
             return(as.call(c(list(as.name("["), e), ix)))
           }
-          as.call(lapply(as.list(e), \(a) if (missing(a)) quote(expr = ) else push_ix(a)))
+          as.call(c(e[[1L]], lapply(as.list(e)[-1L], \(a) if (missing(a)) quote(expr = ) else push_ix(a))))
         }
         push_ix(r_expr)
       }
@@ -63,5 +63,6 @@ graph_substitute <- function(expr, env_map) {
       return(env_map[[nm]](ix))
     }
   }
-  as.call(lapply(as.list(expr), function(a) if (missing(a)) quote(expr = ) else graph_substitute(a, env_map)))
+  # The name of the function stays: a variable may be called phi, and pnorm() becomes phi()
+  as.call(c(expr[[1L]], lapply(as.list(expr)[-1L], function(a) if (missing(a)) quote(expr = ) else graph_substitute(a, env_map))))
 }

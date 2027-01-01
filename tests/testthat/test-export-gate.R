@@ -15,12 +15,6 @@ test_that("a part of a statement that jaba.torch does not have stops the export"
     theta ~ normal(0, 1, dim = N) |> latent()
     y ~ normal(theta[person] - b[item], 1, lower = 0) |> manifest()
   })), "does not take the `lower =` of `y`", fixed = TRUE)
-  expect_error(send(jaba_model({
-    b ~ normal(0, 2, dim = J)
-    phi ~ half_normal(2)
-    theta ~ normal(0, 1, dim = N) |> latent()
-    y ~ negative_binomial(exp(theta[person] - b[item]), phi) |> manifest()
-  })), "does not take the argument `phi =`", fixed = TRUE)
 })
 
 test_that("answers outside the range of their distribution stop", {

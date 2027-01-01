@@ -37,7 +37,7 @@ origin_blocks <- function(o, v, rows) {
   }
   link <- do.call(rbind, link)
   n <- length(ir$def[[v]])
-  root <- graph_groups_of(n + max(id), link[, 2L], n + id[link[, 1L]])[seq_len(n)]
+  root <- ir_groups(n + max(id), link[, 2L], n + id[link[, 1L]])[seq_len(n)]
   match(root, unique(root))
 }
 

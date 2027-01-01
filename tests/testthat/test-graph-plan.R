@@ -20,8 +20,6 @@ test_that("dsl_translate emits per-variable rules and preserves jaba compatibili
   expect_equal(tr_mix$rules$s, list(rule = "quadrature", n_points = 7))
   # jaba compatibility: tr$latent keys stay strictly within c("quadrature","grid","laplace","sum","auto")
   expect_true(all(names(tr_mix$latent) %in% c("quadrature", "grid", "laplace", "sum", "auto")))
-  expect_equal(tr_mix$sr_adaptive, 7)
-  expect_equal(tr_mix$vi, list(vi_method = "dadvi", S = 16))
 
   # 2. Two quadrature variables with distinct point counts
   m_q2 <- jaba_model({
@@ -33,7 +31,6 @@ test_that("dsl_translate emits per-variable rules and preserves jaba compatibili
   tr_q2 <- dsl_translate(m_q2, dat)
   expect_equal(tr_q2$rules$g$n_points, 15)
   expect_equal(tr_q2$rules$s$n_points, 5)
-  expect_equal(tr_q2$sr_adaptive, c(g = 15L, s = 5L))
 })
 
 test_that("ir_transform v2 handles static/dynamic bounds, Jacobians, open support, and ordered(lower)", {

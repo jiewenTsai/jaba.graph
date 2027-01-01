@@ -1,5 +1,11 @@
 # jaba.graph (development version)
 
+- `|> cut()` inside a model stops and says what to write: the model without it, then `jaba_graph(model, data) |> cut_from(theta, y)`.
+  No method could fit a model with `|> cut()`; each one sent you to another.
+- `dsl_translate()` no longer returns `sr_adaptive`, `sr_grid`, `vi`, `fix`, `map` and `cut`. The method of each latent variable is in
+  `rules`, the fixed values in `held`.
+- `variational()` stops when an outcome or a latent variable lacks an argument, such as `ordered_logistic(eta, scale = s)` without
+  `cutpoints` or `binomial(p = plogis(eta))` without `n`. It took another argument in its place.
 - `variational()` has no `curvature`, `louis_gamma`, `fisher_draws` and `sparse_curvature` any more: the curvature is the exact one. With
   a network (`nn_monotone()`, `nn_mlp()`) a fit could end on a saddle and say that it converged; it now goes on to a mode. **Fit these
   models again.**

@@ -41,9 +41,8 @@ fit.jaba_graph <- function(object, method, ...) {
 #' @return `graph_method()`: an object of class `jaba_method`. `fit_graph()`: a fit. `graph_marked_model()`: a model.
 #' @export
 #' @keywords internal
-# Legacy default capabilities for callers that invoke the 4-argument graph_method()
-# (notably zero-edit frozen jaba.rtmb: direct_max, elgm, nuts).
-graph_legacy_capabilities <- function(name) {
+# 方法沒說的能力用這一份。ecm、gibbs、nuts 三列給只寫名稱的呼叫（graph_method("ecm", "ml")）；引擎自己的方法都帶 capabilities
+graph_default_capabilities <- function(name) {
   base <- list(
     mode = "point",
     supports_actions = c("integrate_out", "profile_out", "condition_out"),
@@ -57,11 +56,8 @@ graph_legacy_capabilities <- function(name) {
   )
   over <- switch(name,
     ecm = list(mode = "point", supports_actions = c("integrate_out", "profile_out", "condition_out"), has_marginal_lik = TRUE),
-    direct_max = list(mode = "point", supports_actions = c("integrate_out", "profile_out"), has_marginal_lik = TRUE),
     gibbs = list(mode = "mcmc", supports_actions = c("integrate_out", "condition_out", "cut_from"), supports_crossed_mixed = TRUE, supports_fix_integrated = TRUE, has_marginal_lik = FALSE),
     nuts = list(mode = "mcmc", supports_actions = c("integrate_out", "condition_out"), supports_crossed_mixed = TRUE, has_marginal_lik = FALSE),
-    elgm = list(mode = "bayes", supports_actions = "integrate_out", has_marginal_lik = TRUE),
-    vi = list(mode = "vi", supports_actions = "integrate_out", has_marginal_lik = FALSE),
     list()
   )
   utils::modifyList(base, over)
@@ -71,7 +67,7 @@ graph_method <- function(name, objective = NULL, integral = NULL, args = list(),
   # 使用者寫的那一行，停下時照抄
   up <- sys.parent()
   call <- if (up > 0L && identical(deparse1(sys.call(up)[[1L]]), name)) match.call(sys.function(up), sys.call(up), envir = parent.frame(2L))
-  caps <- graph_legacy_capabilities(name)
+  caps <- graph_default_capabilities(name)
   if (!is.null(capabilities)) caps <- utils::modifyList(caps, capabilities)
   structure(list(name = name, objective = objective, integral = integral, args = args, capabilities = caps, call = call),
     class = c(paste0("jaba_method_", name), "jaba_method"))
@@ -100,15 +96,10 @@ print.jaba_method <- function(x, ...) {
   invisible(x)
 }
 
-# 每個方法能接受哪些動作
-graph_can <- list(
-  ecm = c("integrate_out", "profile_out", "condition_out"), direct_max = c("integrate_out", "profile_out"),
-  gibbs = c("integrate_out", "condition_out", "cut_from"), nuts = c("integrate_out", "condition_out"), elgm = "integrate_out", vi = "integrate_out")
-
 # 圖和方法合不合。不合就停下，印出可以跑的那幾行
 graph_check_fit <- function(g, method, name = "g") {
   treated <- graph_treated(g)
-  caps <- method$capabilities %||% graph_legacy_capabilities(method$name)
+  caps <- method_caps(method)
   maximises <- identical(caps$mode, "point")
   self <- sprintf("%s()", method$name)
   without <- \(do) graph_code(Filter(\(a) !a$do %in% do, g$actions))
@@ -119,9 +110,7 @@ graph_check_fit <- function(g, method, name = "g") {
         sprintf("fit(%s, gibbs())", graph_code(Filter(\(a) length(a$vars) > 0L, lapply(g$actions, \(a) utils::modifyList(a, list(vars = setdiff(a$vars, v))))))))
     }
   }
-  if (method$name == "vi") graph_stop("vi() is not open yet.", sprintf("fit(%s, ecm())", name))
-  allowed_actions <- caps$supports_actions %||% graph_can[[method$name]] %||% names(graph_verbs)
-  bad <- setdiff(treated, allowed_actions)
+  bad <- setdiff(treated, caps$supports_actions)
   if ("profile_out" %in% bad) {
     v <- paste(names(treated)[treated == "profile_out"], collapse = ", ")
     names_ <- names(treated)[treated == "profile_out"]
@@ -248,7 +237,7 @@ graph_check_maximised <- function(g, method, name) {
         sprintf("Or leave out the rows without `%s`.", gaps[1L]))
     }
     what <- paste(sprintf("`%s`%s", open$node, ifelse(nzchar(open$index), sprintf(" (index %s)", open$index), "")), collapse = " and ")
-    caps_m <- method$capabilities %||% graph_legacy_capabilities(method$name)
+    caps_m <- method_caps(method)
     can_max <- identical(caps_m$mode, "point") && !any(vapply(open$node, \(v) length(setdiff(graph_scale_of(g, v), removed)) > 0L, NA)) &&
       !any(vapply(open$node, \(v) g$nodes[[v]]$dist %in% dsl_discrete, NA))
     ml_stops <- identical(method$objective, "ml") && length(graph_ml_loses(g, removed, union(profiled, open$node))) > 0L
@@ -373,7 +362,7 @@ graph_marked_model <- function(g, integral = NULL, default = list()) {
 
 # 交叉的隨機效果（人和題目都積掉）：不支援混合交叉的方法才強制全用 laplace()
 graph_default_crossed <- function(g, method) {
-  caps <- method$capabilities %||% graph_legacy_capabilities(method$name)
+  caps <- method_caps(method)
   if (isTRUE(caps$supports_crossed_mixed) || identical(caps$mode, "mcmc")) return(method)
   v <- graph_crossed(g)
   if (length(v) == 0L) return(method)
@@ -502,7 +491,7 @@ renamed_arguments <- c(
 #' @export
 graph_method_dots <- function(name, ...) {
   extra <- names(list(...)) %||% rep("", ...length())
-  caps <- graph_legacy_capabilities(name)
+  caps <- graph_default_capabilities(name)
   if ("objective" %in% extra) graph_stop(sprintf("%s() has no `objective`: it %s the posterior.", name, if (identical(caps$mode, "bayes") || identical(caps$mode, "vi")) "approximates" else "draws from"), sprintf("fit(m, %s())", name))
   old <- intersect(extra, names(renamed_arguments))[1L]
   if (!is.na(old)) stop(sprintf("%s(): `%s` is now `%s`.", name, old, renamed_arguments[[old]]), call. = FALSE)

@@ -4,13 +4,12 @@
 # 每個分布的平均：n 個，參數是已經求值的清單
 mean_dists <- list(
   dnorm = \(n, a) a$mean, dlnorm = \(n, a) exp(a$meanlog + a$sdlog^2 / 2), dbern = \(n, a) a$prob,
-  dbern_3pl = \(n, a) a$g + (1 - a$g) * stats::plogis(a$eta), dbin = \(n, a) a$size * a$prob, dpois = \(n, a) a$lambda,
+  dbin = \(n, a) a$size * a$prob, dpois = \(n, a) a$lambda,
   dexp = \(n, a) 1 / a$rate, dgamma = \(n, a) a$shape * a$scale, dbeta = \(n, a) a$shape1 / (a$shape1 + a$shape2),
   dunif = \(n, a) (a$min + a$max) / 2, dlogis = \(n, a) a$location, dt = \(n, a) ifelse(a$df > 1, a$mu, NaN),
-  dweib = \(n, a) a$scale * gamma(1 + 1 / a$shape), dnegbin = \(n, a) a$size * (1 - a$prob) / a$prob, dnegbin_log = \(n, a) exp(a$log_mu),
+  dweib = \(n, a) a$scale * gamma(1 + 1 / a$shape), dnegbin = \(n, a) a$size * (1 - a$prob) / a$prob,
   dald = \(n, a) a$mu + a$sigma * ((1 - a$tau) / a$tau - a$tau / (1 - a$tau)),
-  dinvgamma = \(n, a) ifelse(a$shape > 1, 1 / (a$rate * (a$shape - 1)), Inf), dzipois = \(n, a) (1 - a$zi) * a$lambda,
-  dzipois_logit = \(n, a) stats::plogis(-a$logit_zi) * exp(a$log_lambda), dzinb = \(n, a) (1 - a$zi) * a$size * (1 - a$prob) / a$prob
+  dinvgamma = \(n, a) ifelse(a$shape > 1, 1 / (a$rate * (a$shape - 1)), Inf), dzipois = \(n, a) (1 - a$zi) * a$lambda
 )
 
 # 類別 1 到 K：每一類的機率
@@ -131,7 +130,7 @@ predict.jaba_graph_fit <- function(object, newdata = NULL, type = "response", me
     sim_once(ir, plan, values, given, g$model$env %||% baseenv(), table, keep = seen)[out]
   }
   first <- at(1L)
-  if (direct && g$nodes[[type]]$dist %in% c("categorical", "categorical_logit", "markov")) return(predict_classes(g, type, worlds))
+  if (direct && g$nodes[[type]]$dist %in% c("categorical", "markov")) return(predict_classes(g, type, worlds))
   weight <- lapply(stats::setNames(nm = out), \(v) predict_weight(ir, v, worlds))
   total <- square <- lapply(first, \(x) x * 0)
   for (s in seq_len(worlds$n)) {

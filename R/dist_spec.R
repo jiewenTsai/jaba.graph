@@ -2,8 +2,7 @@
 #
 # 每個分配一筆：
 # - pos：BUGS 的位置參數順序（`dnorm(0, 1)` 的第二個是 tau）
-# - canon：標準參數名稱，等於 densities.R 裡 vec_dist 函數的引數名稱（沿用 nimble 的標準化名稱，
-#   早期版本由 nimble 剖析，名稱相同才能逐一比對）
+# - canon：標準參數名稱，等於 R/ir_logjoint.R 裡密度的引數名稱（沿用 nimble 的標準化名稱）
 # - alt：替代參數化。名稱是 BUGS 裡可寫的替代名稱，值是 dist_alt(標準名稱, 換算式)；
 #   換算式可以用同一個敘述裡的其他參數（例如 dweib 的 lambda 換成 scale 要用到 shape）
 #
@@ -44,9 +43,9 @@ dist_spec <- list(
   dinvwish = list(pos = c("df", "scale"), canon = c("df", "scale"), alt = list()),
   # 自訂對數概似（內嵌語法的 loglik()）：每列的對數密度就是 ll
   dloglik = list(pos = "ll", canon = "ll", alt = list()),
-  # 設限資料：c ~ dinterval(t, cut)。不是密度，由 censor_lines()（build.R）換成區間機率
+  # 設限資料：c ~ dinterval(t, cut)。不是密度，引擎換成區間機率
   dinterval = list(pos = c("t", "c"), canon = c("t", "c"), alt = list()),
-  # jaba 自己的分配（密度見 densities.R）
+  # jaba 自己的分配
   dordlogit = list(pos = c("eta", "cut"), canon = c("eta", "cut"), alt = list()),
   dordprobit = list(pos = c("eta", "cut"), canon = c("eta", "cut"), alt = list()),
   # 部分給分（PCM／GPCM）：類別 1..K，log P(k) ∝ disc * sum_{h < k} (eta - cut[h])

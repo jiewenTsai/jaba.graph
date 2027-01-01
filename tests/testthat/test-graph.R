@@ -172,6 +172,6 @@ test_that("plates, factors and groups come from the index columns", {
     y ~ bernoulli(logit = eta - (r[r1] + r[r2]) / 2 + g1 * time, observed = TRUE)
   })
   g <- jaba_graph(m, d)
-  expect_equal(graph_groups_of(6L, c(1, 3, 6), c(2, 4, 3)), c(1L, 1L, 3L, 3L, 5L, 3L))
+  expect_equal(ir_groups(6L, c(1, 3, 6), c(2, 4, 3)), c(1L, 1L, 3L, 3L, 5L, 3L))
 })
 

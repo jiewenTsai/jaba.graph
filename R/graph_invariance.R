@@ -146,7 +146,7 @@ inv_sign_line <- function(g, x, sign) {
   if (is.null(own) && length(refs) == 0L) return(TRUE)
   if (x$dist == "unread") return(FALSE)
   if (!is.null(own) && x$dist %in% c("lkj_corr", "wishart", "inv_wishart", "multi_normal")) return(inv_sign_matrix(g, x, sign, own))
-  if (!is.null(own) && x$dist %in% c("ar1", "random_walk")) {
+  if (!is.null(own) && dist_out(x$dist) == "series") {
     if (length(unique(as.vector(own))) > 1L) return(FALSE)
   } else if (!is.null(own) && !(x$dist %in% inv_centred && !any(c("lower", "upper") %in% names(x$args)))) {
     return(FALSE)

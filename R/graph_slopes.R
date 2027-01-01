@@ -120,12 +120,6 @@ slope_rows <- function(ir, plan, values, given, cells, targets, funs_env) {
 # 分類的觀察值：每一類的對數機率（n x K）和導數。類別的第一個值是 from
 slope_categories <- list(
   dbern = \(v, d) list(from = 0, p = cbind(1 - v$prob, v$prob), dp = cbind(-d$prob, d$prob)),
-  dbern_3pl = \(v, d) {
-    s <- stats::plogis(v$eta)
-    p <- v$g + (1 - v$g) * s
-    dp <- d$g * (1 - s) + (1 - v$g) * s * (1 - s) * d$eta
-    list(from = 0, p = cbind(1 - p, p), dp = cbind(-dp, dp))
-  },
   dcat = \(v, d) {
     p <- v$prob / rowSums(v$prob)
     list(from = 1, p = p, dp = d$prob / rowSums(v$prob) - p * rowSums(d$prob) / rowSums(v$prob))

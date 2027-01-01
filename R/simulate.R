@@ -7,7 +7,6 @@ sim_dists <- list(
   dnorm = \(n, a) stats::rnorm(n, a$mean, a$sd),
   dlnorm = \(n, a) stats::rlnorm(n, a$meanlog, a$sdlog),
   dbern = \(n, a) stats::rbinom(n, 1, a$prob),
-  dbern_3pl = \(n, a) stats::rbinom(n, 1, a$g + (1 - a$g) * stats::plogis(a$eta)),
   dbin = \(n, a) stats::rbinom(n, a$size, a$prob),
   dpois = \(n, a) stats::rpois(n, a$lambda),
   dexp = \(n, a) stats::rexp(n, a$rate),
@@ -18,7 +17,6 @@ sim_dists <- list(
   dt = \(n, a) a$mu + a$sigma * stats::rt(n, a$df),
   dweib = \(n, a) stats::rweibull(n, a$shape, a$scale),
   dnegbin = \(n, a) stats::rnbinom(n, size = a$size, prob = a$prob),
-  dnegbin_log = \(n, a) stats::rnbinom(n, size = a$size, mu = exp(a$log_mu)),
   # SHASHo：sinh(tau * asinh((x - mu) / sigma) - nu) ~ N(0, 1)
   dshash = \(n, a) a$mu + a$sigma * sinh((asinh(stats::rnorm(n)) + a$nu) / a$tau),
   # 非對稱 Laplace：(x - mu) / sigma 有 1 - tau 的機率是 Exp(tau)，其他是 -Exp(1 - tau)
@@ -29,8 +27,6 @@ sim_dists <- list(
   # 1 / x ~ Gamma(shape, rate = 1 / rate)
   dinvgamma = \(n, a) 1 / stats::rgamma(n, a$shape, rate = 1 / a$rate),
   dzipois = \(n, a) ifelse(stats::runif(n) < a$zi, 0L, stats::rpois(n, a$lambda)),
-  dzipois_logit = \(n, a) ifelse(stats::runif(n) < stats::plogis(a$logit_zi), 0L, stats::rpois(n, exp(a$log_lambda))),
-  dzinb = \(n, a) ifelse(stats::runif(n) < a$zi, 0L, stats::rnbinom(n, size = a$size, prob = a$prob)),
   # sd ~ Exp(rate)，精準度是 1 / sd^2
   dpc_sd = \(n, a) stats::rexp(n, -log(a$alpha) / a$u),
   dpc_prec = \(n, a) 1 / stats::rexp(n, -log(a$alpha) / a$u)^2

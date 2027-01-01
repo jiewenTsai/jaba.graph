@@ -217,7 +217,7 @@ dsl_check_fix_vector <- function(s, held, part) {
 
 # 沒有「一個元素（一列）一個先驗」的分配：在翻譯之前就停
 dsl_check_fix_dist <- function(s) {
-  if (s$dist %in% c("ar1", "random_walk")) {
+  if (dist_out(s$dist) == "series") {
     stop(sprintf(paste0("jaba_model: fix() is not available for %s() (`%s`): every element is the parent of the next one, so a fixed ",
       "element is also in the prior row of the next one. Fix the parameters of the series, or write each time point as its own ",
       "statement, `x2 ~ normal(rho * x1, s)`, with fix() where it is needed"), s$dist, s$name), call. = FALSE)

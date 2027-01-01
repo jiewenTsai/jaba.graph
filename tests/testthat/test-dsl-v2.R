@@ -1,5 +1,5 @@
 # ==============================================================================
-# Knife 1: One Obvious Way + Composable Pipes + First-Class cut() + K-component mixture()
+# Knife 1: One Obvious Way + Composable Pipes + K-component mixture()
 # ==============================================================================
 
 test_that("Knife 1: composable pipes work in arbitrary order and reject duplicates/conflicts", {
@@ -13,13 +13,10 @@ test_that("Knife 1: composable pipes work in arbitrary order and reject duplicat
     a ~ normal(0, 5, dim = J) |> cut(se = "md", from = y[cohort == 1]) |> fix(c(1, NA))
     y ~ bernoulli(logit = a[item], observed = TRUE)
   })
-  tr1 <- dsl_translate(m1, dat)
-  tr2 <- dsl_translate(m2, dat)
-  expect_identical(tr1$cut$vars, "a")
-  expect_identical(tr1$cut$args$se, "md")
-  expect_identical(deparse1(tr1$cut$from), "y[cohort == 1]")
-  expect_identical(tr1$cut, tr2$cut)
-  expect_identical(tr1$fix, tr2$fix)
+  # |> cut() is no longer part of a model: it stops, wherever it stands, and names cut_from()
+  expect_error(dsl_translate(m1, dat), "jaba_graph(model, data) |> cut_from(a, y)", fixed = TRUE)
+  expect_error(dsl_translate(m2, dat), "jaba_graph(model, data) |> cut_from(a, y)", fixed = TRUE)
+  expect_error(jaba_graph(m1, dat), "`|> cut()` on `a` is no longer part of a model", fixed = TRUE)
 
   # Duplicate modifier rejected
   m_dup <- jaba_model({
@@ -35,12 +32,6 @@ test_that("Knife 1: composable pipes work in arbitrary order and reject duplicat
   })
   expect_error(dsl_translate(m_conf, dat), "cannot combine integration")
 
-  # Invalid cut(se = ...) rejected
-  m_bad_se <- jaba_model({
-    a ~ normal(0, 5, dim = J) |> cut(se = "bogus")
-    y ~ bernoulli(logit = a[item], observed = TRUE)
-  })
-  expect_error(dsl_translate(m_bad_se, dat), "cut\\(se =\\)")
 })
 
 test_that("Knife 1: strict mode rejects integrate(), legacy link aliases, and bare mixture()/loglik(); strict = FALSE allows them", {
@@ -53,7 +44,7 @@ test_that("Knife 1: strict mode rejects integrate(), legacy link aliases, and ba
   expect_error(dsl_translate(m_int, dat), "integrate\\(\\)` is removed")
   tr_int_leg <- dsl_translate(m_int, dat, strict = FALSE)
   expect_identical(tr_int_leg$latent$quadrature, "theta")
-  expect_identical(tr_int_leg$sr_adaptive, 11)
+  expect_identical(tr_int_leg$rules$theta, list(rule = "quadrature", n_points = 11))
 
   m_link_bad <- jaba_model({
     mu ~ normal(0, 1)
@@ -447,7 +438,7 @@ test_that("Knife 5: |> latent() decouples model specification from inference str
   expect_length(m_base$inference, 0L)
   tr_quad <- dsl_translate(m_quad, dat)
   expect_identical(tr_quad$latent$quadrature, "theta")
-  expect_identical(tr_quad$sr_adaptive, 15L)
+  expect_identical(tr_quad$rules$theta, list(rule = "quadrature", n_points = 15L))
 
   # Switch to Laplace via call-site inference =
   tr_lap <- dsl_translate(m_base, dat, inference = list(theta = "laplace"))
@@ -456,7 +447,7 @@ test_that("Knife 5: |> latent() decouples model specification from inference str
   # Switch to VI via dsl_set_inference()
   m_vi <- dsl_set_inference(m_base, theta = list("vi", method = "mf", q = 2L, S = 8L))
   tr_vi <- dsl_translate(m_vi, dat)
-  expect_identical(tr_vi$vi, list(vi_method = "mf", q = 2L, S = 8L))
+  expect_identical(tr_vi$rules$theta, list(rule = "vi", method = "mf", q = 2L, S = 8L))
 
   # Unknown variable in inference fails fast
   expect_error(dsl_translate(m_base, dat, inference = list(not_a_var = "laplace")), "unknown or non-stochastic")
@@ -470,17 +461,14 @@ test_that("Knife 5: |> latent() decouples model specification from inference str
 # Edge-Case Hardening Tests across Knives 1-5
 # ==============================================================================
 
-test_that("Edge cases: tie()+cut() alias, group-varying multi_normal(sd, corr), 3D named broadcast, multi-LHS loglik, branching markov", {
-  # 1. tie() + cut() maps cut$vars to canonical free parameter with alias
+test_that("Edge cases: tie() then cut(), group-varying multi_normal(sd, corr), 3D named broadcast, multi-LHS loglik, branching markov", {
+  # 1. tie() + cut(): cut() stops here too
   dat_tc <- list(y = c(1L, 0L, 1L, 0L), item = c(1L, 2L, 3L, 4L), J = 4L)
   m_tc <- jaba_model({
     a ~ normal(0, 2, dim = J) |> tie(c(1, 1, 2, 2)) |> cut(se = "sandwich")
     y ~ bernoulli(logit = a[item], observed = TRUE)
   })
-  tr_tc <- dsl_translate(m_tc, dat_tc)
-  expect_identical(tr_tc$cut$vars, "a_free")
-  expect_identical(tr_tc$cut$alias$a, "a_free")
-  expect_identical(tr_tc$cut$args$se, "sandwich")
+  expect_error(dsl_translate(m_tc, dat_tc), "cut_from(a, y)", fixed = TRUE)
 
   # 2. Group-varying multi_normal(mu, sd = s[group, ], corr = R)
   dat_gv <- list(
@@ -613,7 +601,7 @@ test_that("Audit P0-2, P0-3, P1-5: mixture() K=2 simplex/inline constant weights
   expect_error(dsl_translate(m_unsup, dat_n4), "not supported")
 })
 
-test_that("Audit P0-4, P1-1, P1-2, P1-6, P2-4: ordered/fix/tie safety and clean tr$map", {
+test_that("Audit P0-4, P1-1, P1-2, P1-6, P2-4: ordered/fix/tie safety", {
   dat <- list(y = c(1L, 2L, 3L, 2L), person = c(1L, 1L, 2L, 2L), item = c(1L, 2L, 1L, 2L), N = 2L, J = 2L, K = 2L)
 
   # P0-4: direct ordered() + fix() without tie() fails fast
@@ -634,9 +622,8 @@ test_that("Audit P0-4, P1-1, P1-2, P1-6, P2-4: ordered/fix/tie safety and clean 
   tr_anc <- dsl_translate(m_anc, c(dat, list(fmat_anc = fmat_anc, tmat_anc = tmat_anc)))
   expect_identical(tr_anc$tie$cut$n_free, 2L)
   expect_length(tr_anc$ordered$cut_free$blocks, 1L)
-  # P1-1: tr$map and tr$fix do NOT contain deterministic variable "cut"
-  expect_false("cut" %in% names(tr_anc$map))
-  expect_false("cut" %in% names(tr_anc$fix))
+  # P1-1: the fixed values of `cut` are in tr$held
+  expect_identical(names(tr_anc$held), "cut")
 
   # P1-2: ordered() without explicit axis= still rejects length < 2
   m_len1 <- jaba_model({
@@ -775,7 +762,7 @@ test_that("Audit P1-4 & P2-5: inference spec method='vi'/fixed and multi-LHS log
   })
   # P1-4: list(method = "vi", method = "mf") keeps vi_method = "mf" and list(method = "fixed") works
   tr_vi <- dsl_translate(dsl_set_inference(m, theta = list(method = "vi", method = "mf", q = 2L)), dat)
-  expect_identical(tr_vi$vi, list(vi_method = "mf", q = 2L))
+  expect_identical(tr_vi$rules$theta, list(rule = "vi", method = "mf", q = 2L))
   tr_fx <- dsl_translate(dsl_set_inference(m, theta = list(method = "fixed")), dat)
   expect_null(tr_fx$latent)
 

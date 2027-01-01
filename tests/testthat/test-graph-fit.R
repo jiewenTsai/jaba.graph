@@ -78,14 +78,6 @@ test_that("each method says which actions it cannot use", {
   g <- jaba_graph(rasch, gdata())
   expect_match(says(fit(g |> profile_out(theta), graph_method("gibbs"))), "gibbs() cannot follow profile_out(theta)", fixed = TRUE)
   expect_match(says(fit(g |> cut_from(theta, y), ecm())), "only gibbs() can leave `y` out of the step for `theta`", fixed = TRUE)
-  # condition_out() 要先固定一題，見 test-graph-origin.R
-  one <- jaba_model({
-    b ~ normal(0, 3, dim = J) |> fix(replace(rep(NA, J), 1, 0))
-    theta ~ normal(0, 1, dim = N)
-    y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
-  })
-  expect_match(says(fit(jaba_graph(one, gdata()) |> condition_out(theta), graph_method("vi"))), "vi() is not open yet", fixed = TRUE)
-  expect_match(says(fit(g |> integrate_out(theta), graph_method("vi"))), "vi() is not open yet", fixed = TRUE)
   expect_match(says(fit(g |> integrate_out(theta), graph_method("nuts"))), "nuts() must also draw `theta`", fixed = TRUE)
   expect_error(fit(g, ecm(), 3), "the settings go inside the method", fixed = TRUE)
   expect_error(fit(g), "give a method", fixed = TRUE)

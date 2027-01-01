@@ -13,7 +13,6 @@ test_that("variational() pipe and dsl_set_inference work identically to vi()", {
   tr_var <- dsl_translate(m_var, dat)
   tr_vi <- dsl_translate(m_vi, dat)
   expect_identical(tr_var$rules, tr_vi$rules)
-  expect_identical(tr_var$vi, tr_vi$vi)
 
   m_lat <- jaba_model({
     theta ~ normal(0, 1, dim = 3) |> quadrature(n_points = 7)

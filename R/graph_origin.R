@@ -42,7 +42,7 @@ origin_answer <- function(g, o) {
 origin_of_graph <- function(g, integrated = graph_with(g, "integrate_out")) {
   vars <- \(keep) unlist(lapply(Filter(keep, g$nodes), `[[`, "vars"), use.names = FALSE)
   origin_solve(graph_ir(g), integrated = vars(\(x) x$name %in% integrated), corr = vars(\(x) x$dist %in% "lkj_corr"),
-    held = vars(\(x) "cut" %in% all.names(x$rhs)), conditioned = vars(\(x) x$name %in% graph_with(g, "condition_out")))
+    conditioned = vars(\(x) x$name %in% graph_with(g, "condition_out")))
 }
 
 # 參數 free 可以自己動時，誰跟著動、怎麼動
@@ -89,11 +89,11 @@ origin_fix <- function(g, o, m) {
     dist <- vapply(m$moves$node, \(v) g$nodes[[v]]$dist %||% "", "")
     positive <- dist_is_positive(dist)
     scalar <- vapply(m$moves$node, \(v) prod(ir$vars[[v]]$dims) == 1, NA)
-    whole <- dist %in% c("lkj_corr", "dirichlet", "wishart", "inv_wishart", "multi_normal")
+    whole <- dist_out(dist) %in% c("corr", "vector", "matrix")
     scale <- m$moves$change == "scale"
     pick <- order(whole, if (m$kind == "level") scale else !scale, if (m$kind == "scale") !positive else positive, !scalar)[1L]
     put <- rbind(put, data.frame(m$moves[pick, ], value = if (scale[pick] || positive[pick]) 1 else 0))
-    o <- origin_solve(ir, o$integrated, o$corr, o$held, o$conditioned, set = stats::setNames(put$value, put$element))
+    o <- origin_solve(ir, o$integrated, o$corr, o$conditioned, set = stats::setNames(put$value, put$element))
     left <- Filter(\(m) is.null(origin_centring(g, o, m)), lapply(origin_free(o), \(f) origin_describe(o, f)))
     if (length(left) == 0L) break
     m <- left[[1L]]
@@ -112,14 +112,13 @@ origin_fix_line <- function(g, v, dims, at, value) {
   sprintf("%s ~ %s |> fix(replace(%s, %s, %s))", deparse1(line[[2L]]), deparse1(if (held) rhs[[2L]] else rhs), old, many(at), many(unique(value)))
 }
 
-# 一次檢查。held：值由別的階段決定的變數（cut()），是固定的符號。conditioned：條件化的變數，見 R/graph_origin_condition.R。
+# 一次檢查。conditioned：條件化的變數，見 R/graph_origin_condition.R。
 # set：另外當成數字的元素（具名數字，名稱是 origin_name()），看一種改法夠不夠時用
-origin_solve <- function(ir, integrated, corr = character(), held = character(), conditioned = character(), set = numeric()) {
+origin_solve <- function(ir, integrated, corr = character(), conditioned = character(), set = numeric()) {
   o <- origin_new()
   o$ir <- ir
   o$integrated <- integrated
   o$corr <- corr
-  o$held <- held
   o$conditioned <- conditioned
   o$set <- set
   o$pivot <- o$unread <- o$code <- o$form <- o$place <- list()
@@ -195,7 +194,7 @@ origin_params_of <- function(o, rows) {
       g <- if (v %in% o$corr) rep(NA_integer_, length(el)) else (ir$def[[v]] %||% rep(NA_integer_, max(el)))[el]
       up <- !is.na(g) & (!ir$row_stoch[g] | v %in% o$integrated)
       rows <- c(rows, g[up])
-      if (any(!up) && !v %in% c(o$held, o$conditioned)) out <- c(out, origin_name(ir, v, origin_same(o, v, el[!up])))
+      if (any(!up) && !v %in% o$conditioned) out <- c(out, origin_name(ir, v, origin_same(o, v, el[!up])))
     }
     rows <- unique(rows)
     rows <- rows[!seen[rows]]
@@ -576,7 +575,6 @@ origin_parameter <- function(o, v, el) {
   if (any(el != el[1L])) origin_split(el)
   name <- origin_name(o$ir, v, el[1L])
   if (name %in% names(o$set)) return(o$set[[name]])
-  if (v %in% o$held) return(origin_one(o, origin_symbol(o, name, "held")))
   i <- origin_symbol(o, name, "par")
   o$place[[as.character(i)]] <- list(v = v, el = el[1L])
   origin_one(o, i)

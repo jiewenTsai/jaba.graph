@@ -1,7 +1,6 @@
-# 中介表示（IR）：jaba_build() 唯一讀的模式描述
+# 中介表示（IR）：引擎讀的模式描述
 #
-# 產生器是 bugs_ir()：直接讀 BUGS 語法樹。單變量分配的標準參數名稱與 T() 的 lower_／upper_ 沿用 nimble 的定義
-# （早期版本由 nimble 剖析，兩者在全套測試上逐一比對過）
+# 產生器是 ir_compile()：直接讀 BUGS 語法樹。單變量分配的標準參數名稱與 T() 的 lower_／upper_ 沿用 nimble 的定義
 #
 # 一個宣告（一行 ~ 或 <-，連同外層的 for 迴圈）是 IR 的一筆，不展開成逐節點的圖。
 # 每筆的欄位：
@@ -79,17 +78,9 @@ ir_compile_decls <- function(code, data = list(), inits = list()) {
         nd <- nodes[[nm]]
         if (nd$op == "~") {
           dist <- nd$dist %||% ""
-          if (dist %in% c("multi_normal", "mvnorm")) {
-            mu_e <- nd$args$mean %||% nd$args$mu %||% nd$args[[1L]]
-            k <- tryCatch(length(eval(mu_e, envir = env)), error = function(e) NA_integer_)
-            if (!is.na(k) && k >= 1L) dims[[nm]] <- as.integer(k)
-          } else if (dist %in% c("lkj_corr_cholesky", "lkj")) {
-            k_e <- nd$args$K %||% nd$args$dim
-            k <- tryCatch(as.integer(eval(k_e, envir = env)), error = function(e) NA_integer_)
-            if (!is.na(k) && k >= 1L) dims[[nm]] <- c(k, k)
-          } else if (dist %in% c("dirichlet")) {
-            al_e <- nd$args$alpha %||% nd$args[[1L]]
-            k <- tryCatch(length(eval(al_e, envir = env)), error = function(e) NA_integer_)
+          if (dist %in% c("multi_normal", "dirichlet")) {
+            # 沒寫 dim：長度是 mu 或 alpha 的長度
+            k <- tryCatch(length(eval(nd$args[[if (dist == "dirichlet") "alpha" else "mu"]], envir = env)), error = function(e) NA_integer_)
             if (!is.na(k) && k >= 1L) dims[[nm]] <- as.integer(k)
           } else {
             dims[[nm]] <- 1L
@@ -144,13 +135,7 @@ ir_expand_rows <- function(decl_ir, data = NULL, inits = NULL) {
   }
   data <- data %||% decl_ir$data
   inits <- inits %||% decl_ir$inits
-  if (identical(decl_ir$kind, "graph")) {
-    tr <- dsl_translate(decl_ir$model, data, coords = decl_ir$coords)
-    d2 <- data
-    d2[names(tr$data)] <- tr$data
-    d2[names(tr$constants)] <- tr$constants
-    return(ir_compile(tr$code, d2, inits = inits))
-  }
+  if (!identical(decl_ir$kind, "code")) stop("ir_expand_rows: give the result of ir_compile_decls(code); the IR of a graph is graph_ir(g)", call. = FALSE)
   env <- list2env(data, parent = baseenv())
   flat <- decl_ir$flat
   targets <- decl_ir$targets
@@ -455,7 +440,7 @@ ir_flatten <- function(code, loops = list()) {
 #     → dmnorm(mean = , cov = )；prec 給的是 Q 時 cov = inverse(Q)，cholesky 時 t(U) %*% U（prec_param = 1 再取反矩陣）
 #   dwish(R, df)／dwish(S = , df) → dwish(df = , scale = )；R 是尺度的反矩陣，scale = inverse(R)
 #   dinvwish(S, df)／dinvwish(R = , df) → dinvwish(df = , scale = )；R 時 scale = inverse(R)
-# 密度：dmnorm 用 RTMB::dmvnorm；Wishart 兩個是 densities.R 自己寫的（RTMB 沒有）
+# 密度在 R/ir_logjoint.R
 ir_mv_forms <- list(
   dmnorm = list(pos = c("mean", "prec"), mat = c(prec = "inverse", cov = "as_is"), param = "prec_param",
     keep = "mean", out = "cov"),

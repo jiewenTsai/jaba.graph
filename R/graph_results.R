@@ -25,7 +25,7 @@ NULL
 
 graph_of <- function(f) attr(f, "jaba_graph")
 method_of <- function(f) attr(f, "jaba_method")
-method_caps <- function(m) m$capabilities %||% graph_legacy_capabilities(m$name)
+method_caps <- function(m) m$capabilities %||% graph_default_capabilities(m$name)
 fit_maximises <- function(f) identical(method_caps(method_of(f))$mode, "point")
 
 #' One set of names for the parameters, for the packages of the engines
@@ -118,7 +118,7 @@ graph_overfit <- function(g) {
   removed <- names(treated)[treated %in% c("integrate_out", "condition_out")]
   cols <- graph_columns(g)
   maximised <- setdiff(graph_unknown(g), removed)
-  discrete <- Filter(\(v) g$nodes[[v]]$dist %in% c(dsl_discrete, "ar1", "random_walk", "markov"), maximised)
+  discrete <- Filter(\(v) g$nodes[[v]]$dist %in% dsl_discrete || dist_is_chain(g$nodes[[v]]$dist), maximised)
   if (length(discrete) > 0L) return(list(rule = "discrete", vars = discrete))
   with_cols <- Filter(\(v) length(cols[[v]]) > 0L, maximised)
   if (length(removed) == 0L) {
@@ -440,8 +440,7 @@ check_converged <- function(f, what) {
   }
   graph_stop(sprintf("%s needs a converged fit%s.", what, if (length(rounds) == 1L) sprintf("; this one stopped after %d rounds", as.integer(rounds)) else ""),
     if (m$name == "ecm") sprintf("fit(%s, %s)", code, method_code(m, max_iter = max(5000, 10 * (m$args$max_iter %||% 0)), init = quote(f))) else
-      if (m$name == "direct_max") sprintf("fit(%s, %s)", code, method_code(m, start = quote(f))) else
-        sprintf("fit(%s, gibbs(draws = 8000, warmup = 4000))", code), "Here `f` is this fit.")
+      sprintf("fit(%s, gibbs(draws = 8000, warmup = 4000))", code), "Here `f` is this fit.")
 }
 
 check_errors <- function(f, what) {

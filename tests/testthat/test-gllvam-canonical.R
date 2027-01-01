@@ -47,7 +47,7 @@ test_that("declaration-level gllvam view is invariant across 2PL, raters, growth
   # Natural-scale lognormal a (dim = J) goes to Layer 2 smooth_blocks, NOT Layer 3 h
   expect_equal(v3$slot5_structure$layer_of$a, "layer2_u")
   expect_equal(v3$counts$dim_h, 0L)
-  expect_true("a" %in% names(v3$slot3_latent$layer2_u$smooth_blocks))
+  expect_true("a" %in% v3$slot3_latent$layer2_u$smooth_blocks)
 
   # Numeric equivalence of fixed part and loadings
   ev <- function(v, pars) {

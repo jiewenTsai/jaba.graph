@@ -57,7 +57,7 @@ graph_node <- function(s) {
     if (is.call(e) && is.name(e[[1L]])) {
       fn <- as.character(e[[1L]])
       if (fn %in% verbs) return(strip(e[[2L]]))
-      if (fn %in% c("fix", "tie", "ordered", "cut", "censor")) {
+      if (fn %in% c("fix", "tie", "ordered", "censor")) {
         e[[2L]] <- strip(e[[2L]])
         return(e)
       }
@@ -79,7 +79,8 @@ graph_node <- function(s) {
   dim_expr <- if (stoch) find_dim(rhs) else NULL
   list(name = paste(vars, collapse = ", "), vars = vars, lhs = lhs, op = if (stoch) "~" else "<-",
     rhs = if (stoch) strip(rhs) else rhs, dim_expr = dim_expr, dist = dist, args = if (stoch) parsed$args, observed = isTRUE(parsed$observed), mark = parsed$method$name,
-    censor = parsed$censor, fixed = !is.null(parsed$fix))
+    censor = parsed$censor, fixed = !is.null(parsed$fix), fix = parsed$fix, as_data = parsed$as_data, ordered = parsed$ordered,
+    lower = parsed$lower, upper = parsed$upper)
 }
 
 # 式子讀到的節點，每個參考一筆：var、index（每一軸一個字串，整個變數是 character(0)）、cols（索引欄，名稱是第幾軸）。

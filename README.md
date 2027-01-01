@@ -9,7 +9,7 @@ Version: 0.8.1. Status: under active development (not yet on CRAN).
 ## Key Features
 
 - **Declarative Model DSL & Explicit Graph Actions (`jaba_model()`, `jaba_graph()`)**
-  - Clean vectorized R syntax tailored for psychometric latent-variable modeling with composable pipe modifiers (`|> latent()`, `|> manifest()`, `|> fix()`, `|> tie()`, `|> ordered()`, `|> cut()`, `|> censor()`).
+  - Clean vectorized R syntax tailored for psychometric latent-variable modeling with composable pipe modifiers (`|> latent()`, `|> manifest()`, `|> fix()`, `|> tie()`, `|> ordered()`, `|> censor()`).
   - Explicit inference actions on graphs without cluttering model equations: `integrate_out()`, `profile_out()`, `condition_out()`, and `cut_from()`.
   - Unified `fit(g, method)` dispatcher with capability validation (`variational()`, `nuts()`, `gibbs()`, `ecm()`) and automatic multi-chain symmetry alignment (`graph_symmetries()`, `align_draws()`).
   - Strict mode (`strict = TRUE` by default): requires explicit `|> manifest()` (or legacy `observed = TRUE`), closed lexical scope (`data` + `coords`), canonical R link functions, and `|> ordered()` on free cutpoints of `ordered_logistic()` / `ordered_probit()`.

@@ -43,28 +43,16 @@ spec_scan_indexing <- function(exprs, data_names) {
   index_cols <- character()
   indexed_targets <- character()
   target_index_map <- list()
-  walk <- function(e) {
-    if (missing(e) || !is.call(e)) return()
-    if (identical(e[[1L]], as.name("["))) {
-      if (is.name(e[[2L]])) {
-        tnm <- as.character(e[[2L]])
-        indexed_targets <<- c(indexed_targets, tnm)
-        ix_list <- as.list(e)[-(1:2)]
-        ix_syms <- unlist(lapply(ix_list, function(a) if (!missing(a)) all.vars(a) else character()))
-        d_syms <- intersect(ix_syms, data_names)
-        if (length(d_syms) > 0L) {
-          index_cols <<- c(index_cols, d_syms)
-          target_index_map[[tnm]] <<- unique(c(target_index_map[[tnm]], d_syms))
-        }
-      } else {
-        walk(e[[2L]])
-      }
-      for (a in as.list(e)[-(1:2)]) if (!missing(a)) walk(a)
-      return()
+  for (e in unlist(lapply(exprs, dsl_calls), recursive = FALSE)) {
+    if (!identical(e[[1L]], as.name("[")) || !is.name(e[[2L]])) next
+    tnm <- as.character(e[[2L]])
+    indexed_targets <- c(indexed_targets, tnm)
+    d_syms <- intersect(unlist(lapply(as.list(e)[-(1:2)], \(a) if (!dsl_is_empty(a)) all.vars(a))), data_names)
+    if (length(d_syms) > 0L) {
+      index_cols <- c(index_cols, d_syms)
+      target_index_map[[tnm]] <- unique(c(target_index_map[[tnm]], d_syms))
     }
-    for (a in as.list(e)[-1L]) if (!missing(a)) walk(a)
   }
-  for (ex in exprs) walk(ex)
   list(
     index_cols = unique(index_cols),
     indexed_targets = unique(indexed_targets),
@@ -72,51 +60,31 @@ spec_scan_indexing <- function(exprs, data_names) {
   )
 }
 
-# Extract ordered(axis = ...) and fix(values) wrappers from a parameter node's rhs
-spec_parse_wrappers <- function(rhs, dm, data, var_name = "") {
-  ordered_axis <- NULL
-  fix_vals <- NULL
-  cur <- rhs
-  while (is.call(cur) && is.name(cur[[1L]])) {
-    fn <- as.character(cur[[1L]])
-    if (fn == "ordered") {
-      oargs <- as.list(cur)[-(1:2)]
-      ax <- oargs$axis %||% (if (length(oargs) >= 1L) oargs[[1L]] else NULL)
-      if (is.null(ax)) {
-        if (length(dm) == 1L) {
-          ordered_axis <- 1L
-        } else if (length(dm) == 2L) {
-          ordered_axis <- 2L
-        } else {
-          stop(sprintf("graph_gllvam_spec: ordered() on %dD `%s` requires explicit `axis =`", length(dm), var_name),
-               call. = FALSE)
-        }
-      } else {
-        ordered_axis <- as.integer(eval(ax, envir = data))
-      }
-      cur <- cur[[2L]]
-    } else if (fn == "fix") {
-      fargs <- as.list(cur)[-(1:2)]
-      fnm <- names(fargs) %||% rep("", length(fargs))
-      if ("as_data" %in% fnm && isTRUE(eval(fargs[["as_data"]], envir = data))) {
-        stop(sprintf("graph_gllvam_spec: fix(..., as_data = TRUE) on `%s` is not supported by GLLVAM spec export", var_name),
-             call. = FALSE)
-      }
-      val_idx <- which(fnm != "as_data")
-      raw_fix <- eval(fargs[[val_idx[1L]]], envir = data)
-      n_el <- prod(dm)
-      if (length(raw_fix) == 1L) raw_fix <- rep(raw_fix, n_el)
-      fv <- as.numeric(as.vector(raw_fix))
-      if (length(fv) != n_el) {
-        stop(sprintf("graph_gllvam_spec: fix() length %d does not match parameter dim %d", length(fv), n_el), call. = FALSE)
-      }
-      fix_vals <- fv
-      cur <- cur[[2L]]
+# 節點的 ordered(axis = ) 和 fix(values) 換成數字。寫了什麼在節點上（graph_node()），值從資料算
+spec_parse_wrappers <- function(nd, dm, data) {
+  ordered_axis <- if (!is.null(nd$ordered)) {
+    if (!is.null(nd$ordered$axis)) {
+      as.integer(eval(nd$ordered$axis, envir = data))
+    } else if (length(dm) <= 2L) {
+      length(dm)
     } else {
-      break
+      stop(sprintf("graph_gllvam_spec: ordered() on %dD `%s` requires explicit `axis =`", length(dm), nd$name), call. = FALSE)
     }
   }
-  list(ordered_axis = ordered_axis, fix_vals = fix_vals, base = cur)
+  fix_vals <- if (!is.null(nd$fix)) {
+    if (isTRUE(nd$as_data)) {
+      stop(sprintf("graph_gllvam_spec: fix(..., as_data = TRUE) on `%s` is not supported by GLLVAM spec export", nd$name), call. = FALSE)
+    }
+    raw_fix <- eval(nd$fix, envir = data)
+    n_el <- prod(dm)
+    if (length(raw_fix) == 1L) raw_fix <- rep(raw_fix, n_el)
+    fv <- as.numeric(as.vector(raw_fix))
+    if (length(fv) != n_el) {
+      stop(sprintf("graph_gllvam_spec: fix() length %d does not match parameter dim %d", length(fv), n_el), call. = FALSE)
+    }
+    fv
+  }
+  list(ordered_axis = ordered_axis, fix_vals = fix_vals)
 }
 
 # Canonicalize named/positional prior arguments using exact 2-pass R-style matching
@@ -380,34 +348,26 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
   index_cols <- unique(c(primary_plate, unlist(lapply(outcomes_spec, `[[`, "plate")), idx_scan$index_cols))
   index_cols <- intersect(index_cols, names(g$data))
 
-  # Sanitize & validate data columns
+  # 資料欄：索引欄是整數，其他是 double（本來是整數的照舊），形狀不變
+  as_num <- function(val, nm, what) {
+    dv <- as.double(val)
+    if (any(is.infinite(dv))) stop(sprintf("graph_gllvam_spec: %s `%s` contains Inf/-Inf", what, nm), call. = FALSE)
+    if (!is.null(dim(val))) dim(dv) <- dim(val)
+    dv
+  }
   clean_data <- list()
   for (nm in names(g$data)) {
     val <- g$data[[nm]]
-    is_obs_y <- nm %in% obs_names
     is_idx <- nm %in% index_cols
-
     if (is.factor(val) || is.character(val)) {
-      if (is_idx) {
-        lvls <- if (is.factor(val)) levels(val) else sort(unique(val[!is.na(val)]))
-        val <- as.integer(match(as.character(val), lvls))
-      } else {
-        next
-      }
+      if (!is_idx) next
+      lvls <- if (is.factor(val)) levels(val) else sort(unique(val[!is.na(val)]))
+      val <- as.integer(match(as.character(val), lvls))
     }
     if (!is.numeric(val) && !is.logical(val)) next
-
-    if (is_obs_y) {
-      dv <- as.double(val)
-      if (any(is.infinite(dv))) {
-        stop(sprintf("graph_gllvam_spec: observed outcome `%s` contains Inf/-Inf", nm), call. = FALSE)
-      }
-      if (!is.null(dim(val))) dim(dv) <- dim(val)
-      clean_data[[nm]] <- dv
-      next
-    }
-
-    if (is_idx) {
+    clean_data[[nm]] <- if (nm %in% obs_names) {
+      as_num(val, nm, "observed outcome")
+    } else if (is_idx) {
       flat <- as.double(val)
       if (anyNA(flat) || any(!is.finite(flat))) {
         stop(sprintf("graph_gllvam_spec: index column `%s` contains NA or non-finite values", nm), call. = FALSE)
@@ -418,23 +378,11 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
       }
       iv <- as.integer(flat)
       if (!is.null(dim(val))) dim(iv) <- dim(val)
-      clean_data[[nm]] <- iv
-      next
-    }
-
-    if (is.logical(val)) {
-      dv <- as.double(val)
-      if (!is.null(dim(val))) dim(dv) <- dim(val)
-      clean_data[[nm]] <- dv
+      iv
     } else if (is.integer(val) && !anyNA(val)) {
-      clean_data[[nm]] <- val
+      val
     } else {
-      dv <- as.double(val)
-      if (any(is.infinite(dv))) {
-        stop(sprintf("graph_gllvam_spec: data variable `%s` contains Inf/-Inf", nm), call. = FALSE)
-      }
-      if (!is.null(dim(val))) dim(dv) <- dim(val)
-      clean_data[[nm]] <- dv
+      as_num(val, nm, "data variable")
     }
   }
 
@@ -458,15 +406,14 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
   l1_cont_specs <- lapply(l1_c_vars, function(lv) {
     nd <- nodes[[lv]]
     dm <- as.integer(dims[[lv]] %||% 1L)
-    wrap_l1 <- spec_parse_wrappers(nd$rhs, dm, g$data, var_name = lv)
-    if (!is.null(wrap_l1$fix_vals)) {
+    if (!is.null(spec_parse_wrappers(nd, dm, g$data)$fix_vals)) {
       stop(sprintf("graph_gllvam_spec: fix() on integrated Layer 1 latent `%s` is not supported by GLLVAM spec export", lv),
            call. = FALSE)
     }
     ncol_k <- if (length(dm) >= 2L) dm[2L] else 1L
-    mu_raw <- nd$args$mean %||% nd$args$mu %||% nd$args[[1L]] %||% quote(0)
-    if (isTRUE(nd$dist %in% c("multi_normal", "mvnorm"))) {
-      if (!is.null(nd$args$prec)) {
+    mu_raw <- nd$args[["mu"]] %||% gllvam_no_arg(nd, "mu")
+    if (identical(nd$dist, "multi_normal")) {
+      if (!is.null(nd$args[["prec"]])) {
         stop(sprintf("graph_gllvam_spec: multi_normal(prec = ...) on Layer 1 latent `%s` is not supported by GLLVAM spec export (use `cov =` or `sd =` + `corr =`)", lv),
              call. = FALSE)
       }
@@ -478,12 +425,11 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
         n_cols = as.integer(ncol_k),
         plate = primary_plate,
         mean_ast = spec_ast_to_json(inline_fn(mu_raw)),
-        cov_ast = if (!is.null(nd$args$cov)) spec_ast_to_json(inline_fn(nd$args$cov)) else NULL,
-        sd_ast = if (!is.null(nd$args$sd %||% nd$args$sigma)) spec_ast_to_json(inline_fn(nd$args$sd %||% nd$args$sigma)) else NULL,
-        corr_ast = if (!is.null(nd$args$corr)) spec_ast_to_json(inline_fn(nd$args$corr)) else NULL
+        cov_ast = if (!is.null(nd$args[["cov"]])) spec_ast_to_json(inline_fn(nd$args[["cov"]])) else NULL,
+        sd_ast = if (!is.null(nd$args[["sd"]])) spec_ast_to_json(inline_fn(nd$args[["sd"]])) else NULL,
+        corr_ast = if (!is.null(nd$args[["corr"]])) spec_ast_to_json(inline_fn(nd$args[["corr"]])) else NULL
       )
     } else {
-      sd_raw <- nd$args$sd %||% nd$args$sigma %||% nd$args[[2L]] %||% quote(1)
       list(
         var = lv,
         dist = "normal",
@@ -492,7 +438,7 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
         n_cols = as.integer(ncol_k),
         plate = primary_plate,
         mean_ast = spec_ast_to_json(inline_fn(mu_raw)),
-        sd_ast = spec_ast_to_json(inline_fn(sd_raw))
+        sd_ast = spec_ast_to_json(inline_fn(nd$args[["sigma"]]))
       )
     }
   })
@@ -501,14 +447,14 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
   l1_disc_specs <- lapply(l1_d_vars, function(dv) {
     nd <- nodes[[dv]]
     dm <- as.integer(dims[[dv]] %||% 1L)
-    wrap_d1 <- spec_parse_wrappers(nd$rhs, dm, g$data, var_name = dv)
-    if (!is.null(wrap_d1$fix_vals)) {
+    if (!is.null(spec_parse_wrappers(nd, dm, g$data)$fix_vals)) {
       stop(sprintf("graph_gllvam_spec: fix() on integrated Layer 1 discrete latent `%s` is not supported by GLLVAM spec export", dv),
            call. = FALSE)
     }
     ncol_k <- if (length(dm) >= 2L) dm[2L] else 1L
-    has_logit <- !is.null(nd$args$logit)
-    prob_raw <- if (has_logit) nd$args$logit else (nd$args$prob %||% nd$args$p %||% nd$args[[1L]])
+    has_logit <- !is.null(nd$args[["logit"]])
+    prob_raw <- nd$args[["logit"]] %||% nd$args[["p"]] %||%
+      graph_stop(sprintf("jaba.torch takes the classes `%s` with `p =` or `logit =` only.", dv), more = "Fit the model with another method: ecm() or gibbs().")
     list(
       var = dv,
       dist = nd$dist,
@@ -530,24 +476,14 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
     bij <- gllvam_bijector_of(dist)
     dm <- as.integer(dims[[v]] %||% 1L)
     nat_dim <- as.integer(prod(dm))
-    wrap <- spec_parse_wrappers(nd$rhs, dm, g$data, var_name = v)
-    base_nms <- if (is.call(wrap$base)) (names(wrap$base) %||% character()) else character()
-    arg_nms <- names(nd$args %||% list()) %||% character()
-    if (!dist %in% c("uniform", "normal_above_0") && any(c("lower", "upper") %in% c(base_nms, arg_nms))) {
-      stop(sprintf("graph_gllvam_spec: truncated bounds (`lower`/`upper`) on `%s` (%s) are not supported by GLLVAM spec export", v, dist),
-           call. = FALSE)
-    }
+    wrap <- spec_parse_wrappers(nd, dm, g$data)
 
     unc_dim <- if (!is.null(wrap$fix_vals)) {
       as.integer(sum(is.na(wrap$fix_vals)))
     } else if (identical(bij, "simplex")) {
       as.integer(nat_dim - nat_dim / dm[length(dm)])  # 每列少一個：一列的機率加起來是 1
-    } else if (bij %in% c("corr", "corr_cholesky") && length(dm) == 2L) {
-      as.integer(dm[1L] * (dm[1L] - 1L) / 2L)
-    } else if (identical(bij, "cov") && length(dm) == 2L) {
-      as.integer(dm[1L] * (dm[1L] + 1L) / 2L)
     } else {
-      nat_dim
+      gllvam_free_dim(bij, dm)
     }
 
     list(
@@ -564,8 +500,7 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
     )
   }
 
-  u_vars <- intersect(names(nodes), c(names(view$slot3_latent$layer2_u$gmrf_blocks),
-                                      names(view$slot3_latent$layer2_u$smooth_blocks)))
+  u_vars <- intersect(names(nodes), unlist(view$slot3_latent$layer2_u))
   l2_blocks <- lapply(u_vars, prior_block_spec, layer_tag = "layer2_u")
   h_vars <- intersect(names(nodes), view$slot4_priors_hyper$names)
   l3_blocks <- lapply(h_vars, prior_block_spec, layer_tag = "layer3_h")

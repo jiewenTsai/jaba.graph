@@ -120,7 +120,7 @@ value per row or one value per category. The model then stops and asks you to in
 }
 \value{
 \code{jaba_model()}, \code{jaba()} (deprecated), and \code{dsl_set_inference()} return a \code{jaba_dsl} object;
-\code{dsl_translate()} returns a translated list containing the IR AST, constants, data overrides, ties, ordered transforms, cut settings, coordinates, dimension names, and latent layer specifications.
+\code{dsl_translate()} returns a translated list containing the IR AST, constants, data overrides, ties, ordered transforms, coordinates, dimension names, and latent layer specifications.
 
 Its field \code{held} has one entry for every variable with elements held by \code{fix()}:
 \describe{

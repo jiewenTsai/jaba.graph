@@ -30,15 +30,8 @@ test_that("jaba_graph(), graph_crossed(), and graph_nobs() stay lazy without cal
   expect_null(g$cache$ir)
 })
 
-test_that("graph_method() legacy capability facade preserves frozen jaba.rtmb contracts", {
-  dm <- graph_method("direct_max", "map")
-  el <- graph_method("elgm")
+test_that("graph_method() fills in what a method named only by its name can do", {
   nu <- graph_method("nuts")
-
-  expect_equal(dm$capabilities$mode, "point")
-  expect_true(dm$capabilities$has_marginal_lik)
-  expect_equal(el$capabilities$mode, "bayes")
-  expect_true(el$capabilities$has_marginal_lik)
   expect_equal(nu$capabilities$mode, "mcmc")
   expect_false(nu$capabilities$has_marginal_lik)
 })

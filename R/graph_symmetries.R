@@ -59,21 +59,10 @@ sym_is_empty <- function(x) missing(x) || is.null(x) || identical(x, quote(expr 
 
 # Collect all bracket calls v[i1, i2, ...] inside an expression
 sym_collect_brackets <- function(e) {
-  out <- list()
-  walk <- function(x) {
-    if (sym_is_empty(x) || !is.call(x)) return()
-    if (identical(x[[1L]], as.name("[")) && is.name(x[[2L]])) {
-      ix <- as.list(x)[-(1:2)]
-      ix <- ix[!(names(ix) %||% rep("", length(ix))) %in% "drop"]
-      out[[length(out) + 1L]] <<- list(var = as.character(x[[2L]]), args = ix, expr = x)
-      for (k in seq_along(ix)) if (!identical(ix[[k]], quote(expr = ))) walk(ix[[k]])
-      return()
-    }
-    parts <- as.list(x)
-    for (k in seq_along(parts)[-1L]) if (!identical(parts[[k]], quote(expr = ))) walk(parts[[k]])
-  }
-  walk(e)
-  out
+  lapply(Filter(\(x) identical(x[[1L]], as.name("[")) && is.name(x[[2L]]), dsl_calls(e)), \(x) {
+    ix <- as.list(x)[-(1:2)]
+    list(var = as.character(x[[2L]]), args = ix[!(names(ix) %||% rep("", length(ix))) %in% "drop"], expr = x)
+  })
 }
 
 # ---- Propose 1: labels of a class, exchangeable components ----
@@ -147,13 +136,10 @@ sym_flatten_op <- function(e, op) {
 sym_detect_exchangeable_tuples <- function(meta, unknown) {
   groups <- list()
   chains <- list()
-  walk <- function(x) {
-    if (sym_is_empty(x) || !is.call(x)) return()
+  for (m in Filter(\(m) m$observed, meta)) for (x in dsl_calls(m$line)) {
     op <- if (is.name(x[[1L]])) as.character(x[[1L]]) else ""
-    if (op %in% c("*", "+") && length(x) == 3L) chains[[length(chains) + 1L]] <<- sym_flatten_op(x, op)
-    for (p in as.list(x)[-1L]) if (!missing(p)) walk(p)
+    if (op %in% c("*", "+") && length(x) == 3L) chains[[length(chains) + 1L]] <- sym_flatten_op(x, op)
   }
-  for (m in Filter(\(m) m$observed, meta)) walk(m$line)
   for (terms in chains) {
     vars <- lapply(terms, \(t) intersect(all.vars(t), unknown))
     vars <- lapply(vars, setdiff, Reduce(intersect, vars))

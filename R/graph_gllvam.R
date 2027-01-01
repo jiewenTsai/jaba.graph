@@ -1,22 +1,14 @@
 # Declaration-level GLLVAM 5-slot canonical view & 4-flag structural-feature bitset.
 # Operates strictly on g$nodes and ir_compile_decls(g) in O(#decls) time — NEVER calls graph_ir(g).
 
+# 式子裡不平滑的函數（讀到未知數的）和馬可夫鏈，各寫成一句話
 gllvam_scan_expr_features <- function(expr, unknown_vars) {
-  nonsmooth_ops <- c("abs", "max", "min", "pmax", "pmin", "step", "ifelse", "sign")
-  flags <- list(nonsmooth = character(), markov = character())
-  walk <- function(e) {
-    if (missing(e) || !is.call(e)) return()
-    fn <- if (is.name(e[[1L]])) as.character(e[[1L]]) else ""
-    if (fn %in% nonsmooth_ops && any(all.vars(e) %in% unknown_vars)) {
-      flags$nonsmooth <<- c(flags$nonsmooth, paste0(fn, "() in ", deparse1(e)))
-    }
-    if (fn %in% c("markov", "ar1", "random_walk")) {
-      flags$markov <<- c(flags$markov, paste0(fn, "() in ", deparse1(e)))
-    }
-    for (a in as.list(e)[-1L]) if (!missing(a)) walk(a)
-  }
-  walk(expr)
-  flags
+  calls <- dsl_calls(expr)
+  fn <- vapply(calls, \(e) if (is.name(e[[1L]])) as.character(e[[1L]]) else "", "")
+  said <- \(keep) sprintf("%s() in %s", fn[keep], vapply(calls[keep], deparse1, ""))
+  list(
+    nonsmooth = said(fn %in% c("abs", "max", "min", "pmax", "pmin", "step", "ifelse", "sign") & vapply(calls, \(e) any(all.vars(e) %in% unknown_vars), NA)),
+    markov = said(dist_is_chain(fn)))
 }
 
 # 文字和 factor 的索引欄換成圖編好的號碼（座標的順序）。自己重編會照字母排，人和題目就對錯了
@@ -39,16 +31,13 @@ gllvam_check_statements <- function(g, allow_3pl, disc_lats, inline_fn) {
     if (x$op != "~") next
     takes <- if (x$observed || x$name %in% latents) character() else c("ordered", "fix")
     e <- x$rhs
-    while (is.call(e) && is.name(e[[1L]]) && as.character(e[[1L]]) %in% c("fix", "tie", "ordered", "cut", "censor")) {
+    while (is.call(e) && is.name(e[[1L]]) && as.character(e[[1L]]) %in% c("fix", "tie", "ordered", "censor")) {
       fn <- as.character(e[[1L]])
       if (!fn %in% takes && !(fn == "fix" && !x$observed)) refuse(x$name, sprintf("the %s()", fn))
       e <- e[[2L]]
     }
-    if (is.call(e) && !identical(x$dist, "uniform")) {
-      bound <- intersect(c("lower", "upper"), names(e))
-      if (length(takes) > 0L && gllvam_above_0(x)) bound <- character()
-      if (length(bound) > 0L) refuse(x$name, sprintf("the `%s =`", bound[1L]))
-    }
+    bound <- c(if (!is.null(x$lower)) "lower", if (!is.null(x$upper)) "upper")
+    if (length(bound) > 0L && !(length(takes) > 0L && gllvam_above_0(x))) refuse(x$name, sprintf("the `%s =`", bound[1L]))
     if (!x$observed) next
     lk <- gllvam_extract_outcome_link(x, allow_3pl = allow_3pl, disc_lats = disc_lats, inline_fn = inline_fn)
     if (!isTRUE(lk$ok)) next
@@ -56,16 +45,12 @@ gllvam_check_statements <- function(g, allow_3pl, disc_lats, inline_fn) {
     for (a in names(x$args)) {
       if (!any(vapply(parts, \(p) inside(x$args[[a]], p), NA))) refuse(x$name, sprintf("the argument `%s =` in %s()", a, x$dist))
     }
-    gllvam_check_answers(g$data[[x$name]], x$name, x$dist, tryCatch(eval(x$args$n, g$data), error = \(e) NULL))
+    gllvam_check_answers(g$data[[x$name]], x$name, x$dist, tryCatch(eval(x$args[["n"]], g$data), error = \(e) NULL))
   }
 }
 
 # 參數的先驗 normal(m, s, lower = 0)：唯一支援的截斷
-gllvam_above_0 <- function(x) {
-  e <- x$rhs
-  while (is.call(e) && as.character(e[[1L]])[1L] %in% c("fix", "ordered")) e <- e[[2L]]
-  identical(x$dist, "normal") && identical(e[["lower"]], 0) && is.null(e[["upper"]])
-}
+gllvam_above_0 <- function(x) identical(x$dist, "normal") && identical(x$lower, 0) && is.null(x$upper)
 
 # 作答要在分配的範圍裡。超出範圍的作答照樣算得出數字，而且會收斂
 gllvam_check_answers <- function(y, v, dist, size = NULL) {
@@ -73,7 +58,7 @@ gllvam_check_answers <- function(y, v, dist, size = NULL) {
   if (!is.numeric(y) && !is.logical(y) || length(y) == 0L) return()
   y <- as.numeric(y)
   whole <- all(y == round(y))
-  want <- if (dist %in% c("bernoulli", "bernoulli_3pl")) {
+  want <- if (dist == "bernoulli") {
     if (!all(y %in% 0:1)) "0 and 1"
   } else if (dist %in% c("poisson", "negative_binomial", "binomial")) {
     if (!whole || any(y < 0)) "whole numbers from 0" else if (dist == "binomial" && !is.null(size) && any(y > max(size))) "whole numbers from 0 to n"
@@ -89,30 +74,30 @@ gllvam_check_answers <- function(y, v, dist, size = NULL) {
     if (graded) "A column that is no item, such as an id, or a table with one row per answer? See ?jaba_data."))
 }
 
+# 少寫的引數：停下來說是哪一個，不拿別的引數來當它
+gllvam_no_arg <- function(node, a) graph_stop(sprintf("%s() for `%s` needs the argument `%s`.", node$dist, node$name, a))
+
+# 結果的分配 → 連結、線性預測式 eta、其他引數。引數用語言裡唯一的名稱讀（dsl_dists），用 [[ ]]：$ 會比對名稱的開頭
 gllvam_extract_outcome_link <- function(node, allow_3pl = TRUE, disc_lats = character(), inline_fn = identity) {
   dist <- node$dist %||% ""
   args <- node$args %||% list()
+  arg <- \(a) args[[a]] %||% gllvam_no_arg(node, a)
+  hit <- \(link, eta, extra = list(), d = dist) list(ok = TRUE, dist = d, link = link, eta = eta, extra = extra)
+  no <- \(flag, why) list(ok = FALSE, flag = flag, why = why)
   if (dist %in% c("asymmetric_laplace", "double_exponential")) {
-    return(list(ok = FALSE, flag = "has_nonsmooth",
-                why = sprintf("outcome `%s` uses nonsmooth distribution `%s`", node$name, dist)))
+    return(no("has_nonsmooth", sprintf("outcome `%s` uses nonsmooth distribution `%s`", node$name, dist)))
   }
-  if (dist %in% c("ising")) {
-    return(list(ok = FALSE, flag = "has_undirected_or_cut",
-                why = sprintf("outcome `%s` uses undirected distribution `%s`", node$name, dist)))
-  }
-  if (dist %in% c("markov", "ar1", "random_walk")) {
-    return(list(ok = FALSE, flag = "has_markov_ssm",
-                why = sprintf("outcome `%s` uses Markov/SSM distribution `%s`", node$name, dist)))
+  if (dist_is_chain(dist)) {
+    return(no("has_markov_ssm", sprintf("outcome `%s` uses Markov/SSM distribution `%s`", node$name, dist)))
   }
   if (dist == "bernoulli") {
-    if (!is.null(args$logit)) return(list(ok = TRUE, dist = "bernoulli", link = "logit", eta = args$logit, extra = list()))
-    if (!is.null(args$probit)) return(list(ok = TRUE, dist = "bernoulli", link = "probit", eta = args$probit, extra = list()))
-    if (!is.null(args$cloglog)) return(list(ok = TRUE, dist = "bernoulli", link = "cloglog", eta = args$cloglog, extra = list()))
-    p_expr <- args$p %||% args$prob %||% args[[1L]]
+    if (!is.null(args[["logit"]])) return(hit("logit", args[["logit"]]))
+    if (!is.null(args[["probit"]])) return(hit("probit", args[["probit"]]))
+    p_expr <- arg("p")
     if (is.call(p_expr) && is.name(p_expr[[1L]])) {
       fn <- as.character(p_expr[[1L]])
-      if (fn %in% c("plogis", "ilogit")) return(list(ok = TRUE, dist = "bernoulli", link = "logit", eta = p_expr[[2L]], extra = list()))
-      if (fn %in% c("pnorm", "phi", "iprobit")) return(list(ok = TRUE, dist = "bernoulli", link = "probit", eta = p_expr[[2L]], extra = list()))
+      if (fn %in% c("plogis", "ilogit")) return(hit("logit", p_expr[[2L]]))
+      if (fn %in% c("pnorm", "phi", "iprobit")) return(hit("probit", p_expr[[2L]]))
     }
     # Recognize 3PL: g + (1 - g) * plogis(eta) AND 4PL: g + (u - g) * plogis(eta)
     if (isTRUE(allow_3pl) && is.call(p_expr) && identical(p_expr[[1L]], as.name("+")) && length(p_expr) == 3L) {
@@ -128,72 +113,45 @@ gllvam_extract_outcome_link <- function(node, allow_3pl = TRUE, disc_lats = char
           if (is.call(fn_call) && is.name(fn_call[[1L]]) && as.character(fn_call[[1L]]) %in% c("plogis", "ilogit")) {
             if (is.call(coef_e) && identical(coef_e[[1L]], as.name("-")) && length(coef_e) == 3L) {
               lhs_c <- unwrap_paren(coef_e[[2L]])
-              if (is.numeric(lhs_c) && length(lhs_c) == 1L && lhs_c == 1) {
-                return(list(ok = TRUE, dist = "bernoulli_3pl", link = "logit_3pl", eta = fn_call[[2L]], extra = list(g = g_part)))
+              if (!(is.numeric(lhs_c) && length(lhs_c) == 1L && lhs_c == 1)) {
+                return(hit("logit_4pl", fn_call[[2L]], list(g = g_part, u = lhs_c), "bernoulli_4pl"))
               }
-              return(list(ok = TRUE, dist = "bernoulli_4pl", link = "logit_4pl", eta = fn_call[[2L]], extra = list(g = g_part, u = lhs_c)))
             }
-            return(list(ok = TRUE, dist = "bernoulli_3pl", link = "logit_3pl", eta = fn_call[[2L]], extra = list(g = g_part)))
+            return(hit("logit_3pl", fn_call[[2L]], list(g = g_part), "bernoulli_3pl"))
           }
         }
         NULL
       }
-      hit <- check_34pl(p_expr[[2L]], p_expr[[3L]]) %||% check_34pl(p_expr[[3L]], p_expr[[2L]])
-      if (!is.null(hit)) return(hit)
+      found <- check_34pl(p_expr[[2L]], p_expr[[3L]]) %||% check_34pl(p_expr[[3L]], p_expr[[2L]])
+      if (!is.null(found)) return(found)
     }
     # Recognize discrete-class direct probability models (e.g. DINA/DINO/LCA, including via deterministic node m)
-    if (length(disc_lats) > 0L && any(all.vars(inline_fn(p_expr)) %in% disc_lats)) {
-      return(list(ok = TRUE, dist = "bernoulli", link = "identity", eta = p_expr, extra = list()))
-    }
-    return(list(ok = FALSE, flag = "has_nonlinear_latent",
-                why = sprintf("outcome `%s` uses non-standard probability expression `%s` (not a linear GLM link)", node$name, deparse1(p_expr))))
+    if (length(disc_lats) > 0L && any(all.vars(inline_fn(p_expr)) %in% disc_lats)) return(hit("identity", p_expr))
+    return(no("has_nonlinear_latent",
+      sprintf("outcome `%s` uses non-standard probability expression `%s` (not a linear GLM link)", node$name, deparse1(p_expr))))
   }
-  if (dist == "bernoulli_3pl") {
-    eta <- args$logit %||% args$eta %||% args[[1L]]
-    g_p <- args$g %||% args$c %||% args[[2L]]
-    return(list(ok = TRUE, dist = "bernoulli_3pl", link = "logit_3pl", eta = eta, extra = list(g = g_p)))
-  }
-  if (dist == "normal") {
-    mu <- args$mean %||% args$mu %||% args[[1L]]
-    sd <- args$sd %||% args$sigma %||% args[[2L]]
-    return(list(ok = TRUE, dist = "normal", link = "identity", eta = mu, extra = list(sd = sd)))
-  }
-  if (dist == "lognormal") {
-    mu <- args$meanlog %||% args$mean %||% args$mu %||% args[[1L]]
-    sd <- args$sdlog %||% args$sd %||% args$sigma %||% args[[2L]]
-    return(list(ok = TRUE, dist = "lognormal", link = "log", eta = mu, extra = list(sd = sd)))
-  }
-  if (dist %in% c("poisson", "neg_binomial", "negative_binomial")) {
+  if (dist == "normal") return(hit("identity", args[["mu"]], list(sd = args[["sigma"]])))
+  if (dist == "lognormal") return(hit("log", args[["mu"]], list(sd = args[["sigma"]])))
+  if (dist %in% c("poisson", "negative_binomial")) {
     extra <- args[setdiff(names(args), c("mu", "log"))]
-    if (!is.null(args$log)) return(list(ok = TRUE, dist = dist, link = "log", eta = args$log, extra = extra))
-    exp_of <- is.call(args$mu) && identical(args$mu[[1L]], as.name("exp"))
-    return(list(ok = TRUE, dist = dist, link = if (exp_of) "log" else "identity", eta = if (exp_of) args$mu[[2L]] else args$mu, extra = extra))
+    if (!is.null(args[["log"]])) return(hit("log", args[["log"]], extra))
+    mu <- args[["mu"]]
+    exp_of <- is.call(mu) && identical(mu[[1L]], as.name("exp"))
+    return(hit(if (exp_of) "log" else "identity", if (exp_of) mu[[2L]] else mu, extra))
   }
-  if (dist %in% c("ordered_logistic", "ordered_probit", "ordlogit", "ordprobit")) {
-    eta <- args$eta %||% args$logit %||% args$mu %||% args[[1L]]
-    cut <- args$cut %||% args$c %||% args$cutpoints %||% args$k %||% args[[2L]]
-    return(list(ok = TRUE, dist = dist, link = dist, eta = eta, extra = list(cut = cut)))
+  if (dist %in% c("ordered_logistic", "ordered_probit")) return(hit(dist, arg("eta"), list(cut = arg("cutpoints"))))
+  if (dist == "partial_credit") {
+    return(hit("partial_credit", arg("eta"), c(list(cut = arg("steps")), if (!is.null(args[["disc"]])) list(disc = args[["disc"]]))))
   }
-  if (dist %in% c("partial_credit", "pcm", "gpcm")) {
-    eta <- args$eta %||% args$mu %||% args[[1L]]
-    cut <- args$step %||% args$steps %||% args$d %||% args$cut %||% args$b %||% args[[2L]]
-    disc <- args$disc %||% args$a
-    ex <- if (is.null(disc)) list(cut = cut) else list(cut = cut, disc = disc)
-    return(list(ok = TRUE, dist = "partial_credit", link = "partial_credit", eta = eta, extra = ex))
-  }
-  if (dist %in% c("categorical", "cat", "multinomial")) {
-    eta <- args$logit %||% args$prob %||% args$p %||% args[[1L]]
-    return(list(ok = TRUE, dist = dist, link = if (!is.null(args$logit)) "logit" else "prob", eta = eta, extra = list()))
-  }
-  if (dist %in% c("binomial")) {
-    if (!is.null(args$logit)) return(list(ok = TRUE, dist = "binomial", link = "logit", eta = args$logit, extra = list(size = args$size %||% args$n)))
-    p_expr <- args$p %||% args$prob %||% args[[2L]]
+  if (dist == "categorical") return(hit(if (is.null(args[["logit"]])) "prob" else "logit", args[["logit"]] %||% arg("p")))
+  if (dist == "binomial") {
+    if (!is.null(args[["logit"]])) return(hit("logit", args[["logit"]], list(size = arg("n"))))
+    p_expr <- args[["p"]]
     if (is.call(p_expr) && is.name(p_expr[[1L]]) && as.character(p_expr[[1L]]) %in% c("plogis", "ilogit")) {
-      return(list(ok = TRUE, dist = "binomial", link = "logit", eta = p_expr[[2L]], extra = list(size = args$size %||% args$n %||% args[[1L]])))
+      return(hit("logit", p_expr[[2L]], list(size = arg("n"))))
     }
   }
-  list(ok = FALSE, flag = "has_nonlinear_latent",
-       why = sprintf("outcome `%s` distribution `%s` is not certified in gllvam", node$name, dist))
+  no("has_nonlinear_latent", sprintf("outcome `%s` distribution `%s` is not certified in gllvam", node$name, dist))
 }
 
 # 引擎自己會算的非線性函數（神經網路、tanh() 等）：換成「未知的斜率 × 裡面的式子」，剩下的要是線性。
@@ -214,10 +172,15 @@ gllvam_bijector_of <- function(dist) {
   else if (dist %in% c("beta")) "logit"
   else if (dist %in% c("uniform")) "interval"
   else if (dist %in% c("dirichlet")) "simplex"
-  else if (dist %in% c("lkj_corr", "lkj")) "corr"
-  else if (dist %in% c("lkj_corr_cholesky")) "corr_cholesky"
+  else if (dist %in% c("lkj_corr")) "corr"
   else if (dist %in% c("inv_wishart")) "cov"
   else "identity"
+}
+
+# 相關矩陣和共變異數矩陣自由的個數；其他的是元素的個數
+gllvam_free_dim <- function(bij, dm) {
+  k <- dm[1L]
+  as.integer(if (length(dm) != 2L || !bij %in% c("corr", "cov")) prod(dm) else if (bij == "corr") k * (k - 1L) / 2L else k * (k + 1L) / 2L)
 }
 
 # 類別有幾個：機率那個向量的長度。逐項看式子，讀不出來時是 NA（不猜）。n 是有幾個單位：式子裡每單位一個的變數算 1
@@ -275,20 +238,20 @@ gllvam_resolve_shapes <- function(nodes, dims, data) {
     nd <- nodes[[nm]]
     dm <- as.integer(dims[[nm]] %||% 1L)
     dist <- nd$dist %||% ""
-    if (dist %in% c("lkj_corr", "lkj", "lkj_corr_cholesky")) {
+    if (dist == "lkj_corr") {
       d_k <- as.integer(prod(dm))
       shapes[[nm]] <- c(d_k, d_k)
     } else if (dist == "inv_wishart") {
-      s_arg <- nd$args$S %||% nd$args$scale %||% nd$args[[2L]]
+      s_arg <- nd$args[["Sigma"]] %||% gllvam_no_arg(nd, "Sigma")
       d_k <- tryCatch({
         sv <- eval(s_arg, envir = data)
         if (is.matrix(sv)) nrow(sv) else as.integer(sqrt(length(sv)))
       }, error = \(e) as.integer(dm[1L]))
       shapes[[nm]] <- c(as.integer(d_k), as.integer(d_k))
-    } else if (dist %in% c("multi_normal", "mvnorm")) {
+    } else if (dist == "multi_normal") {
       n_rows <- as.integer(dm[1L])
       d_k <- NA_integer_
-      mu_arg <- nd$args$mean %||% nd$args$mu %||% nd$args[[1L]]
+      mu_arg <- nd$args[["mu"]]
       if (!is.null(mu_arg)) {
         if (is.name(mu_arg) && as.character(mu_arg) %in% names(shapes)) {
           d_k <- as.integer(prod(shapes[[as.character(mu_arg)]]))
@@ -297,7 +260,7 @@ gllvam_resolve_shapes <- function(nodes, dims, data) {
         }
       }
       if (is.na(d_k) || d_k <= 1L) {
-        for (a_nm in c("cov", "corr", "sd", "sigma")) {
+        for (a_nm in c("cov", "corr", "sd")) {
           aa <- nd$args[[a_nm]]
           if (!is.null(aa) && is.name(aa) && as.character(aa) %in% names(shapes)) {
             d_k <- as.integer(shapes[[as.character(aa)]][1L]); break
@@ -359,13 +322,9 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
 
   # Scan all nodes for structural traits
   for (x in nodes) {
-    if (isTRUE(x$dist %in% c("markov", "ar1", "random_walk")) && (x$observed || x$name %in% latents || x$dist == "markov")) {
+    if (isTRUE(dist_is_chain(x$dist)) && (x$observed || x$name %in% latents || x$dist == "markov")) {
       bitset[["has_markov_ssm"]] <- TRUE
       reasons <- c(reasons, sprintf("node `%s`: Markov/SSM distribution `%s`", x$name, x$dist))
-    }
-    if (isTRUE(x$dist %in% c("ising"))) {
-      bitset[["has_undirected_or_cut"]] <- TRUE
-      reasons <- c(reasons, sprintf("node `%s`: undirected distribution `ising`", x$name))
     }
     if (isTRUE(x$dist %in% c("asymmetric_laplace", "double_exponential"))) {
       bitset[["has_nonsmooth"]] <- TRUE
@@ -390,7 +349,7 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
 
   # Step B: Partition discrete vs continuous integrated latents; standardize continuous normal latents in topo order
   lat_order <- intersect(names(nodes), latents)
-  disc_lats <- Filter(\(v) isTRUE(nodes[[v]]$dist %in% c("categorical", "cat", "bernoulli", "bern")), lat_order)
+  disc_lats <- Filter(\(v) isTRUE(nodes[[v]]$dist %in% c("categorical", "bernoulli")), lat_order)
   cont_lats <- setdiff(lat_order, disc_lats)
 
   std_map <- list()
@@ -398,21 +357,19 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
   z_syms <- character()
   for (lv in cont_lats) {
     nd <- nodes[[lv]]
-    if (!isTRUE(nd$dist %in% c("normal", "multi_normal", "mvnorm"))) {
+    if (!isTRUE(nd$dist %in% c("normal", "multi_normal"))) {
       bitset[["has_nonlinear_latent"]] <- TRUE
       reasons <- c(reasons, sprintf("latent `%s` has non-Gaussian distribution `%s`", lv, nd$dist %||% "unknown"))
       next
     }
-    if (isTRUE(nd$dist %in% c("multi_normal", "mvnorm"))) {
+    if (nd$dist == "multi_normal") {
       z_nm <- paste0(".z_", lv)
       z_syms <- c(z_syms, z_nm)
       std_bare[[lv]] <- as.name(z_nm)
       next
     }
-    mu_raw <- nd$args$mean %||% nd$args$mu %||% nd$args[[1L]] %||% quote(0)
-    sd_raw <- nd$args$sd %||% nd$args$sigma %||% nd$args[[2L]] %||% quote(1)
-    mu_e <- graph_substitute(graph_substitute(inline_all(mu_raw), std_map), std_bare)
-    sd_e <- graph_substitute(graph_substitute(inline_all(sd_raw), std_map), std_bare)
+    mu_e <- graph_substitute(graph_substitute(inline_all(nd$args[["mu"]]), std_map), std_bare)
+    sd_e <- graph_substitute(graph_substitute(inline_all(nd$args[["sigma"]]), std_map), std_bare)
     if (any(all.vars(sd_e) %in% z_syms)) {
       bitset[["has_nonlinear_latent"]] <- TRUE
       reasons <- c(reasons, sprintf("latent `%s` SD depends on another latent `%s`", lv, deparse1(sd_e)))
@@ -471,11 +428,7 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
       reasons <- c(reasons, sprintf("outcome `%s`: %s", ov, dec$why %||% "it sums over a latent variable"))
       next
     }
-    outcomes[[ov]] <- list(
-      name = ov, dist = lk$dist, link = lk$link,
-      extra = lapply(lk$extra, inline_all),
-      observed_n = decl$observed[[ov]] %||% NA_integer_
-    )
+    outcomes[[ov]] <- list(dist = lk$dist, link = lk$link)
     fixed_parts[[ov]] <- dec$c0
     by_plate <- list()
     for (zk in names(dec$terms)) {
@@ -506,7 +459,7 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
   non_lat_params <- setdiff(unknowns, latents)
   hyper_vars <- unique(unlist(lapply(cont_lats, function(lv) {
     nd <- nodes[[lv]]
-    cands <- Filter(Negate(is.null), list(nd$args$sd, nd$args$sigma, nd$args$cov, nd$args$corr,
+    cands <- Filter(Negate(is.null), list(nd$args[["sd"]], nd$args[["sigma"]], nd$args[["cov"]], nd$args[["corr"]],
                                           if (length(nd$args) >= 2L) nd$args[[2L]] else NULL))
     unique(unlist(lapply(cands, \(e) intersect(all.vars(inline_all(e)), non_lat_params))))
   })))
@@ -517,43 +470,22 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
   shaping <- unique(unlist(lapply(nodes[non_lat_params], \(x) lapply(gllvam_shape_args(x), \(e) all.vars(inline_all(e))))))
   hyper_vars <- union(hyper_vars, intersect(shaping, non_lat_params))
 
+  # 參數分兩層：h 是最外層（超參數，或轉換過的單一個數），其他是 u。u 再分常態先驗的（gmrf）和其他的（smooth）
   layer_of <- list()
-  gmrf_blocks <- list()
-  smooth_blocks <- list()
-  hyper_specs <- list()
+  gmrf_blocks <- character()
+  smooth_blocks <- character()
+  h_dim <- integer()
 
   for (p in non_lat_params) {
     dist <- nodes[[p]]$dist %||% "normal"
     bij <- gllvam_bijector_of(dist)
-    p_dim <- as.integer(prod(dims[[p]] %||% 1L))
-    is_h <- (p %in% hyper_vars) || (p_dim == 1L && bij != "identity")
-    if (is_h) {
+    dm_p <- as.integer(dims[[p]] %||% 1L)
+    if ((p %in% hyper_vars) || (prod(dm_p) == 1L && bij != "identity")) {
       layer_of[[p]] <- "layer3_h"
-      dm_p <- as.integer(dims[[p]] %||% 1L)
-      free_d <- if (bij %in% c("corr", "corr_cholesky") && length(dm_p) == 2L) {
-        as.integer(dm_p[1L] * (dm_p[1L] - 1L) / 2L)
-      } else if (bij == "cov" && length(dm_p) == 2L) {
-        as.integer(dm_p[1L] * (dm_p[1L] + 1L) / 2L)
-      } else {
-        p_dim
-      }
-      hyper_specs[[p]] <- list(var = p, dist = dist, dim = free_d, nat_dim = p_dim, bijector_id = bij, prior_ast = nodes[[p]]$rhs)
+      h_dim[[p]] <- gllvam_free_dim(bij, dm_p)
     } else {
       layer_of[[p]] <- "layer2_u"
-      if (bij == "identity" && dist == "normal") {
-        gmrf_blocks[[p]] <- list(
-          var = p, dim = p_dim,
-          mean_ast = nodes[[p]]$args$mean %||% nodes[[p]]$args$mu %||% nodes[[p]]$args[[1L]] %||% quote(0),
-          sd_ast = nodes[[p]]$args$sd %||% nodes[[p]]$args$sigma %||% nodes[[p]]$args[[2L]] %||% quote(1),
-          linear_in_eta = TRUE
-        )
-      } else {
-        smooth_blocks[[p]] <- list(
-          var = p, dim = p_dim, dist = dist,
-          bijector_id = bij, log_prior_ast = nodes[[p]]$rhs,
-          linear_in_eta = (bij == "identity")
-        )
-      }
+      if (bij == "identity" && dist == "normal") gmrf_blocks <- c(gmrf_blocks, p) else smooth_blocks <- c(smooth_blocks, p)
     }
   }
 
@@ -572,15 +504,7 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
           l1_cont_vars <- unique(c(l1_cont_vars, orig_v))
         } else if (!(orig_v %in% l1_cont_vars)) {
           layer_of[[orig_v]] <- "layer2_u_centered"
-          if (is.null(gmrf_blocks[[orig_v]])) {
-            nd <- nodes[[orig_v]]
-            gmrf_blocks[[orig_v]] <- list(
-              var = orig_v, dim = as.integer(prod(dims[[orig_v]] %||% 1L)),
-              mean_ast = nd$args$mean %||% nd$args$mu %||% nd$args[[1L]] %||% quote(0),
-              sd_ast = nd$args$sd %||% nd$args$sigma %||% nd$args[[2L]] %||% quote(1),
-              linear_in_eta = TRUE, centered = TRUE
-            )
-          }
+          gmrf_blocks <- union(gmrf_blocks, orig_v)
         }
       }
     }
@@ -589,7 +513,7 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
   # Higher-order continuous latents feeding discrete Layer 1 latents (e.g. HO-DINA theta -> alpha)
   if (length(disc_lats) > 0L) {
     disc_rhs_vars <- unique(unlist(lapply(disc_lats, \(dv) all.vars(inline_all(nodes[[dv]]$rhs)))))
-    for (lv in setdiff(cont_lats, c(l1_cont_vars, names(gmrf_blocks)))) {
+    for (lv in setdiff(cont_lats, c(l1_cont_vars, gmrf_blocks))) {
       if (lv %in% disc_rhs_vars) {
         layer_of[[lv]] <- "layer1_theta_std"
         l1_cont_vars <- unique(c(l1_cont_vars, lv))
@@ -598,16 +522,8 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
   }
 
   # Bifactor star-tree check (1 general factor + 1 multi-column specific factor indexed by (person, group))
-  bifactor_tree <- NULL
-  if (length(l1_cont_vars) >= 2L) {
-    lens_l1 <- vapply(l1_cont_vars, \(v) length(dims[[v]] %||% 1L), integer(1))
-    if (sum(lens_l1 == 1L) == 1L && sum(lens_l1 >= 2L) >= 1L) {
-      bifactor_tree <- list(
-        general_var = l1_cont_vars[lens_l1 == 1L][1L],
-        specific_vars = l1_cont_vars[lens_l1 >= 2L]
-      )
-    }
-  }
+  lens_l1 <- vapply(l1_cont_vars, \(v) length(dims[[v]] %||% 1L), integer(1))
+  is_bifactor <- length(l1_cont_vars) >= 2L && sum(lens_l1 == 1L) == 1L && sum(lens_l1 >= 2L) >= 1L
 
   # Discrete Layer 1 class count (C = prod K_c for joint multi-attribute DCMs)
   C_classes <- 1L
@@ -615,7 +531,7 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
     for (dv in disc_lats) {
       layer_of[[dv]] <- "layer1_disc"
       nd <- nodes[[dv]]
-      k_c <- if (identical(nd$dist, "bernoulli") || identical(nd$dist, "bern")) {
+      k_c <- if (identical(nd$dist, "bernoulli")) {
         dm_d <- dims[[dv]] %||% 1L
         if (length(dm_d) >= 2L) as.integer(2L^as.integer(dm_d[2L])) else 2L
       } else {
@@ -639,44 +555,22 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
     dm <- dims[[v]] %||% 1L
     if (length(dm) >= 2L) as.integer(dm[2L]) else 1L
   }, integer(1))))
-  dim_h <- as.integer(sum(vapply(hyper_specs, `[[`, integer(1), "dim")))
 
-  ledger <- data.frame(
-    var = names(layer_of),
-    layer = as.character(unlist(layer_of, use.names = FALSE)),
-    dim = vapply(names(layer_of), \(v) as.integer(prod(dims[[v]] %||% 1L)), integer(1)),
-    prior = vapply(names(layer_of), \(v) nodes[[v]]$dist %||% "unknown", character(1)),
-    stringsAsFactors = FALSE
-  )
-
-  certified <- !any(bitset)
   view <- structure(list(
     schema_version = "1.0",
-    certified = certified,
+    certified = !any(bitset),
     feature_bitset = bitset,
-    counts = list(
-      d_theta = d_theta,
-      is_bifactor = !is.null(bifactor_tree),
-      C_classes = C_classes,
-      dim_h = dim_h,
-      q_u = as.integer(sum(vapply(c(gmrf_blocks, smooth_blocks), `[[`, integer(1), "dim")))
-    ),
+    counts = list(d_theta = d_theta, is_bifactor = is_bifactor, C_classes = C_classes, dim_h = as.integer(sum(h_dim))),
     refusal_reasons = unique(reasons),
     slot1_outcomes = outcomes,
     slot2_fixed = fixed_parts,
     slot3_latent = list(
-      layer1_cont = list(vars = l1_cont_vars, plate = primary_plate, d_theta = d_theta,
-                         by_outcome = latent_parts, bifactor_tree = bifactor_tree),
-      layer1_disc = list(vars = disc_lats, C_classes = C_classes, is_joint_dcm = length(disc_lats) > 1L),
+      layer1_cont = list(vars = l1_cont_vars, plate = primary_plate, by_outcome = latent_parts),
+      layer1_disc = list(vars = disc_lats),
       layer2_u = list(gmrf_blocks = gmrf_blocks, smooth_blocks = smooth_blocks)
     ),
-    slot4_priors_hyper = list(names = names(hyper_specs), dim_h = dim_h, specs = hyper_specs),
-    slot5_structure = list(
-      primary_plate = primary_plate,
-      plate_sizes = plate_sizes,
-      layer_of = layer_of,
-      certification_ledger = ledger
-    )
+    slot4_priors_hyper = list(names = names(h_dim)),
+    slot5_structure = list(layer_of = layer_of)
   ), class = "jaba_gllvam_view")
 
   g$cache[[cache_key]] <- list(act_key = act_key, view = view)

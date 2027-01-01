@@ -1,13 +1,3 @@
-# 分配的本質支撐域（未截斷前）
-ir_dist_support <- function(dist) {
-  if (is.na(dist) || !nzchar(dist)) return(c(-Inf, Inf))
-  if (dist %in% ir_positive_dists) return(c(0, Inf))
-  if (dist %in% c("dbeta", "dbern", "ddirch")) return(c(0, 1))
-  if (dist %in% c("dpois", "dzipois", "dbin", "dnegbin")) return(c(0, Inf))
-  if (dist %in% c("dcat", "dcatlogit")) return(c(1, Inf))
-  registered[[dist]]$support %||% c(-Inf, Inf)
-}
-
 # 純量／向量的邊界雙射原語（供 jaba.graph、jaba、jaba.torch 共用）
 ir_to_free <- function(x, support) {
   lo <- support[1L]

@@ -11,7 +11,12 @@ register_distribution(
   log_prob,
   random = NULL,
   support = c(-Inf, Inf),
-  init = NULL
+  init = NULL,
+  discrete = FALSE,
+  location = NULL,
+  scale = NULL,
+  symmetric = FALSE,
+  mean = NULL
 )
 
 registered_distributions()
@@ -30,6 +35,15 @@ depends on the arguments.}
 
 \item{init}{\verb{function(...)}: a typical value, the start of a search. By default the mean of 200 draws, or a point of
 the support.}
+
+\item{discrete}{\code{TRUE} when \code{x} takes whole numbers only.}
+
+\item{location, scale}{Text, written with the arguments: \code{x = location + scale * z}, where the distribution of \code{z} does
+not depend on the arguments in \code{location} and \code{scale}. For example \code{location = "mu"}, \code{scale = "1 / rate"}.}
+
+\item{symmetric}{\code{TRUE} when the density is symmetric about \code{location}, which is then one argument or \code{"0"}.}
+
+\item{mean}{\verb{function(...)}: the mean, for \link[=predict.jaba_graph_fit]{predict()}.}
 }
 \value{
 The name, invisibly. \code{registered_distributions()} gives a list with one element per distribution, named
@@ -46,11 +60,18 @@ variance, are always there: \code{v ~ half_t_var(3, 1)} says that \code{sqrt(v)}
 
 \code{jaba.rcpp} updates a variable with a registered prior by Metropolis-Hastings in \code{gibbs()} and by a numerical Newton
 step in \code{ecm()}. \code{jaba.torch} needs the density in Python, and stops at a name that it does not know.
+
+\code{location}, \code{scale}, \code{symmetric} and \code{mean} say what the checks of a model cannot read from a function. With them a
+registered distribution gets the same answers as a built-in one: \code{graph_symmetries()} sees a change of sign, \code{fit()}
+with \code{objective = "ml"} can check that the origin and scale of a latent variable with this prior are fixed, and
+\code{predict()} has its mean. What is not stated is not claimed: without \code{symmetric} no sign symmetry is reported, and
+without \code{mean} \code{predict()} stops and says so.
 }
 \examples{
 register_distribution("gumbel", c("mu", "beta"),
   log_prob = \(x, mu, beta) -(x - mu) / beta - exp(-(x - mu) / beta) - log(beta),
-  random = \(n, mu, beta) mu - beta * log(-log(runif(n))))
+  random = \(n, mu, beta) mu - beta * log(-log(runif(n))),
+  location = "mu", scale = "beta", mean = \(mu, beta) mu - digamma(1) * beta)
 m <- jaba_model({
   mu ~ normal(0, 5)
   y  ~ gumbel(mu, 1) |> manifest()

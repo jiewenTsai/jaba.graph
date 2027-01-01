@@ -1,8 +1,5 @@
 # 上收自 jaba.torch 0.8.0/R/ir_plan.R 的純 IR 規劃與初始化工具（零 RTMB / torch / C++ 相依）
 
-ir_discrete_dists <- c("dcat", "dcatlogit", "dbern")
-ir_positive_dists <- c("dgamma", "dexp", "dlnorm", "dinvgamma", "dweib", "dhalfflat", "dpc_sd", "dpc_prec")
-
 # 呼叫的非空引數（例如 T(dnorm(0, 1), 0, ) 留空的上界）
 ir_call_args <- function(e) {
   args <- as.list(e)[-1L]

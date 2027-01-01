@@ -1,5 +1,5 @@
-# 登記的分配：每一筆是 list(args, logd(x, a), rand(n, a), support, center(a))，a 是引數的 list。
-# 名稱是 IR 的名稱 d_<名稱>。語法、ir_logjoint()、simulate() 和引擎都從這裡讀
+# 登記的分配：每一筆是 density_of() 的那些欄（R/distributions.R，和內建的一樣），加上 logd(x, a)、center(a)、symmetric；a 是引數的 list。
+# 名稱是 IR 的名稱 d_<名稱>。語法、ir_logjoint()、simulate() 和引擎都用 ir_dist() 讀
 registered <- new.env(parent = emptyenv())
 
 #' Add a distribution to the model language
@@ -14,6 +14,12 @@ registered <- new.env(parent = emptyenv())
 #' `jaba.rcpp` updates a variable with a registered prior by Metropolis-Hastings in `gibbs()` and by a numerical Newton
 #' step in `ecm()`. `jaba.torch` needs the density in Python, and stops at a name that it does not know.
 #'
+#' `location`, `scale`, `symmetric` and `mean` say what the checks of a model cannot read from a function. With them a
+#' registered distribution gets the same answers as a built-in one: `graph_symmetries()` sees a change of sign, `fit()`
+#' with `objective = "ml"` can check that the origin and scale of a latent variable with this prior are fixed, and
+#' `predict()` has its mean. What is not stated is not claimed: without `symmetric` no sign symmetry is reported, and
+#' without `mean` `predict()` stops and says so.
+#'
 #' @param name The name in the model: letters, digits and `_`.
 #' @param args Names of the arguments, in order.
 #' @param log_prob `function(x, ...)` with the arguments in `args`: the log density, for vectors, with every term that
@@ -22,18 +28,25 @@ registered <- new.env(parent = emptyenv())
 #' @param support `c(lower, upper)` of `x`.
 #' @param init `function(...)`: a typical value, the start of a search. By default the mean of 200 draws, or a point of
 #'   the support.
+#' @param discrete `TRUE` when `x` takes whole numbers only.
+#' @param location,scale Text, written with the arguments: `x = location + scale * z`, where the distribution of `z` does
+#'   not depend on the arguments in `location` and `scale`. For example `location = "mu"`, `scale = "1 / rate"`.
+#' @param symmetric `TRUE` when the density is symmetric about `location`, which is then one argument or `"0"`.
+#' @param mean `function(...)`: the mean, for [predict()][predict.jaba_graph_fit].
 #' @return The name, invisibly. `registered_distributions()` gives a list with one element per distribution, named
 #'   `d_<name>`, for engine packages.
 #' @examples
 #' register_distribution("gumbel", c("mu", "beta"),
 #'   log_prob = \(x, mu, beta) -(x - mu) / beta - exp(-(x - mu) / beta) - log(beta),
-#'   random = \(n, mu, beta) mu - beta * log(-log(runif(n))))
+#'   random = \(n, mu, beta) mu - beta * log(-log(runif(n))),
+#'   location = "mu", scale = "beta", mean = \(mu, beta) mu - digamma(1) * beta)
 #' m <- jaba_model({
 #'   mu ~ normal(0, 5)
 #'   y  ~ gumbel(mu, 1) |> manifest()
 #' })
 #' @export
-register_distribution <- function(name, args, log_prob, random = NULL, support = c(-Inf, Inf), init = NULL) {
+register_distribution <- function(name, args, log_prob, random = NULL, support = c(-Inf, Inf), init = NULL, discrete = FALSE,
+    location = NULL, scale = NULL, symmetric = FALSE, mean = NULL) {
   if (!is.character(name) || length(name) != 1L || !grepl("^[A-Za-z][A-Za-z0-9_]*$", name)) {
     stop("register_distribution: `name` must be one name made of letters, digits and _", call. = FALSE)
   }
@@ -46,9 +59,27 @@ register_distribution <- function(name, args, log_prob, random = NULL, support =
   if (!is.numeric(support) || length(support) != 2L || !(support[1L] < support[2L])) {
     stop("register_distribution: `support` must be c(lower, upper)", call. = FALSE)
   }
+  # location、scale 是用引數寫的式子，只讀一次
+  read <- function(text, what) {
+    e <- if (is.character(text) && length(text) == 1L) tryCatch(str2lang(text), error = \(err) NULL)
+    if (is.null(e) || !all(all.vars(e) %in% args)) {
+      stop(sprintf("register_distribution: `%s` must be text written with the arguments %s, like \"%s\"", what,
+        paste(args, collapse = ", "), if (what == "scale") paste("1 /", args[length(args)]) else args[1L]), call. = FALSE)
+    }
+    e
+  }
+  if (!is.null(location)) location <- read(location, "location")
+  if (!is.null(scale)) scale <- read(scale, "scale")
+  if (isTRUE(symmetric) && !(is.name(location) || identical(location, 0))) {
+    stop(sprintf("register_distribution: `symmetric = TRUE` needs `location`: the argument that is the centre (location = \"%s\"), or \"0\"",
+      args[1L]), call. = FALSE)
+  }
   with_args <- function(f, first, a) do.call(f, c(first, if (takes(f)) a[args] else unname(a[args])))
-  assign(paste0("d_", name), list(
-    args = args,
+  assign(paste0("d_", name), c(density_of(args, as.numeric(support), discrete = isTRUE(discrete), location = location, scale = scale,
+    rand = function(n, a) {
+      if (is.null(random)) stop(sprintf("%s() was registered without `random`, so it cannot be simulated", name), call. = FALSE)
+      with_args(random, list(n), a)
+    }, mean = if (!is.null(mean)) \(n, a) with_args(mean, list(), a)), list(
     logd = function(x, a) {
       out <- with_args(log_prob, list(x), a)
       if (length(out) != length(x)) {
@@ -56,27 +87,16 @@ register_distribution <- function(name, args, log_prob, random = NULL, support =
       }
       out
     },
-    rand = function(n, a) {
-      if (is.null(random)) stop(sprintf("%s() was registered without `random`, so it cannot be simulated", name), call. = FALSE)
-      with_args(random, list(n), a)
-    },
-    support = as.numeric(support),
     center = if (!is.null(init)) \(a) with_args(init, list(), a) else if (is.null(random)) \(a) {
-      if (all(is.finite(support))) mean(support) else if (is.finite(support[1L])) support[1L] + 1 else if (is.finite(support[2L])) support[2L] - 1 else 0
-    }
-  ), envir = registered)
+      if (all(is.finite(support))) base::mean(support) else if (is.finite(support[1L])) support[1L] + 1 else if (is.finite(support[2L])) support[2L] - 1 else 0
+    },
+    symmetric = isTRUE(symmetric))), envir = registered)
   invisible(name)
 }
 
 #' @rdname register_distribution
 #' @export
 registered_distributions <- function() mget(ls(registered), envir = registered)
-
-# 值一定是正的（登記的分配看它的範圍）。名稱是模型語法裡的
-dist_is_positive <- function(dist) {
-  dist %in% c("lognormal", "exponential", "gamma", "inv_gamma", "weibull", "half_normal", "half_flat", "pc_sd", "pc_prec") |
-    vapply(dist, \(d) isTRUE(registered[[paste0("d_", d)]]$support[1L] >= 0), NA)
-}
 
 # 內建登記：half_t_var(df, scale) 是 v = s^2、s ~ half_t(df, scale) 的密度，p(v) = 2 dt(sqrt(v) / A, df) / A / (2 sqrt(v))
 register_distribution("half_t", c("df", "scale"),

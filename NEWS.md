@@ -1,5 +1,19 @@
 # jaba.graph (development version)
 
+- What jaba knows about a distribution is in one record, the same for built-in and registered ones (`R/distributions.R`).
+  `ir_dist("dnorm")` gives it to engine packages: arguments, support, whole numbers or not, the number of classes, location and
+  scale, draws and the mean. The name lists in other files are gone; some had fallen behind:
+  - `s ~ half_t(3, 1)` or `half_t_var(3, 1)` times the cutpoints of `ordered_logistic()` stopped with "it can be negative". It is
+    positive. The same holds for an element of a `dirichlet()` vector and for a registered prior on positive values.
+  - `graph_symmetries()` missed label switching when the parameters of the classes had a `half_t_var()` prior or a registered one.
+  - An ordinal variable (`ordered_logistic()`, `ordered_probit()`, `partial_credit()`) has the values 1, 2, ..., as `categorical()`
+    has: its support is `c(1, Inf)`, not `c(-Inf, Inf)`. An enumerated one is read by the check of origin and scale of `fit()` as
+    a categorical one is; before, the check said that the line is not read.
+  - `fix()` outside the support of a registered distribution stops and names both ends. Before it only knew "from 0".
+  - `ir_dist_support()` stops at a name that is no distribution. It returned `c(-Inf, Inf)`.
+- `register_distribution()` takes `discrete`, `location`, `scale`, `symmetric` and `mean`. With them a registered distribution gets
+  the answers of a built-in one from `graph_symmetries()`, `predict()` and the check of origin and scale of `fit()`. Without
+  `symmetric` no sign symmetry is claimed; a registered distribution called `cauchy` got one by its name.
 - `|> cut()` inside a model stops and says what to write: the model without it, then `jaba_graph(model, data) |> cut_from(theta, y)`.
   No method could fit a model with `|> cut()`; each one sent you to another.
 - `dsl_translate()` no longer returns `sr_adaptive`, `sr_grid`, `vi`, `fix`, `map` and `cut`. The method of each latent variable is in

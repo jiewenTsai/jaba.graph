@@ -1,29 +1,6 @@
 # 預測：把擬合寫成幾組「所有變數的值」加上權重，在每一組下順著圖算平均，再加權。
 # ecm() 的一組是一個積分節點，權重每個人不同；抽樣的一組是一次抽樣，權重相同
 
-# 每個分布的平均：n 個，參數是已經求值的清單
-mean_dists <- list(
-  dnorm = \(n, a) a$mean, dlnorm = \(n, a) exp(a$meanlog + a$sdlog^2 / 2), dbern = \(n, a) a$prob,
-  dbin = \(n, a) a$size * a$prob, dpois = \(n, a) a$lambda,
-  dexp = \(n, a) 1 / a$rate, dgamma = \(n, a) a$shape * a$scale, dbeta = \(n, a) a$shape1 / (a$shape1 + a$shape2),
-  dunif = \(n, a) (a$min + a$max) / 2, dlogis = \(n, a) a$location, dt = \(n, a) ifelse(a$df > 1, a$mu, NaN),
-  dweib = \(n, a) a$scale * gamma(1 + 1 / a$shape), dnegbin = \(n, a) a$size * (1 - a$prob) / a$prob,
-  dald = \(n, a) a$mu + a$sigma * ((1 - a$tau) / a$tau - a$tau / (1 - a$tau)),
-  dinvgamma = \(n, a) ifelse(a$shape > 1, 1 / (a$rate * (a$shape - 1)), Inf), dzipois = \(n, a) (1 - a$zi) * a$lambda
-)
-
-# 類別 1 到 K：每一類的機率
-mean_dists_row <- list(
-  dcat = \(a) as.numeric(a$prob) / sum(a$prob),
-  dordlogit = \(a) diff(c(0, stats::plogis(a$cut - a$eta), 1)),
-  dordprobit = \(a) diff(c(0, stats::pnorm(a$cut - a$eta), 1)),
-  dpcm = \(a) mean_softmax(c(0, cumsum(a$disc * (a$eta - a$cut)))),
-  dtppcm = \(a) mean_softmax(c(0, cumsum(a$disc * (a$eta - a$cut)))),
-  dcatlogit = \(a) mean_softmax(as.numeric(a$z))
-)
-
-mean_softmax <- function(z) exp(z - max(z)) / sum(exp(z - max(z)))
-
 # 截斷在 (lo, hi) 裡的平均。用尾端比較小的那一邊算，界限離平均很遠時也準
 mean_log_diff <- function(a, b) a + log1p(-exp(pmin(b - a, 0)))
 mean_z_logp <- function(a, b) ifelse(a > 0, mean_log_diff(stats::pnorm(a, lower.tail = FALSE, log.p = TRUE), stats::pnorm(b, lower.tail = FALSE, log.p = TRUE)),
@@ -45,10 +22,14 @@ mean_inside <- list(
 
 sim_means <- function(dist, v) {
   inside <- mean_inside[[dist]] %||% \(...) stop(sprintf("predict() is not available for `%s`: the mean of its truncated distribution is not known.", v), call. = FALSE)
-  if (!is.null(mean_dists[[dist]])) return(list(run = \(n, a) rep_len(mean_dists[[dist]](n, a), n), whole = TRUE, inside = inside))
-  if (!is.null(mean_dists_row[[dist]])) return(list(run = \(n, a) sum(seq_along(p <- mean_dists_row[[dist]](a)) * p), whole = FALSE))
-  if (dist == "dmnorm") return(list(run = \(n, a) as.vector(a$mean), whole = FALSE))
-  stop(sprintf("predict() is not available for `%s`: the mean of its distribution is not known.", v), call. = FALSE)
+  r <- ir_dist(dist)
+  # 類別 1 到 K：平均是類別號碼的平均
+  if (!is.null(r$prob)) return(list(run = \(n, a) sum(seq_along(p <- r$prob(a)) * p), whole = FALSE))
+  if (is.null(r$mean)) {
+    stop(sprintf("predict() is not available for `%s`: the mean of its distribution is not known.%s", v,
+      if (startsWith(dist, "d_")) " Give it with register_distribution(mean = )." else ""), call. = FALSE)
+  }
+  if (is.null(r$vec)) list(run = \(n, a) rep_len(r$mean(n, a), n), whole = TRUE, inside = inside) else list(run = r$mean, whole = FALSE)
 }
 
 #' Predictions of a fit

@@ -252,7 +252,7 @@ origin_line <- function(o, k, rows, classes = list()) {
 origin_held <- function(o, k, rows) {
   d <- o$ir$decls[[k]]
   if (!d$target %in% o$integrated || o$ir$row_obs[o$ir$gid0[k] + rows[1L]]) return(origin_held_observed(o, d, k, rows))
-  if (d$dist %in% ir_discrete_dists) return(origin_held_observed(o, d, k, rows))
+  if (ir_dist_listed(d$dist)) return(origin_held_observed(o, d, k, rows))
   origin_latent_parts(o, d, k, rows)$shape
 }
 
@@ -286,48 +286,38 @@ origin_held_observed <- function(o, d, k, rows) {
       c(origin_list(arg("mean")), origin_list(origin_value(o, cov, k, rows)))
     },
     dloglik = origin_unread("the terms inside loglik() are not read"),
-    dnorm = , dlnorm = , dlogis = , dt = , dbern = , dbin = , dnegbin = , dpois = , dexp = , dgamma = , dinvgamma = , dweib = , dbeta = ,
-    dunif = , ddirch = , dshash = , dald = , dzipois = args(setdiff(names(code), c("lower_", "upper_"))),
-    origin_unread("%s() is not read", d$dist))
+    dbern = , dbin = , dnegbin = , dpois = , ddirch = , dzipois = args(setdiff(names(code), c("lower_", "upper_"))),
+    # 寫了位置和尺度的密度（登記的也是）：每個引數都不能變
+    if (is.null(ir_dist(d$dist)$scale)) origin_unread("%s() is not read", d$dist) else args(setdiff(names(code), c("lower_", "upper_"))))
   c(origin_list(held), ends)
 }
 
-# 積掉的變數：平均、標準差（或另一種位置和尺度）和不能動的形狀
+# 積掉的變數：平均、標準差（或另一種位置和尺度）和不能動的形狀。
+# 位置和尺度是 ir_dist() 那一筆的式子（登記的也是），其他引數是形狀；dmnorm 的尺度在共變異數矩陣裡，自己算
 origin_latent_parts <- function(o, d, k, rows, at = 1L) {
   code <- origin_code(o, k)
   arg <- \(n) origin_value(o, code[[n]], k, rows)
   over <- \(x) origin_each(o, "/", 1, x)
   half <- \(x) origin_each(o, "^", x, .5)
-  out <- switch(d$dist,
-    dnorm = list(arg("mean"), arg("sd")),
-    dlnorm = list(arg("meanlog"), arg("sdlog"), exp = TRUE),
-    dlogis = list(arg("location"), arg("scale")),
-    dt = list(arg("mu"), arg("sigma"), shape = list(arg("df"))),
-    dald = list(arg("mu"), arg("sigma"), shape = list(arg("tau"))),
-    dshash = list(arg("mu"), arg("sigma"), shape = list(arg("nu"), arg("tau"))),
-    dexp = list(0, over(arg("rate"))),
-    dgamma = list(0, arg("scale"), shape = list(arg("shape"))),
-    dinvgamma = list(0, over(arg("rate")), shape = list(arg("shape"))),
-    dweib = list(0, arg("scale"), shape = list(arg("shape"))),
-    dbeta = list(0, 1, shape = list(arg("shape1"), arg("shape2"))),
-    dunif = {
-      low <- arg("min")
-      list(low, origin_each(o, "-", arg("max"), low))
-    },
-    dmnorm = {
-      cov <- code$cov
-      # 給的是反矩陣時，元素的尺度是對角線的 -1/2 次方
-      prec <- is.call(cov) && identical(cov[[1L]], as.name("inverse"))
-      C <- origin_value(o, if (prec) cov[[2L]] else cov, k, rows)
-      if (is.null(dim(C))) origin_unread("the covariance of `%s` is not a matrix", d$target)
-      m <- origin_list(arg("mean"))
-      n <- nrow(C)
-      sd <- lapply(seq_len(n), \(j) half(C[[j, j]]))
-      low <- which(lower.tri(diag(n)))
-      shape <- lapply(low, \(j) origin_each(o, "/", C[[j]], origin_each(o, "*", sd[[(j - 1L) %% n + 1L]], sd[[(j - 1L) %/% n + 1L]])))
-      list(m[[if (length(m) == 1L) 1L else at]], if (prec) over(sd[[at]]) else sd[[at]], shape = shape)
-    },
-    origin_unread("%s() is not read for an integrated variable", d$dist))
+  r <- ir_dist(d$dist)
+  part <- \(e) origin_value(o, do.call(substitute, list(e, as.list(code))), k, rows)
+  out <- if (d$dist == "dmnorm") {
+    cov <- code$cov
+    # 給的是反矩陣時，元素的尺度是對角線的 -1/2 次方
+    prec <- is.call(cov) && identical(cov[[1L]], as.name("inverse"))
+    C <- origin_value(o, if (prec) cov[[2L]] else cov, k, rows)
+    if (is.null(dim(C))) origin_unread("the covariance of `%s` is not a matrix", d$target)
+    m <- origin_list(arg("mean"))
+    n <- nrow(C)
+    sd <- lapply(seq_len(n), \(j) half(C[[j, j]]))
+    low <- which(lower.tri(diag(n)))
+    shape <- lapply(low, \(j) origin_each(o, "/", C[[j]], origin_each(o, "*", sd[[(j - 1L) %% n + 1L]], sd[[(j - 1L) %/% n + 1L]])))
+    list(m[[if (length(m) == 1L) 1L else at]], if (prec) over(sd[[at]]) else sd[[at]], shape = shape)
+  } else if (is.null(r$location) || is.null(r$scale)) {
+    origin_unread("%s() is not read for an integrated variable", d$dist)
+  } else {
+    list(part(r$location), part(r$scale), shape = lapply(setdiff(r$args, all.vars(call("c", r$location, r$scale))), arg), exp = r$log)
+  }
   names(out)[1:2] <- c("mean", "sd")
   # 截斷的界限，用標準化以後的單位
   for (b in intersect(c("lower_", "upper_"), names(code))) {
@@ -530,7 +520,7 @@ origin_element <- function(o, v, el) {
     return(out)
   }
   o$reached[g] <- TRUE
-  if (d$dist %in% ir_discrete_dists) return(origin_class(o, d, k, v, el, rows))
+  if (ir_dist_listed(d$dist)) return(origin_class(o, d, k, v, el, rows))
   # 同一個元素讀兩次是同一個 z
   z <- origin_one(o, origin_symbol(o, sprintf("z %s %d", v, origin_which(o, "z_at", v, el)), "z", z = TRUE))
   parts <- origin_latent_parts(o, d, k, rows, at)
@@ -562,7 +552,10 @@ origin_which <- function(o, where, v, el) {
 # 類別的潛在變數：現在算的是哪一類。還沒決定時，回去每一類各算一次。
 # 先算它的機率，機率裡讀到的類別（馬可夫鏈的前一期）才會排在前面，每次的順序都一樣
 origin_class <- function(o, d, k, v, el, rows) {
-  values <- if (d$dist == "dbern") c(0, 1) else as.numeric(seq_along(origin_list(origin_value(o, origin_code(o, k)[[1L]], k, rows))))
+  r <- ir_dist(d$dist)
+  # 有幾類只看向量引數的長度（機率，或切點加一）；沒有 classes 的是範圍裡的整數（dbern 的 0 和 1）
+  values <- as.numeric(if (is.null(r$classes)) seq(r$support[1L], r$support[2L]) else
+    seq_len(r$classes(lapply(origin_code(o, k)[r$vec], \(e) origin_list(origin_value(o, e, k, rows))))))
   name <- paste(v, origin_which(o, "class_at", v, el))
   o$class_order <- union(o$class_order, name)
   now <- match(name, o$class_order)

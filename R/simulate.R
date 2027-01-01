@@ -2,58 +2,6 @@
 # 計畫：所有列依拓撲層級分組，同一層、同一個宣告的列彼此不相依。式子只用逐元素的運算時整組一次算
 # （x[a, b] 改成 x[cbind(a, b)]），其他逐列算
 
-# 每個分布怎麼抽：n 個，參數是已經求值的清單（長度 1 或 n）
-sim_dists <- list(
-  dnorm = \(n, a) stats::rnorm(n, a$mean, a$sd),
-  dlnorm = \(n, a) stats::rlnorm(n, a$meanlog, a$sdlog),
-  dbern = \(n, a) stats::rbinom(n, 1, a$prob),
-  dbin = \(n, a) stats::rbinom(n, a$size, a$prob),
-  dpois = \(n, a) stats::rpois(n, a$lambda),
-  dexp = \(n, a) stats::rexp(n, a$rate),
-  dgamma = \(n, a) stats::rgamma(n, a$shape, scale = a$scale),
-  dbeta = \(n, a) stats::rbeta(n, a$shape1, a$shape2),
-  dunif = \(n, a) stats::runif(n, a$min, a$max),
-  dlogis = \(n, a) stats::rlogis(n, a$location, a$scale),
-  dt = \(n, a) a$mu + a$sigma * stats::rt(n, a$df),
-  dweib = \(n, a) stats::rweibull(n, a$shape, a$scale),
-  dnegbin = \(n, a) stats::rnbinom(n, size = a$size, prob = a$prob),
-  # SHASHo：sinh(tau * asinh((x - mu) / sigma) - nu) ~ N(0, 1)
-  dshash = \(n, a) a$mu + a$sigma * sinh((asinh(stats::rnorm(n)) + a$nu) / a$tau),
-  # 非對稱 Laplace：(x - mu) / sigma 有 1 - tau 的機率是 Exp(tau)，其他是 -Exp(1 - tau)
-  dald = \(n, a) {
-    tau <- rep_len(a$tau, n)
-    a$mu + a$sigma * ifelse(stats::runif(n) > tau, stats::rexp(n, tau), -stats::rexp(n, 1 - tau))
-  },
-  # 1 / x ~ Gamma(shape, rate = 1 / rate)
-  dinvgamma = \(n, a) 1 / stats::rgamma(n, a$shape, rate = 1 / a$rate),
-  dzipois = \(n, a) ifelse(stats::runif(n) < a$zi, 0L, stats::rpois(n, a$lambda)),
-  # sd ~ Exp(rate)，精準度是 1 / sd^2
-  dpc_sd = \(n, a) stats::rexp(n, -log(a$alpha) / a$u),
-  dpc_prec = \(n, a) 1 / stats::rexp(n, -log(a$alpha) / a$u)^2
-)
-
-# 一列一個向量或矩陣：回傳這一列左邊的所有元素（行優先）
-sim_dists_row <- list(
-  dmnorm = \(a) as.vector(a$mean + t(chol(as.matrix(a$cov))) %*% stats::rnorm(length(a$mean))),
-  ddirch = \(a) {
-    x <- stats::rgamma(length(a$alpha), a$alpha)
-    x / sum(x)
-  },
-  dwish = \(a) as.vector(stats::rWishart(1, a$df, as.matrix(a$scale))[, , 1]),
-  dinvwish = \(a) as.vector(solve(stats::rWishart(1, a$df, solve(as.matrix(a$scale)))[, , 1])),
-  # 設限代碼：0 是 t <= c[1]，k 是 c[k] < t <= c[k + 1]
-  dinterval = \(a) findInterval(a$t, a$c, left.open = TRUE),
-  # 類別 1 到 K
-  dcat = \(a) sample.int(length(a$prob), 1L, prob = as.numeric(a$prob)),
-  dordlogit = \(a) 1L + sum(a$eta + stats::rlogis(1) > a$cut),
-  dordprobit = \(a) 1L + sum(a$eta + stats::rnorm(1) > a$cut),
-  dpcm = \(a) sim_category(c(0, cumsum(a$disc * (a$eta - a$cut)))),
-  dtppcm = \(a) sim_category(c(0, cumsum(a$disc * (a$eta - a$cut)))),
-  dcatlogit = \(a) sim_category(as.numeric(a$z))
-)
-
-sim_category <- function(z) sample.int(length(z), 1L, prob = exp(z - max(z)))
-
 sim_elementwise <- c("+", "-", "*", "/", "^", "(", "exp", "log", "sqrt", "expit", "ilogit", "logit", "icloglog", "cloglog", "phi",
   "iprobit", "probit", "pow", "lgamma", "gamma", "abs", "pnorm", "tanh", "atanh", "step", "sign", "ifelse")
 
@@ -101,13 +49,11 @@ sim_within <- function(draw, n, lower, upper, v) {
 }
 
 # 順著圖走一次。values 是各變數現在的值，given 是不抽也不重算的變數。
-# draw：每個分布放什麼值。抽樣用 sim_draws，預測用 sim_means
+# draw：每個分布放什麼值。抽樣用 sim_draws，預測用 sim_means。怎麼抽、平均是什麼在 ir_dist() 那一筆；有 vec 的密度一次一列
 sim_draws <- function(dist, v) {
-  own <- registered[[dist]]
-  if (!is.null(own)) return(list(run = own$rand, whole = TRUE))
-  if (!is.null(sim_dists[[dist]])) return(list(run = sim_dists[[dist]], whole = TRUE))
-  if (!is.null(sim_dists_row[[dist]])) return(list(run = \(n, a) sim_dists_row[[dist]](a), whole = FALSE))
-  stop(sprintf("simulate() is not available for `%s`: there is no way to draw from its distribution.", v), call. = FALSE)
+  r <- ir_dist(dist)
+  if (is.null(r$rand)) stop(sprintf("simulate() is not available for `%s`: there is no way to draw from its distribution.", v), call. = FALSE)
+  list(run = r$rand, whole = is.null(r$vec))
 }
 
 # keep：觀察到的變數，算出來的另外交回，別的式子讀到的還是資料裡的值。

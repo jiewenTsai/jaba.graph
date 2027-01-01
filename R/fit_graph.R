@@ -160,7 +160,7 @@ graph_check_predictions <- function(g) {
 
 # NUTS 要抽所有連續的變數，離散的要先加總
 graph_check_nuts <- function(g, treated) {
-  discrete <- vapply(g$nodes, \(x) isTRUE(x$dist %in% dsl_discrete), NA)
+  discrete <- vapply(g$nodes, \(x) isTRUE(dist_is_discrete(x$dist)), NA)
   out <- names(treated)[treated == "integrate_out"]
   summed <- out[discrete[out]]
   sum_out <- \(v) graph_code(if (length(v) > 0L) list(list(do = "integrate_out", vars = v)))
@@ -239,7 +239,7 @@ graph_check_maximised <- function(g, method, name) {
     what <- paste(sprintf("`%s`%s", open$node, ifelse(nzchar(open$index), sprintf(" (index %s)", open$index), "")), collapse = " and ")
     caps_m <- method_caps(method)
     can_max <- identical(caps_m$mode, "point") && !any(vapply(open$node, \(v) length(setdiff(graph_scale_of(g, v), removed)) > 0L, NA)) &&
-      !any(vapply(open$node, \(v) g$nodes[[v]]$dist %in% dsl_discrete, NA))
+      !any(vapply(open$node, \(v) dist_is_discrete(g$nodes[[v]]$dist), NA))
     ml_stops <- identical(method$objective, "ml") && length(graph_ml_loses(g, removed, union(profiled, open$node))) > 0L
     max_self <- if (ml_stops) objective_code(method, "map") else self
     nothing <- length(removed) == 0L
@@ -302,7 +302,7 @@ graph_check_origin <- function(g, method, name) {
 #   或沒有共同的欄，而包含其中一個積掉的變數全部的欄，還有別的欄
 graph_ml_loses <- function(g, removed, maximised) {
   cols <- graph_columns(g)
-  maximised <- Filter(\(v) length(cols[[v]]) > 0L && !g$nodes[[v]]$dist %in% dsl_discrete, maximised)
+  maximised <- Filter(\(v) length(cols[[v]]) > 0L && !dist_is_discrete(g$nodes[[v]]$dist), maximised)
   if (length(removed) == 0L) {
     sets <- unique(lapply(cols[maximised], sort))
     return(if (length(sets) > 1L) maximised else character())
@@ -351,7 +351,7 @@ graph_marked_model <- function(g, integral = NULL, default = list()) {
   spec <- lapply(stats::setNames(nm = out), \(v) {
     if (!is.null(how[[v]])) return(graph_mark(how[[v]]))
     if (v %in% marked) return(NULL)
-    default[[v]] %||% if (g$nodes[[v]]$dist %in% dsl_discrete) "enumerate" else "quadrature"
+    default[[v]] %||% if (dist_is_discrete(g$nodes[[v]]$dist)) "enumerate" else "quadrature"
   })
   spec <- Filter(Negate(is.null), spec)
   model <- if (length(spec) == 0L) g$model else do.call(dsl_set_inference, c(list(g$model), spec))
@@ -384,7 +384,7 @@ graph_default_crossed <- function(g, method) {
 
 # 積掉的連續變數裡，互相交叉的：先用宣告層索引欄檢查，避免觸發列級 IR 展開
 graph_crossed <- function(g) {
-  vars <- Filter(\(v) !g$nodes[[v]]$dist %in% dsl_discrete && (is.null(g$nodes[[v]]$mark) || identical(g$nodes[[v]]$mark, "latent")), graph_with(g, "integrate_out"))
+  vars <- Filter(\(v) !dist_is_discrete(g$nodes[[v]]$dist) && (is.null(g$nodes[[v]]$mark) || identical(g$nodes[[v]]$mark, "latent")), graph_with(g, "integrate_out"))
   if (length(vars) < 2L) return(character())
   cols <- graph_columns(g)
   # Fast declaration-level check when every variable maps to a single aligned observation-length index column in g$data

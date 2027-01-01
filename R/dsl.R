@@ -140,97 +140,6 @@ jaba <- function(expr) {
   structure(list(expr = substitute(expr), env = parent.frame(), inference = list()), class = "jaba_dsl")
 }
 
-# 分配：引數名稱（PyMC／Stan 的名稱，依位置順序）、哪些引數是向量（vec）或矩陣（mat）、
-# 每次抽出的形狀（out：scalar 一個數、vector 長度 K、matrix K × K、series 連續序列、markov 一階離散馬可夫鏈），
-# 以及翻成 IR 標準形式分配的函數（ir；引數是已翻好的式子）。
-# 每個引數都要寫，除了 default 裡的（沒寫就補上那個值；NULL 是可以不寫，也不補）和 one_of 裡的（剛好寫其中一組）。
-# dsl_match() 檢查並補上，後面的步驟拿到的引數是齊的
-dsl_dists <- list(
-  normal = list(args = c("mu", "sigma"), ir = \(a) call("dnorm", mean = a$mu, sd = a$sigma)),
-  lognormal = list(args = c("mu", "sigma"), ir = \(a) call("dlnorm", meanlog = a$mu, sdlog = a$sigma)),
-  half_normal = list(args = "sigma", ir = \(a) call("T", call("dnorm", mean = 0, sd = a$sigma), 0, Inf)),
-  student_t = list(args = c("nu", "mu", "sigma"), ir = \(a) call("dt", df = a$nu, mu = a$mu, sigma = a$sigma)),
-  exponential = list(args = "lam", ir = \(a) call("dexp", rate = a$lam)),
-  pc_sd = list(args = c("u", "alpha"), default = list(alpha = 0.01), ir = \(a) call("dpc_sd", u = a$u, alpha = a$alpha)),
-  pc_prec = list(args = c("u", "alpha"), default = list(alpha = 0.01), ir = \(a) call("dpc_prec", u = a$u, alpha = a$alpha)),
-  flat = list(args = character(0), ir = \(a) call("dflat")),
-  half_flat = list(args = character(0), ir = \(a) call("dhalfflat")),
-  gamma = list(args = c("alpha", "beta"), ir = \(a) call("dgamma", shape = a$alpha, scale = call("/", 1, a$beta))),
-  # 逆 Gamma（Stan 的 inv_gamma(alpha, beta)）：密度 ∝ x^(-alpha-1) exp(-beta / x)，beta 是尺度。
-  # IR 的 dinvgamma 是 (shape, rate)，密度裡的尺度是 1 / rate，所以 rate = 1 / beta
-  inv_gamma = list(args = c("alpha", "beta"), ir = \(a) call("dinvgamma", shape = a$alpha, rate = call("/", 1, a$beta))),
-  beta = list(args = c("alpha", "beta"), ir = \(a) call("dbeta", shape1 = a$alpha, shape2 = a$beta)),
-  uniform = list(args = c("lower", "upper"), ir = \(a) call("dunif", min = a$lower, max = a$upper)),
-  bernoulli = list(args = c("p", "logit", "probit"), one_of = list("p", "logit", "probit"),
-    ir = \(a) call("dbern", prob = dsl_prob(a))),
-  binomial = list(args = c("n", "p", "logit", "probit"), one_of = list("p", "logit", "probit"),
-    ir = \(a) call("dbin", prob = dsl_prob(a), size = a$n)),
-  # 序位反應（GRM、累積 logit／probit）：類別 1..K，P(y <= k) = F(cutpoints[k] - eta)
-  # scale =（HETOP、異質序位）：P(y <= k) = F((cutpoints[k] - eta) / scale)
-  ordered_logistic = list(args = c("eta", "cutpoints", "scale"), default = list(scale = NULL), vec = "cutpoints",
-    ir = \(a) dsl_ord("dordlogit", a)),
-  ordered_probit = list(args = c("eta", "cutpoints", "scale"), default = list(scale = NULL), vec = "cutpoints",
-    ir = \(a) dsl_ord("dordprobit", a)),
-  # 部分給分（PCM；給 disc 就是 GPCM）：類別 1..K，log P(y = k) ∝ sum_{h < k} disc * (eta - steps[h])；
-  # disc 是整列（a[item, ]）時每個步驟一個斜率（TPPCM）
-  partial_credit = list(args = c("eta", "steps", "disc"), default = list(disc = NULL), vec = "steps", vec_maybe = "disc",
-    ir = \(a) call(if (dsl_has_range(a$disc)) "dtppcm" else "dpcm", eta = a$eta, cut = a$steps, disc = a$disc %||% 1)),
-  # sinh-arcsinh（Jones & Pewsey 2009）：skew 偏態（0 對稱）、tail 尾部（1 常態，< 1 厚尾）
-  shash = list(args = c("mu", "sigma", "skew", "tail"), default = list(skew = 0, tail = 1),
-    ir = \(a) call("dshash", mu = a$mu, sigma = a$sigma, nu = a$skew, tau = a$tail)),
-  # 非對稱 Laplace（分量迴歸的工作概似）：mu 是 p 分量
-  # Laplace（Stan 的 double_exponential(mu, sigma)）：密度 exp(-|x - mu| / sigma) / (2 sigma)。
-  # 等於 dald(mu, sigma / 2, tau = 0.5)：tau (1 - tau) / s * exp(-0.5 |x - mu| / s)，s = sigma / 2
-  double_exponential = list(args = c("mu", "sigma"),
-    ir = \(a) call("dald", mu = a$mu, sigma = call("/", a$sigma, 2), tau = 0.5)),
-  asymmetric_laplace = list(args = c("mu", "sigma", "p"), ir = \(a) call("dald", mu = a$mu, sigma = a$sigma, tau = a$p)),
-  poisson = list(args = c("mu", "log"), one_of = list("mu", "log"), ir = \(a) call("dpois", lambda = dsl_mean(a))),
-  # 負二項（Stan 的 neg_binomial_2、glm.nb 的 theta）：平均 mu，變異數 mu + mu^2 / phi
-  negative_binomial = list(args = c("mu", "phi", "log"), one_of = list("mu", "log"),
-    ir = \(a) call("dnegbin", prob = call("/", a$phi, call("+", a$phi, dsl_mean(a))), size = a$phi)),
-  # 零膨脹 Poisson：zi 是結構零的機率
-  zero_inflated_poisson = list(args = c("mu", "zi", "log"), one_of = list("mu", "log"),
-    ir = \(a) call("dzipois", lambda = dsl_mean(a), zi = a$zi)),
-  # Weibull（R 的 shape、scale）
-  weibull = list(args = c("shape", "scale"), ir = \(a) call("dweib", shape = a$shape, scale = a$scale)),
-  logistic = list(args = c("mu", "s"), ir = \(a) call("dlogis", location = a$mu, scale = a$s)),
-  # Beta 迴歸（betareg、glmmTMB 的 beta_family）：平均 mu、精準度 phi
-  beta_proportion = list(args = c("mu", "phi"), ir = \(a) {
-    call("dbeta", shape1 = call("*", a$mu, a$phi), shape2 = call("*", call("-", 1, a$mu), a$phi))
-  }),
-  # 類別：p = 機率（會正規化），或 logit = 每個類別的 logit（nominal response model、多項 logit）
-  categorical = list(args = c("p", "logit"), one_of = list("p", "logit"), vec = c("p", "logit"),
-    ir = \(a) if (is.null(a$logit)) call("dcat", prob = a$p) else call("dcatlogit", z = a$logit)),
-  # 相關矩陣（LKJ；Lewandowski et al. 2009）：R ~ lkj_corr(eta, dim = K)
-  lkj_corr = list(args = "eta", default = list(eta = 1), out = "corr"),
-  dirichlet = list(args = "alpha", vec = "alpha", out = "vector", ir = \(a) call("ddirch", alpha = a$alpha)),
-  # 多變量常態：支援 cov =、prec =、或 (sd =, corr =) 組合（直接接 lkj_corr）
-  # sd 和 corr 在 dsl_dist_stmt() 先組成 cov，到 ir 時只剩 cov 或 prec
-  multi_normal = list(args = c("mu", "cov", "prec", "sd", "corr"), one_of = list("cov", "prec", c("sd", "corr")),
-    vec = c("mu", "sd"), mat = c("cov", "prec", "corr"), out = "vector",
-    ir = \(a) call("dmnorm", mean = a$mu, cov = a$cov %||% call("inverse", a$prec))),
-  # Stan 的 wishart(nu, Sigma)、inv_wishart(nu, Sigma)：Sigma 是尺度矩陣
-  wishart = list(args = c("nu", "Sigma"), mat = "Sigma", out = "matrix", ir = \(a) call("dwish", df = a$nu, scale = a$Sigma)),
-  inv_wishart = list(args = c("nu", "Sigma"), mat = "Sigma", out = "matrix",
-    ir = \(a) call("dinvwish", df = a$nu, scale = a$Sigma)),
-  # 自訂對數概似（SAS NLMIXED 的 general(ll)）：y ~ loglik(expr, observed = TRUE)
-  loglik = list(args = "ll", ir = \(a) call("dloglik", ll = a$ll)),
-  # 平穩的 AR(1)，平均 0：第一期 N(0, sigma / sqrt(1 - rho^2))，之後 N(rho * x[t - 1], sigma)
-  ar1 = list(args = c("rho", "sigma"), out = "series", ir = list(
-    first = \(a) call("dnorm", mean = 0, sd = call("/", a$sigma, call("sqrt", call("-", 1, call("^", a$rho, 2))))),
-    step = \(a, prev) call("dnorm", mean = call("*", a$rho, prev), sd = a$sigma))),
-  # 隨機漫步：第一期 N(0, init_sigma)，之後 N(x[t - 1], sigma)
-  random_walk = list(args = c("sigma", "init_sigma"), out = "series", ir = list(
-    first = \(a) call("dnorm", mean = 0, sd = a$init_sigma),
-    step = \(a, prev) call("dnorm", mean = prev, sd = a$sigma))),
-  # 一階離散馬可夫鏈（LTA / HMM）：z ~ markov(init = pi0, trans = P, dim = T 或 c(N, T)) |> enumerate()
-  markov = list(args = c("init", "trans"), vec = "init", mat = "trans", out = "markov")
-)
-
-# 分配每次抽出什麼（dsl_dists 的 out），每個名稱一個；不是向量、矩陣、序列的是 "scalar"
-dist_out <- function(dist) vapply(dist, \(d) dsl_dists[[d]]$out %||% "scalar", "", USE.NAMES = FALSE)
-dist_is_chain <- function(dist) dist_out(dist) %in% c("series", "markov")
-
 # 平均：mu =，或 log =（平均的對數）
 dsl_mean <- function(a) if (is.null(a$log)) a$mu else call("exp", a$log)
 
@@ -787,14 +696,6 @@ dsl_match <- function(rhs) {
   }
   fill <- spec$default[setdiff(names(spec$default), nm)]
   list(dist = dist, args = c(args, fill[lengths(fill) > 0L]), dim = dim, lower = lower, upper = upper, observed = observed)
-}
-
-# 內建的分配加上登記的（register_distribution()），登記的翻成 IR 的 d_<名稱>(引數 = ...)
-dsl_dist_table <- function() {
-  c(dsl_dists, lapply(stats::setNames(ls(registered), sub("^d_", "", ls(registered))), \(nm) {
-    args <- registered[[nm]]$args
-    list(args = args, ir = \(a) as.call(c(list(as.name(nm)), a[args])))
-  }))
 }
 
 # lower =、upper = 可用的分配：翻成截斷 T(分配, lower, upper)
@@ -1860,10 +1761,9 @@ dsl_cut_sign <- function(e, info) {
     s <- info$unknown[[v]]
     if (is.null(s)) return(0)
     num <- \(x) if (is.null(x)) NA else tryCatch(range(as.numeric(eval(x, info$ctx$env))), error = \(err) NA)
-    if (s$dist %in% c("half_normal", "half_flat", "lognormal", "exponential", "gamma", "inv_gamma", "beta", "beta_proportion",
-      "weibull", "pc_sd", "pc_prec")) return(1)
-    lo <- c(num(s$lower), if (identical(s$dist, "uniform")) num(s$args$lower))
-    hi <- c(num(s$upper), if (identical(s$dist, "uniform")) num(s$args$upper))
+    # 分配本身的範圍（half_t() 的下限是 0），加上 lower、upper 和 uniform() 的兩端
+    lo <- c(dist_range(s$dist)[1L], num(s$lower), if (identical(s$dist, "uniform")) num(s$args$lower))
+    hi <- c(dist_range(s$dist)[2L], num(s$upper), if (identical(s$dist, "uniform")) num(s$args$upper))
     return(if (isTRUE(any(lo >= 0, na.rm = TRUE))) 1 else if (isTRUE(any(hi <= 0, na.rm = TRUE))) -1 else 0)
   }
   if (!is.call(e) || !is.name(e[[1]])) return(0)
@@ -2578,7 +2478,7 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
     if (s$kind == "determ") {
       roots <- unique(unlist(ctx$cont_roots[intersect(all.vars(s$value), names(ctx$cont_roots))]))
       if (length(roots) > 0L) ctx$cont_roots[[s$name]] <- roots
-    } else if (!isTRUE(s$standalone_ll) && (s$kind == "unknown" || !is.null(s$method)) && !isTRUE(s$dist %in% dsl_discrete)) {
+    } else if (!isTRUE(s$standalone_ll) && (s$kind == "unknown" || !is.null(s$method)) && !dist_is_discrete(s$dist)) {
       ctx$cont_roots[[s$name]] <- s$name
     }
 

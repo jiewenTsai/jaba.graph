@@ -118,7 +118,7 @@ graph_overfit <- function(g) {
   removed <- names(treated)[treated %in% c("integrate_out", "condition_out")]
   cols <- graph_columns(g)
   maximised <- setdiff(graph_unknown(g), removed)
-  discrete <- Filter(\(v) g$nodes[[v]]$dist %in% dsl_discrete || dist_is_chain(g$nodes[[v]]$dist), maximised)
+  discrete <- Filter(\(v) dist_is_discrete(g$nodes[[v]]$dist) || dist_is_chain(g$nodes[[v]]$dist), maximised)
   if (length(discrete) > 0L) return(list(rule = "discrete", vars = discrete))
   with_cols <- Filter(\(v) length(cols[[v]]) > 0L, maximised)
   if (length(removed) == 0L) {
@@ -244,7 +244,7 @@ graph_nobs <- function(g) {
   rows <- list(n = length(row), what = "observed values")
   out <- graph_with(g, c("integrate_out", "condition_out"))
   if (length(out) == 0L) return(rows)
-  whole <- vapply(out, \(v) g$nodes[[v]]$dist %in% dsl_discrete, NA)
+  whole <- vapply(out, \(v) dist_is_discrete(g$nodes[[v]]$dist), NA)
   count <- function(k) {
     gid <- ir_unit_labels(ir, out[k & !whole], out[k & whole])$unit_gid[row]
     c(length(unique(gid[!is.na(gid)])), sum(is.na(gid)))
@@ -433,7 +433,7 @@ check_converged <- function(f, what) {
   code <- graph_code(graph_of(f)$actions)
   # 還沒到上限就停：多跑幾輪沒有用
   if (m$name == "ecm" && length(rounds) == 1L && rounds < (m$args$max_iter %||% Inf) - 1) {
-    classes <- Filter(\(v) graph_of(f)$nodes[[v]]$dist %in% dsl_discrete, graph_with(graph_of(f), "integrate_out"))
+    classes <- Filter(\(v) dist_is_discrete(graph_of(f)$nodes[[v]]$dist), graph_with(graph_of(f), "integrate_out"))
     graph_stop(sprintf("%s needs a converged fit; this one stopped after %d rounds, and more rounds do not help.", what, as.integer(rounds)),
       more = if (length(classes) > 0L) "Give `init` with different values for each class: ecm(init = list(...)). The warning of fit() says why it stopped." else
         "The warning of fit() says why it stopped. Often integral = quadrature(), or another `init`, helps.")

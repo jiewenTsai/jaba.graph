@@ -100,11 +100,11 @@ test_that("the mean of each distribution is the mean of its draws", {
     dbeta = list(shape1 = 2, shape2 = 3), dunif = list(min = 1, max = 4), dlogis = list(location = 1, scale = .5), dt = list(mu = 1, sigma = 2, df = 8),
     dweib = list(shape = 1.5, scale = 2), dnegbin = list(size = 3, prob = .4), dald = list(mu = 1, sigma = .5, tau = .8),
     dinvgamma = list(shape = 6, rate = .1), dzipois = list(zi = .2, lambda = 3))
-  expect_setequal(names(a), names(mean_dists))
+  expect_setequal(names(a), names(Filter(\(r) !is.null(r$mean) && is.null(r$vec), dist_spec)))
   set.seed(1)
   for (d in names(a)) {
-    x <- sim_dists[[d]](n, a[[d]])
-    expect_lt(abs(mean(x) - mean_dists[[d]](1, a[[d]])), 5 * stats::sd(x) / sqrt(n), label = d)
+    x <- ir_dist(d)$rand(n, a[[d]])
+    expect_lt(abs(mean(x) - ir_dist(d)$mean(1, a[[d]])), 5 * stats::sd(x) / sqrt(n), label = d)
   }
 })
 

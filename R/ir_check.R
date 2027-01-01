@@ -103,22 +103,18 @@ ir_stop_cycle <- function(ir, g, from = g, to = g, left = g) {
   if (dyn) ". An index that is not known in advance counts as reading the whole axis" else ""), call. = FALSE)
 }
 
-# 收向量引數的分配（其餘在 dist_spec 表上的分配，每列的引數都是一個數）
-ir_vector_args <- list(dcat = "prob", dcatlogit = "z", dordlogit = "cut", dordprobit = "cut", dpcm = "cut",
-  dtppcm = c("cut", "disc"), dinterval = "c", dmnorm = NULL, ddirch = NULL, dwish = NULL, dinvwish = NULL)
-
 # 純量的列不能收向量的參數：dnorm(b * x[1:n], 1) 這種寫法在每一列讀整個向量，引擎會循環或錯位。
-# 只往逐元素的函數裡面看；inprod()、sum()、矩陣乘法等收向量，不往裡看
+# 只往逐元素的函數裡面看；inprod()、sum()、矩陣乘法等收向量，不往裡看。
+# 一列是向量或矩陣的密度（out）和登記的不看；收向量的引數（vec）不算
 ir_check_scalar_rows <- function(ir) {
-  mv <- c("dmnorm", "ddirch", "dwish", "dinvwish")
   for (d in ir$decls) {
-    if (d$type == "stoch" && (d$dist %in% mv || is.null(dist_spec[[d$dist]]))) next
+    if (d$type == "stoch" && (is.null(dist_spec[[d$dist]]) || dist_spec[[d$dist]]$out != "scalar")) next
     lhs <- d$refs[[1]]
     if (lhs$bare && prod(ir$vars[[lhs$var]]$dims) > 1) next
     if (any(vapply(lhs$axes, \(ax) is.null(ax) || (is.list(ax) && any(lengths(ax) > 1L)), logical(1)))) next
     args <- if (d$type == "stoch") {
       a <- ir_dist_args(d)
-      a[setdiff(names(a), ir_vector_args[[d$dist]])]
+      a[setdiff(names(a), dist_spec[[d$dist]]$vec)]
     } else {
       list(d$rhs)
     }

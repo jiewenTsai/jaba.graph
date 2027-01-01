@@ -29,7 +29,7 @@ reliability.jaba_graph_fit <- function(object, by = NULL, ...) {
   removed <- graph_with(g, "integrate_out")
   by <- graph_unit(g, by, "reliability")
   from <- if (fit_maximises(object)) removed else graph_unknown(g)
-  vars <- Filter(\(v) by %in% cols[[v]] && !g$nodes[[v]]$dist %in% dsl_discrete, from)
+  vars <- Filter(\(v) by %in% cols[[v]] && !dist_is_discrete(g$nodes[[v]]$dist), from)
   if (length(vars) == 0L) stop(sprintf("reliability(): no variable has one value for each %s", by), call. = FALSE)
   # 下面沒有任何資料的值只有先驗，不算
   ir <- graph_ir(g)

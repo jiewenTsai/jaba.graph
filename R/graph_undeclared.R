@@ -19,7 +19,7 @@ graph_undeclared <- function(g, handled = graph_handled(g), integrated = interse
   }
   why <- lapply(stats::setNames(open, open), \(v) {
     x <- g$nodes[[v]]
-    c(if (x$dist %in% dsl_discrete) "discrete", if (dist_is_chain(x$dist)) "a chain",
+    c(if (dist_is_discrete(x$dist)) "discrete", if (dist_is_chain(x$dist)) "a chain",
       if (many(v) && length(intersect(graph_roots(g, x$rhs), graph_unknown(g))) > 0L) "its prior has unknown parameters",
       if (v %in% outside) "it is multiplied by an unknown scale",
       if (length(handled) == 0L && length(cols[[v]]) > 0L) sprintf("it is read by %s", paste(cols[[v]], collapse = ", ")),

@@ -163,14 +163,15 @@ gllvam_open_functions <- function(e, lat_syms) {
   e
 }
 
+# 參數換到沒有界限的尺度用的轉換：看詞的範圍和它抽出的形狀。normal_above_0 是下限 0 的 normal()；
+# uniform() 的兩端是它的引數，不在紀錄的 support 裡
 gllvam_bijector_of <- function(dist) {
-  if (dist %in% c("lognormal", "half_normal", "half_t", "exponential", "gamma", "inv_gamma", "pc_sd", "pc_prec", "weibull", "half_flat", "normal_above_0")) "log"
-  else if (dist %in% c("beta")) "logit"
-  else if (dist %in% c("uniform")) "interval"
-  else if (dist %in% c("dirichlet")) "simplex"
-  else if (dist %in% c("lkj_corr")) "corr"
-  else if (dist %in% c("inv_wishart")) "cov"
-  else "identity"
+  if (dist == "normal_above_0") return("log")
+  range <- dist_range(dist)
+  out <- dist_out(dist)
+  if (dist == "uniform") "interval" else if (out == "corr") "corr" else if (out == "matrix") "cov"
+  else if (identical(range, c(0, 1))) (if (out == "vector") "simplex" else "logit")
+  else if (identical(range, c(0, Inf))) "log" else "identity"
 }
 
 # 相關矩陣和共變異數矩陣自由的個數；其他的是元素的個數
@@ -208,7 +209,7 @@ gllvam_n_classes <- function(e, dims, data, n = -1L) {
 
 # 哪些變數在第一層：每人（單位最多的那一種）一個的。其他就算被積掉也是參數，先驗怎麼寫都可以，它們一律保留分布
 gllvam_units <- function(g, latents, dims) {
-  discrete <- Filter(\(v) isTRUE(g$nodes[[v]]$dist %in% dsl_discrete), latents)
+  discrete <- Filter(\(v) isTRUE(dist_is_discrete(g$nodes[[v]]$dist)), latents)
   rest <- setdiff(latents, discrete)
   if (length(latents) < 2L || length(rest) == 0L) return(latents)
   marked <- Filter(\(v) !is.null(g$nodes[[v]]$mark), latents)
@@ -223,10 +224,7 @@ gllvam_units <- function(g, latents, dims) {
 }
 
 # 先驗裡只決定位置的引數。讀到其他引數的未知數（尺度、形狀、相關）放最外層：它和它管的變數一起取最高點時沒有最高點
-gllvam_shape_args <- function(x) {
-  location <- if (isTRUE(x$dist %in% c("normal", "lognormal", "student_t", "logistic", "multi_normal"))) c("mu", "mean") else character()
-  x$args[setdiff(names(x$args), location)]
-}
+gllvam_shape_args <- function(x) x$args[setdiff(names(x$args), dist_place_args(x$dist))]
 
 gllvam_resolve_shapes <- function(nodes, dims, data) {
   shapes <- list()

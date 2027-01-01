@@ -13,7 +13,6 @@
 
 inv_odd <- c("tanh", "sinh", "sin", "tan", "atan", "asin", "asinh", "atanh")
 inv_even <- c("abs", "cos", "cosh", "log_cosh")
-inv_centred <- c("normal", "student_t", "logistic", "double_exponential", "cauchy")
 
 inv_is_ref <- function(e) is.name(e) || (is.call(e) && identical(e[[1L]], as.name("[")) && is.name(e[[2L]]))
 inv_text <- function(p) if (length(p) == 0L) "0" else origin_text(p)
@@ -146,11 +145,14 @@ inv_sign_line <- function(g, x, sign) {
   if (is.null(own) && length(refs) == 0L) return(TRUE)
   if (x$dist == "unread") return(FALSE)
   if (!is.null(own) && x$dist %in% c("lkj_corr", "wishart", "inv_wishart", "multi_normal")) return(inv_sign_matrix(g, x, sign, own))
+  w <- dist_of_word(x$dist)
   if (!is.null(own) && dist_out(x$dist) == "series") {
     if (length(unique(as.vector(own))) > 1L) return(FALSE)
-  } else if (!is.null(own) && !(x$dist %in% inv_centred && !any(c("lower", "upper") %in% names(x$args)))) {
+  } else if (!is.null(own) && !(isTRUE(w$symmetric) && !any(c("lower", "upper") %in% names(x$args)))) {
     return(FALSE)
   }
+  # the argument that is the centre of a symmetric density changes its sign with the target
+  centre <- all.vars(w$location)
   # the sign of every reference in every row; a row of a slice has one sign
   by_row <- lapply(refs, \(r) {
     if (is.name(r)) return(as.vector(sign[[inv_var(r)]]))
@@ -178,7 +180,7 @@ inv_sign_line <- function(g, x, sign) {
     }
     turned <- rows[[length(rows)]][at[1L]] < 0
     all(vapply(names(x$args), \(a) {
-      inv_same(inv_poly(o, x$args[[a]], leaf(TRUE)), inv_poly(o, x$args[[a]], leaf(FALSE)), if (turned && a == "mu") -1 else 1)
+      inv_same(inv_poly(o, x$args[[a]], leaf(TRUE)), inv_poly(o, x$args[[a]], leaf(FALSE)), if (turned && a %in% centre) -1 else 1)
     }, NA))
   }, NA))
 }
@@ -269,11 +271,12 @@ inv_member_prior <- function(g, x, kind, number, moved) {
   if (kind != "axis") {
     plain <- !x$ordered && !x$held && !any(c("lower", "upper") %in% names(x$args))
     if (kind == "complement") return(plain && x$dist == "beta" && isTRUE(all(value(x$args$alpha) == value(x$args$beta))))
-    return(plain && x$dist %in% inv_centred && isTRUE(all(value(x$args$mu) == 0)))
+    w <- dist_of_word(x$dist)
+    return(plain && isTRUE(w$symmetric) && isTRUE(all(value(do.call(substitute, list(w$location, x$args))) == 0)))
   }
   from <- as.vector(moved[[x$target]])
   if (x$ordered || (x$held && !identical(x$fixed[from], x$fixed))) return(FALSE)
-  if (!x$dist %in% c(inv_elementwise, "dirichlet")) return(FALSE)
+  if (!dist_by_element(x$dist) && x$dist != "dirichlet") return(FALSE)
   n <- length(from)
   spread <- function(a) {
     if (x$dist == "dirichlet" && length(x$dims) == 2L && length(a) == x$dims[2L]) a <- rep(a, each = x$dims[1L])
@@ -294,8 +297,6 @@ inv_member_prior <- function(g, x, kind, number, moved) {
   }, NA))
 }
 
-inv_elementwise <- c(inv_centred, "lognormal", "half_normal", "half_t", "half_cauchy", "exponential", "gamma", "inv_gamma", "beta", "beta_proportion",
-  "uniform", "weibull", "pc_sd", "pc_prec", "flat", "half_flat", "asymmetric_laplace", "shash")
 inv_by_element <- c("(", "+", "-", "*", "/", "^", "[", ":", "exp", "log", "sqrt", "abs", "plogis", "qlogis", "pnorm", "qnorm", "tanh", "log1p", "expm1")
 
 # Every unknown variable holds the numbers of its elements

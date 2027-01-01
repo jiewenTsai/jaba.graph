@@ -17,7 +17,7 @@ graph_check_quantile <- function(g) {
 graph_note_loglik <- function(g) {
   for (x in Filter(\(x) isTRUE(x$observed) && identical(x$dist, "loglik"), g$nodes)) {
     y <- (x$vars %||% x$name)[1L]
-    held <- Filter(\(v) length(graph_columns(g)[[v]]) > 0L && !g$nodes[[v]]$dist %in% dsl_discrete, graph_with(g, c("integrate_out", "condition_out")))
+    held <- Filter(\(v) length(graph_columns(g)[[v]]) > 0L && !dist_is_discrete(g$nodes[[v]]$dist), graph_with(g, c("integrate_out", "condition_out")))
     warning(sprintf("Each row probability of `%s` is written by hand with loglik(). It was not checked.", y),
       if (length(intersect(graph_roots(g, x$rhs), held)) > 0L) "\n  If it is an asymmetric Laplace density, the slopes can be biased, and this was not checked.", call. = FALSE)
   }
@@ -35,7 +35,7 @@ graph_check_quantile_at <- function(g, lines, p) {
   unknown <- graph_unknown(g)
   # 每人（每組）一個值的連續變數：有自己的分布、用索引欄讀。題目參數也有索引欄，所以只看積掉的，都沒積掉時全部看
   held <- graph_with(g, c("integrate_out", "condition_out"))
-  latent <- Filter(\(v) length(cols[[v]]) > 0L && !g$nodes[[v]]$dist %in% dsl_discrete && (length(held) == 0L || v %in% held), unknown)
+  latent <- Filter(\(v) length(cols[[v]]) > 0L && !dist_is_discrete(g$nodes[[v]]$dist) && (length(held) == 0L || v %in% held), unknown)
   terms <- unlist(lapply(lines, \(y) graph_products(graph_unfold(g, g$nodes[[y]]$args$mu))), recursive = FALSE, use.names = FALSE)
   reads <- lapply(terms, \(f) lapply(f, \(e) unique(graph_roots(g, e))))
   here <- intersect(unique(unlist(reads)), latent)

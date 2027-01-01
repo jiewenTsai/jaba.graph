@@ -43,7 +43,7 @@ person_fit.jaba_graph_fit <- function(object, by = NULL, draws = 1000, seed = NU
   given <- graph_unknown(g)
   own <- Filter(\(v) by %in% cols[[v]] && !isTRUE(g$nodes[[v]]$observed), given)
   if (length(own) == 0L) stop("person_fit() needs a latent variable for each person, and this model has none.", call. = FALSE)
-  if (any(vapply(own, \(v) g$nodes[[v]]$dist %in% dsl_discrete, NA))) {
+  if (any(vapply(own, \(v) dist_is_discrete(g$nodes[[v]]$dist), NA))) {
     stop("person_fit() is not available yet for latent classes", call. = FALSE)
   }
   check_converged(object, "person_fit()")

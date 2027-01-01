@@ -162,7 +162,7 @@ sym_detect_exchangeable_tuples <- function(meta, unknown) {
 
 # Two continuous matrices with the same number of columns that one observed line reads
 sym_detect_procrustes <- function(meta, unknown) {
-  mats <- Filter(\(v) length(meta[[v]]$dims) == 2L && meta[[v]]$dims[2L] >= 2L && !meta[[v]]$dist %in% dsl_discrete, unknown)
+  mats <- Filter(\(v) length(meta[[v]]$dims) == 2L && meta[[v]]$dims[2L] >= 2L && !dist_is_discrete(meta[[v]]$dist), unknown)
   lines <- lapply(Filter(\(m) m$observed, meta), \(m) all.vars(m$line))
   groups <- list()
   for (a in mats) for (b in mats[seq_along(mats) > match(a, mats)]) {

@@ -208,8 +208,6 @@ dsl_check_funs <- function(e, ctx, where, in_red = FALSE, in_idx = FALSE) {
 # 取整數與取餘數：對連續的未知數是一段一段的常數，中間是跳躍，梯度到處是 0。類別變數可以（(z - 1) %% 2）。
 # user：使用者的函數，看它的內容裡有沒有用到
 dsl_round_funs <- c("round", "signif", "floor", "ceiling", "trunc", "as.integer", "%%", "%/%")
-dsl_discrete <- c("bernoulli", "binomial", "categorical", "poisson", "negative_binomial", "zero_inflated_poisson",
-  "ordered_logistic", "ordered_probit", "partial_credit", "markov")
 
 dsl_check_rounding <- function(e, ctx, where, user = NULL) {
   roots <- unique(unlist(ctx$cont_roots[intersect(all.vars(e), names(ctx$cont_roots))]))
@@ -244,10 +242,9 @@ dsl_check_fix <- function(name, vals, dims, stmt, dist, ctx) {
     x <- tryCatch(suppressWarnings(as.numeric(eval(b, grid, env))), error = \(err) NA_real_)
     if (length(x) %in% c(1L, length(vals))) rep_len(x, length(vals)) else rep(NA_real_, length(vals))
   }
-  unit <- dist %in% c("beta", "beta_proportion")
-  pos <- unit || dist_is_positive(dist)
-  lo <- rep(if (pos) 0 else -Inf, length(vals))
-  hi <- rep(if (unit) 1 else Inf, length(vals))
+  own <- dist_range(dist)
+  lo <- rep(own[1L], length(vals))
+  hi <- rep(own[2L], length(vals))
   narrow <- function(a, b) {
     lo <<- pmax(lo, at(a), na.rm = TRUE)
     hi <<- pmin(hi, at(b), na.rm = TRUE)

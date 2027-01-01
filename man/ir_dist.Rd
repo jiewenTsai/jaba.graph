@@ -37,6 +37,6 @@ reference that the engines are checked against, and it shares nothing with them.
 \seealso{\code{\link{register_distribution}()} to add a distribution.}
 \examples{
 ir_dist("dexp")[c("args", "support", "location", "scale")]
-ir_dist("dordlogit")$classes(list(eta = 0, cut = c(-1, 1)))
+ir_dist("dordlogit")[["classes"]](list(eta = 0, cut = c(-1, 1)))
 }
 \keyword{internal}

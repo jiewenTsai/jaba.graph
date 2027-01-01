@@ -36,7 +36,7 @@
 - `dsl_translate()` no longer returns `sr_adaptive`, `sr_grid`, `vi`, `fix`, `map` and `cut`. The method of each latent variable is in
   `rules`, the fixed values in `held`.
 - A distribution that lacks an argument stops in `jaba_graph()` and says what to write, for every method and for registered
-  distributions too: `pc_sd() needs u; write pc_sd(u, alpha)`. Before, `variational()` fitted `pc_sd()` with `u = 1` and `dirichlet(dim = 2)` with
+  distributions too: `` `s`: pc_sd() needs u; write pc_sd(u, alpha) ``. Before, `variational()` fitted `pc_sd()` with `u = 1` and `dirichlet(dim = 2)` with
   `alpha = 1` without a word, and the other methods stopped with messages such as "subscript out of bounds". **Fit again a model
   that left out an argument.** These may be left out:
   `alpha` of `pc_sd()` and `pc_prec()` (0.01), `eta` of `lkj_corr()` (1), `skew` (0) and `tail` (1) of `shash()`, `scale` of

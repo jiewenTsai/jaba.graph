@@ -37,9 +37,10 @@ test_that("the arguments of a prior reach the spec in the order of the language,
     s ~ inv_gamma(beta = 2, alpha = 5)
     tau ~ pc_sd(alpha = 0.05, u = 2)
     a ~ uniform(upper = 3, lower = 0.5, dim = J)
+    c0 ~ uniform(-2, 3)
     b ~ normal(0, tau, dim = J)
     theta ~ normal(0, s, dim = N) |> latent()
-    y ~ bernoulli(logit = mu + a[item] * theta[person] - b[item]) |> manifest()
+    y ~ bernoulli(logit = mu + c0 + a[item] * theta[person] - b[item]) |> manifest()
   })
   sp <- graph_gllvam_spec(jaba_graph(m, list(person = d$person, item = d$item, y = rep(0:1, 20), N = N, J = J)))$spec
   blocks <- c(sp$layer2_u, sp$layer3_h)
@@ -48,6 +49,8 @@ test_that("the arguments of a prior reach the spec in the order of the language,
   expect_equal(vals("s"), c(5, 2))
   expect_equal(vals("tau"), c(2, 0.05))
   expect_equal(vals("a"), c(0.5, 3))
+  low <- Filter(\(b) identical(b$var, "c0"), blocks)[[1L]]$arg_asts[[1L]]
+  expect_identical(c(low$fn, low$args[[1L]]$val), c("neg", "2")) # a negative bound keeps its sign
 })
 
 test_that("graph_gllvam_spec errors explicitly instead of silently dropping unsupported features", {

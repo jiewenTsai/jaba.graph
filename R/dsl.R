@@ -454,7 +454,7 @@ dsl_mix_comp_expr <- function(comp, default_obs = NULL, strict = TRUE) {
     if (!is.call(rhs) || !is.name(rhs[[1]]) || !as.character(rhs[[1]]) %in% names(dsl_dist_table())) {
       stop("jaba_model: mixture() component must be a distribution call: ", deparse1(rhs), call. = FALSE)
     }
-    m <- dsl_match(rhs)
+    m <- dsl_match(rhs, as.character(obs_sym))
     spec <- dsl_dist_table()[[m$dist]]
     if (!is.null(spec$out) || !is.function(spec$ir) || length(spec$vec) > 0L || length(spec$mat) > 0L) {
       stop(sprintf("jaba_model: mixture() component `%s()` is not supported (use scalar-parameter univariate distributions)",
@@ -625,7 +625,7 @@ dsl_statement <- function(s, strict = TRUE) {
       if (dsl_has(peeled, c("censor", "method", "fix", "tie", "ordered"))) {
         stop(sprintf("jaba_model: loglik() on `%s` only supports `|> manifest()` as a pipe modifier", lhs_label), call. = FALSE)
       }
-      m <- dsl_match(base_rhs)
+      m <- dsl_match(base_rhs, lhs_label)
       m$args <- lapply(m$args, dsl_rename_funs, strict = strict)
       return(list(kind = "stoch", name = NA_character_, standalone_ll = TRUE, lhs_vars = lhs_vars,
         dist = "loglik", args = m$args, observed = merge_manifest(m$observed, lhs_label)))
@@ -645,7 +645,7 @@ dsl_statement <- function(s, strict = TRUE) {
   }
 
   if (!is_dist) stop("jaba_model: the right side of `~` must be a distribution: ", deparse1(s), call. = FALSE)
-  m <- dsl_match(base_rhs)
+  m <- dsl_match(base_rhs, name)
   m$observed <- merge_manifest(m$observed, name)
   m$args <- lapply(m$args, dsl_rename_funs, strict = strict)
   m$lower <- dsl_rename_funs(m$lower, strict = strict)
@@ -656,7 +656,7 @@ dsl_statement <- function(s, strict = TRUE) {
 
 # 分配呼叫的引數依名稱對好（位置引數依 dsl_dists 的順序），dim / lower / upper / observed 另外取出。
 # 少寫的引數在這裡停（內建和登記的都一樣），預設值也只在這裡補
-dsl_match <- function(rhs) {
+dsl_match <- function(rhs, of) {
   dist <- as.character(rhs[[1]])
   spec <- dsl_dist_table()[[dist]]
   args <- as.list(rhs)[-1]
@@ -672,26 +672,26 @@ dsl_match <- function(rhs) {
   nm <- nm[!nm %in% extra]
   bad <- setdiff(nm[nm != ""], spec$args)
   if (length(bad) > 0L) {
-    stop(sprintf("jaba_model: %s() has no argument %s; its arguments are %s, dim, lower, upper, observed", dist,
+    stop(sprintf("jaba_model: `%s`: %s() has no argument %s; its arguments are %s, dim, lower, upper, observed", of, dist,
       paste(bad, collapse = ", "), paste(spec$args, collapse = ", ")), call. = FALSE)
   }
   if ((!is.null(lower) || !is.null(upper)) && !dist %in% dsl_truncatable) {
-    stop(sprintf("jaba_model: lower = and upper = are available for %s, not for %s()",
+    stop(sprintf("jaba_model: `%s`: lower = and upper = are available for %s, not for %s()", of,
       paste0(dsl_truncatable, "()", collapse = ", "), dist), call. = FALSE)
   }
   free <- setdiff(spec$args, nm)
   pos <- which(nm == "")
-  if (length(pos) > length(free)) stop(sprintf("jaba_model: too many arguments in %s()", dist), call. = FALSE)
+  if (length(pos) > length(free)) stop(sprintf("jaba_model: `%s`: too many arguments in %s()", of, dist), call. = FALSE)
   nm[pos] <- free[seq_along(pos)]
   names(args) <- nm
   alt <- spec$one_of
   need <- setdiff(spec$args, c(names(spec$default), unlist(alt), nm))
   if (length(need) > 0L) {
-    stop(sprintf("jaba_model: %s() needs %s; write %s(%s)", dist, paste(need, collapse = " and "), dist,
+    stop(sprintf("jaba_model: `%s`: %s() needs %s; write %s(%s)", of, dist, paste(need, collapse = " and "), dist,
       paste(setdiff(spec$args, unlist(alt[-1L])), collapse = ", ")), call. = FALSE)
   }
   if (length(alt) > 0L && !any(vapply(alt, setequal, NA, intersect(unlist(alt), nm)))) {
-    stop(sprintf("jaba_model: %s() needs exactly one of %s", dist,
+    stop(sprintf("jaba_model: `%s`: %s() needs exactly one of %s", of, dist,
       paste(vapply(alt, \(a) paste0(a, " =", collapse = " with "), ""), collapse = " or ")), call. = FALSE)
   }
   fill <- spec$default[setdiff(names(spec$default), nm)]

@@ -1,6 +1,7 @@
 # 登記的分配：每一筆是 density_of() 的那些欄（R/distributions.R，和內建的一樣），加上 logd(x, a)、center(a)、symmetric；a 是引數的 list。
 # 名稱是 IR 的名稱 d_<名稱>。語法、ir_logjoint()、simulate() 和引擎都用 ir_dist() 讀
 registered <- new.env(parent = emptyenv())
+kept_names <- "normal_above_0" # what the export to jaba.torch calls normal(lower = 0)
 
 #' Add a distribution to the model language
 #'
@@ -52,7 +53,7 @@ register_distribution <- function(name, args, log_prob, random = NULL, support =
   if (!is.character(name) || length(name) != 1L || !grepl("^[A-Za-z][A-Za-z0-9_]*$", name)) {
     stop("register_distribution: `name` must be one name made of letters, digits and _", call. = FALSE)
   }
-  if (name %in% names(dsl_dists)) stop(sprintf("register_distribution: %s() is built in", name), call. = FALSE)
+  if (name %in% c(names(dsl_dists), kept_names)) stop(sprintf("register_distribution: %s() is built in", name), call. = FALSE)
   args <- as.character(args)
   takes <- \(f) "..." %in% names(formals(f)) || all(args %in% names(formals(f)))
   if (!is.function(log_prob) || !takes(log_prob)) {
@@ -107,3 +108,4 @@ register_distribution("half_t", c("df", "scale"),
 register_distribution("half_t_var", c("df", "scale"),
   log_prob = \(x, df, scale) ifelse(x > 0, stats::dt(sqrt(pmax(x, 0)) / scale, df, log = TRUE) - log(scale) - log(pmax(x, 0)) / 2, -Inf),
   random = \(n, df, scale) (scale * stats::rt(n, df))^2, support = c(0, Inf), init = \(df, scale) scale^2)
+kept_names <- c(kept_names, "half_t", "half_t_var")

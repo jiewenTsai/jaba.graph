@@ -41,3 +41,9 @@ test_that("a registration is checked", {
   register_distribution("t_norand", "mu", \(x, mu) dnorm(x, mu, log = TRUE))
   expect_error(registered_distributions()$d_t_norand$rand(1, list(mu = 0)), "without `random`")
 })
+
+test_that("a name that is always there cannot be registered again", {
+  for (nm in c("normal", "half_t", "half_t_var", "normal_above_0")) {
+    expect_error(register_distribution(nm, "s", log_prob = \(x, s) -x / s), "is built in")
+  }
+})

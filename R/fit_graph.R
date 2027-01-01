@@ -494,7 +494,7 @@ print.jaba_integral <- function(x, ...) cat(format(x), "\n", sep = "")
 # Former argument names of the methods of the jaba packages, and what they are called now
 renamed_arguments <- c(
   points = "n_points", n_nodes = "n_points", outer_gh = "outer_n_points", S = "draws", n_iter = "draws", n_draws = "draws",
-  M = "outer_draws", fisher_mc_draws = "fisher_draws", n_burn = "warmup", steps = "max_iter", maxiter = "max_iter",
+  M = "outer_draws", n_burn = "warmup", steps = "max_iter", maxiter = "max_iter",
   batch = "batch_size", start = "init", inits = "init", threads = "num_threads"
 )
 

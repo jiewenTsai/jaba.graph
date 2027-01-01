@@ -1,5 +1,8 @@
 # jaba.graph (development version)
 
+- `variational()` has no `curvature`, `louis_gamma`, `fisher_draws` and `sparse_curvature` any more: the curvature is the exact one. With
+  a network (`nn_monotone()`, `nn_mlp()`) a fit could end on a saddle and say that it converged; it now goes on to a mode. **Fit these
+  models again.**
 - `given(g, fit, a, b)` holds variables at what another fit says about them, with its uncertainty: the measurement model before the
   structural model (SAM), or a calibrated item bank. `variational()` follows it.
 - `variational()` finds the centre and the width of the parameters together. Rare categories: 1.2 posterior sds from `nuts()` before,

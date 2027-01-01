@@ -70,15 +70,15 @@ test_that("a registered prior goes to the export under its name, with its argume
   expect_identical(b[c("dist", "bijector", "unc_dim")], list(dist = "t_prior_gumbel", bijector = "identity", unc_dim = 5L))
   expect_identical(lapply(b$arg_asts, `[[`, "val"), list(1, 2))
   expect_identical(block("t_prior_pos(0, 1, dim = J)")$bijector, "log")
-  # half_t() 和 half_t_var() 也是登記的
+  # half_t() and half_t_var() are registered too
   for (w in c("half_t", "half_t_var")) {
     b <- block(sprintf("%s(3, 1, dim = J)", w))
     expect_identical(b[c("dist", "bijector")], list(dist = w, bijector = "log"))
     expect_identical(lapply(b$arg_asts, `[[`, "val"), list(3, 1))
   }
-  # jaba.torch 沒有轉換的範圍停下來，不當成沒有界限
+  # A range for which jaba.torch has no transform stops; it is not treated as unbounded
   expect_error(block("t_prior_from2(0, 1, dim = J)"), "no transform for the prior t_prior_from2(), which lies between 2 and 5", fixed = TRUE)
   expect_error(block("t_prior_count(1, dim = J)"), "no transform for the prior t_prior_count(), which takes whole numbers", fixed = TRUE)
-  # 語言的詞裡 jaba.torch 沒有的，照舊在這裡停
+  # Words of the language that jaba.torch does not have stop here, as before
   expect_error(block("shash(0, 1, dim = J)"), "jaba.torch does not have shash() as the prior of a parameter", fixed = TRUE)
 })

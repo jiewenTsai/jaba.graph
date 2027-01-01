@@ -1,4 +1,4 @@
-# double_exponential(mu, sigma)：Stan 的 Laplace，密度 exp(-|x - mu| / sigma) / (2 sigma)
+# double_exponential(mu, sigma): the Laplace of Stan, density exp(-|x - mu| / sigma) / (2 sigma)
 
 test_that("double_exponential() lowers to dald(mu, sigma / 2, tau = 0.5)", {
   m <- jaba_model({

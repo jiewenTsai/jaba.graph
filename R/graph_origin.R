@@ -1,19 +1,24 @@
-# "ml" 的原點和尺度檢查：從圖讀，不擬合、不代未知數的值。
+# Check of the origin and the scale with "ml": read from the graph, without fitting and without values for the unknowns.
 #
-# 積掉的變數寫成 平均 + 標準差 * z，z 是標準化以後的變數。找一種變動：它改變要估的參數，但是每一行、z 的每一種次方
-# 都不變。找得到，原點或尺度就沒有定住。取最大的變數在 "ml" 沒有先驗，所以它的先驗不算。
-#   1 讀：IR 的每一個宣告變成多項式，每個索引和資料都已經在 IR 的欄位裡
-#   2 方程式：對每個參數元素求導數，見 R/graph_origin_algebra.R
-#   3 解：消去以後還有參數沒定住，就說出它和誰一起動
-# 列一組一組處理：讀到相同參數的列是一組，組裡不同的只有資料的值。先當成一組，讀到不同的元素時才分開
+# An integrated variable is written as mean + standard deviation * z, where z is the standardized variable. Look for a
+# change that changes the parameters to be estimated but leaves every line, and every power of z, as it is.
+# If there is one, the origin or the scale is not fixed. A maximised variable has no prior with "ml", so its prior does
+# not count.
+#   1 Read: each declaration of the IR becomes a polynomial; every index and all data are already in the columns of the IR
+#   2 Equations: take the derivative with respect to each parameter element, see R/graph_origin_algebra.R
+#   3 Solve: if a parameter is still not fixed after the elimination, say which others it moves with
+# Rows are handled group by group: rows that read the same parameters are one group, within which only the data values
+# differ. Start with one group and split only when different elements are read
 
-# 回傳 list(status, moves, latent, kind, fix, line, note)
-#   status："fixed"、"not fixed"、"not read"
-#   moves：會一起動的參數（node、element、change）。kind："level"、"scale"、"trade"（只有參數在動）、"centring"（置中寫在式子裡）
-#   latent：跟著動的積掉的變數。fix：定住的一種寫法（模型的行）。line：讀不懂的那一行。note：自己置中的變數
+# Returns list(status, moves, latent, kind, fix, line, note)
+#   status: "fixed", "not fixed", "not read"
+#   moves: the parameters that move together (node, element, change). kind: "level", "scale", "trade" (only parameters
+#   move), "centring" (the centring is written in the expression)
+#   latent: the integrated variables that move along. fix: one way to fix it (lines of the model). line: the line that
+#   cannot be read. note: variables that the user centred
 graph_origin <- function(g) {
   o <- NULL
-  # 檢查自己算不完（式子太長）時是「讀不懂」，不擋使用者的模型
+  # When the check itself cannot finish (the expression is too long), it is "not read" and does not block the user's model
   tryCatch({
     o <- origin_of_graph(g)
     origin_answer(g, o)
@@ -29,33 +34,33 @@ origin_answer <- function(g, o) {
   centred <- lapply(moved, \(m) origin_centring(g, o, m))
   note <- unlist(centred)
   moved <- moved[lengths(centred) == 0L]
-  # 讀不懂的行裡的參數都已經定住時，它改變不了什麼
+  # When all parameters in a line that cannot be read are already fixed, it cannot change anything
   unread <- if (length(moved) > 0L) o$unread else Filter(\(x) length(setdiff(x$params, o$settled)) > 0L, o$unread)
   if (length(unread) > 0L) return(list(status = "not read", latent = o$integrated, line = unread[[1L]]))
   if (length(moved) == 0L) return(list(status = "fixed", latent = o$integrated, note = note))
-  # 先說只有平移的
+  # Report those with shifts only first
   m <- moved[[order(vapply(moved, \(m) m$kind == "scale", NA), vapply(moved, \(m) nrow(m$moves), 1L))[1L]]]
   c(list(status = "not fixed"), m[c("kind", "latent", "moves")], list(fix = if (m$kind != "centring") origin_fix(g, o, m)))
 }
 
-# integrated：積掉的變數，預設是圖上寫的
+# integrated: the integrated variables, by default those written in the graph
 origin_of_graph <- function(g, integrated = graph_with(g, "integrate_out")) {
   vars <- \(keep) unlist(lapply(Filter(keep, g$nodes), `[[`, "vars"), use.names = FALSE)
   origin_solve(graph_ir(g), integrated = vars(\(x) x$name %in% integrated), corr = vars(\(x) x$dist %in% "lkj_corr"),
     conditioned = vars(\(x) x$name %in% graph_with(g, "condition_out")))
 }
 
-# 參數 free 可以自己動時，誰跟著動、怎麼動
+# When the parameter free can move by itself: what moves with it, and how
 origin_describe <- function(o, free) {
   d <- origin_direction(o, free)
   ids <- as.integer(names(d))
   at <- o$place[names(d)]
-  # 變動和自己成正比的是放大
+  # A change proportional to the parameter itself is a scaling
   scales <- vapply(seq_along(ids), \(i) all(origin_power_of(o, names(d[[i]]), ids[i]) >= 1), NA)
   moves <- data.frame(node = vapply(at, `[[`, "", "v"), element = o$name[ids], change = ifelse(scales, "scale", "shift"),
     at = vapply(at, `[[`, 1L, "el"), row.names = NULL)
   moves <- moves[order(moves$node, moves$at), ]
-  # 積掉的變數動不動：z 前面的係數有變就是放大
+  # Do the integrated variables move? If the coefficient in front of z changes, it is a scaling
   moved <- lapply(o$form, \(ps) unlist(lapply(ps, \(p) names(origin_move(o, p, d)))))
   latent <- names(Filter(length, moved))
   z <- any(vapply(moved, \(k) any(o$z[origin_ids(o, k)]), NA))
@@ -63,8 +68,9 @@ origin_describe <- function(o, free) {
   list(kind = kind, latent = latent, moves = moves, direction = d)
 }
 
-# 自己寫的置中（b <- b0 - mean(b0)）：會動的都屬於同一個變數，它只被一行 `<-` 讀到，那一行只有參數，算出來的值不動。
-# 是的話回傳 c(b = "b0")
+# Centring written by the user (b <- b0 - mean(b0)): everything that moves belongs to one variable, which is read only by
+# one `<-` line; that line has only parameters, and the value it computes does not move.
+# If so, returns c(b = "b0")
 origin_centring <- function(g, o, m) {
   v <- unique(m$moves$node)
   if (length(v) != 1L || length(m$latent) > 0L) return()
@@ -81,7 +87,8 @@ origin_centring <- function(g, o, m) {
   if (all(still)) stats::setNames(v, x$name)
 }
 
-# 定住的一種寫法。固定一個元素，再查一次，還有別的方向就再固定一個。回傳模型的行，名稱是節點
+# One way to fix it. Fix one element, check again, and fix one more if another direction is left. Returns lines of the
+# model, named by node
 origin_fix <- function(g, o, m) {
   ir <- o$ir
   put <- NULL
@@ -101,7 +108,7 @@ origin_fix <- function(g, o, m) {
   vapply(split(put, put$node), \(p) origin_fix_line(g, p$node[1L], ir$vars[[p$node[1L]]]$dims, p$at, p$value), "")
 }
 
-# mu <- 0，或 b ~ normal(0, 1, dim = J) |> fix(replace(rep(NA, 6), 1, 0))
+# mu <- 0, or b ~ normal(0, 1, dim = J) |> fix(replace(rep(NA, 6), 1, 0))
 origin_fix_line <- function(g, v, dims, at, value) {
   if (prod(dims) == 1) return(sprintf("%s <- %g", v, value))
   line <- Filter(\(s) identical(s[[1L]], as.name("~")) && v %in% dsl_parse_lhs_vars(s[[2L]]), as.list(g$model$expr)[-1L])[[1L]]
@@ -112,8 +119,9 @@ origin_fix_line <- function(g, v, dims, at, value) {
   sprintf("%s ~ %s |> fix(replace(%s, %s, %s))", deparse1(line[[2L]]), deparse1(if (held) rhs[[2L]] else rhs), old, many(at), many(unique(value)))
 }
 
-# 一次檢查。conditioned：條件化的變數，見 R/graph_origin_condition.R。
-# set：另外當成數字的元素（具名數字，名稱是 origin_name()），看一種改法夠不夠時用
+# One check. conditioned: the variables that are conditioned on, see R/graph_origin_condition.R.
+# set: elements that are also treated as numbers (a named numeric vector with names from origin_name()), used to see
+# whether a change would be enough
 origin_solve <- function(ir, integrated, corr = character(), conditioned = character(), set = numeric()) {
   o <- origin_new()
   o$ir <- ir
@@ -127,7 +135,7 @@ origin_solve <- function(ir, integrated, corr = character(), conditioned = chara
   o$reads <- 0L
   o$reached <- logical(ir_n_rows(ir))
   observed <- which(ir$row_obs)
-  # 設限的值沒有觀察到，但是它自己的那一行要算
+  # A censored value is not observed, but its own line must be included
   dist <- vapply(ir$decls, `[[`, "", "dist")
   interval <- dist[ir$row_decl[observed]] %in% "dinterval"
   if (any(interval)) {
@@ -139,12 +147,13 @@ origin_solve <- function(ir, integrated, corr = character(), conditioned = chara
   origin_simplex(o)
   todo <- observed
   done <- logical(ir_n_rows(ir))
-  # 觀察到的行，然後是它們讀到的積掉的變數：類別的機率和分布的形狀也不能變
+  # The observed lines, then the integrated variables that they read: the class probabilities and the shape of the
+  # distribution must not change either
   while (length(todo) > 0L && !origin_settled(o)) {
     done[todo] <- TRUE
     for (k in unique(ir$row_decl[todo])) {
       rows <- todo[ir$row_decl[todo] == k] - ir$gid0[k]
-      # 檢查自己出錯時也當成讀不懂，不擋使用者的模型
+      # An error of the check itself also counts as "not read" and does not block the user's model
       tryCatch(origin_line(o, k, rows), error = \(e) {
         o$unread[[length(o$unread) + 1L]] <- list(node = ir$decls[[k]]$target, why = conditionMessage(e), params = origin_params_of(o, ir$gid0[k] + rows))
       })
@@ -155,7 +164,7 @@ origin_solve <- function(ir, integrated, corr = character(), conditioned = chara
   o
 }
 
-# dirichlet() 的元素加起來是 1，所以變動加起來是 0
+# The elements of dirichlet() add up to 1, so the changes add up to 0
 origin_simplex <- function(o) {
   for (k in which(vapply(o$ir$decls, \(d) d$dist %in% "ddirch" && !d$target %in% o$integrated, NA))) {
     v <- o$ir$decls[[k]]$target
@@ -171,12 +180,12 @@ origin_simplex <- function(o) {
 
 origin_free <- function(o) setdiff(o$seen, names(o$pivot))
 
-# 目標裡的參數全部定住了，剩下的列不會改變答案
+# All parameters in the objective are fixed; the remaining rows will not change the answer
 origin_settled <- function(o) length(o$conditioned) == 0L && length(o$pivot) >= length(o$all)
 
 origin_name <- function(ir, v, el) ir_elem_names(ir, v, el)
 
-# 這些列讀到的參數元素，經過算出來的和積掉的變數
+# The parameter elements that these rows read, through computed and integrated variables
 origin_params_of <- function(o, rows) {
   ir <- o$ir
   if (is.null(o$read_by)) o$read_by <- split(seq_along(ir$reads$row), factor(ir$reads$row, levels = seq_len(ir_n_rows(ir))))
@@ -199,12 +208,12 @@ origin_params_of <- function(o, rows) {
     rows <- unique(rows)
     rows <- rows[!seen[rows]]
   }
-  # 相關矩陣的對角線是 1
+  # The diagonal of a correlation matrix is 1
   diagonal <- unlist(lapply(o$corr, \(v) origin_name(ir, v, (seq_len(ir$vars[[v]]$dims[1L]) - 1L) * (ir$vars[[v]]$dims[1L] + 1L) + 1L)))
   setdiff(unique(out), c(diagonal, names(o$set)))
 }
 
-# 對稱矩陣的上三角和下三角是同一個參數
+# The upper and lower triangles of a symmetric matrix are the same parameters
 origin_same <- function(o, v, el) {
   if (!origin_is_symmetric(o, v)) return(el)
   n <- o$ir$vars[[v]]$dims[1L]
@@ -219,9 +228,10 @@ origin_is_symmetric <- function(o, v) {
   !is.null(g) && !is.na(g[1L]) && o$ir$row_stoch[g[1L]] && o$ir$decls[[o$ir$row_decl[g[1L]]]]$dist %in% c("dwish", "dinvwish")
 }
 
-# ---- 一個宣告的一些列 ----
+# ---- Some rows of one declaration ----
 
-# 先當成一組。讀到不同的參數就分開，讀到類別的潛在變數就每一類各算一次
+# Start as one group. Split when different parameters are read; when a categorical latent variable is read, compute once
+# for each class
 origin_line <- function(o, k, rows, classes = list()) {
   if (origin_settled(o)) return(invisible())
   o$n <- length(rows)
@@ -235,20 +245,21 @@ origin_line <- function(o, k, rows, classes = list()) {
   again <- tryCatch({
     eqs <- unlist(lapply(origin_held(o, k, rows), \(p) origin_equations(o, p)), recursive = FALSE)
     if (length(o$conditioned) > 0L) origin_check_conditioned(o, eqs)
-    # 簡單的先
+    # The simple ones first
     for (g in eqs[order(vapply(eqs, \(g) sum(lengths(g)), 1L))]) origin_push(o, g)
     if (length(o$mixed) > 0L) list(key = origin_value_key(o, o$mixed), bound = o$bound)
   }, origin_split = identity, origin_class = identity)
   if (inherits(again, "origin_class")) for (value in again$values) origin_line(o, k, rows, c(classes, list(value)))
   if (is.null(again$key)) return(invisible())
   for (part in split(rows, again$key)) {
-    # 每一列的方程式都是 bound 的組合。bound 都已經滿足時，剩下的值不會加上什麼
+    # The equation of every row is a combination of bound. When all of bound is already satisfied, the remaining values add
+    # nothing
     if (!is.null(again$bound) && all(vapply(again$bound, \(g) length(origin_reduce(o, g)) == 0L, NA))) return(invisible())
     origin_line(o, k, part, classes)
   }
 }
 
-# 一行裡不能變的量
+# The quantities of a line that must not change
 origin_held <- function(o, k, rows) {
   d <- o$ir$decls[[k]]
   if (!d$target %in% o$integrated || o$ir$row_obs[o$ir$gid0[k] + rows[1L]]) return(origin_held_observed(o, d, k, rows))
@@ -272,7 +283,7 @@ origin_held_observed <- function(o, d, k, rows) {
       lapply(z[-1L], minus, z[[1L]])
     },
     dcat = {
-      # 機率會正規化，所以只有比例算數
+      # The probabilities are normalized, so only ratios count
       p <- origin_list(arg("prob"))
       zero <- vapply(p, \(x) origin_is_data(x) && all(x == 0), NA)
       if (any(vapply(p, \(x) origin_is_data(x) && any(x == 0) && !all(x == 0), NA))) origin_split(do.call(paste, lapply(Filter(origin_is_data, p), \(x) rep_len(x == 0, o$n))))
@@ -287,13 +298,14 @@ origin_held_observed <- function(o, d, k, rows) {
     },
     dloglik = origin_unread("the terms inside loglik() are not read"),
     dbern = , dbin = , dnegbin = , dpois = , ddirch = , dzipois = args(setdiff(names(code), c("lower_", "upper_"))),
-    # 寫了位置和尺度的密度（登記的也是）：每個引數都不能變
+    # Densities with a stated location and scale (registered ones too): no argument may change
     if (is.null(ir_dist(d$dist)$scale)) origin_unread("%s() is not read", d$dist) else args(setdiff(names(code), c("lower_", "upper_"))))
   c(origin_list(held), ends)
 }
 
-# 積掉的變數：平均、標準差（或另一種位置和尺度）和不能動的形狀。
-# 位置和尺度是 ir_dist() 那一筆的式子（登記的也是），其他引數是形狀；dmnorm 的尺度在共變異數矩陣裡，自己算
+# A variable that is integrated out: its mean and standard deviation (or another location and scale) and the shapes that
+# cannot move. Location and scale are the expressions in the record of ir_dist() (registered ones too), and the other
+# arguments are shapes; the scale of dmnorm is in its covariance matrix and is computed separately
 origin_latent_parts <- function(o, d, k, rows, at = 1L) {
   code <- origin_code(o, k)
   arg <- \(n) origin_value(o, code[[n]], k, rows)
@@ -303,7 +315,7 @@ origin_latent_parts <- function(o, d, k, rows, at = 1L) {
   part <- \(e) origin_value(o, do.call(substitute, list(e, as.list(code))), k, rows)
   out <- if (d$dist == "dmnorm") {
     cov <- code$cov
-    # 給的是反矩陣時，元素的尺度是對角線的 -1/2 次方
+    # When the inverse matrix is given, the scale of an element is the diagonal to the power -1/2
     prec <- is.call(cov) && identical(cov[[1L]], as.name("inverse"))
     C <- origin_value(o, if (prec) cov[[2L]] else cov, k, rows)
     if (is.null(dim(C))) origin_unread("the covariance of `%s` is not a matrix", d$target)
@@ -319,7 +331,7 @@ origin_latent_parts <- function(o, d, k, rows, at = 1L) {
     list(part(r$location), part(r$scale), shape = lapply(setdiff(r$args, all.vars(call("c", r$location, r$scale))), arg), exp = r$log)
   }
   names(out)[1:2] <- c("mean", "sd")
-  # 截斷的界限，用標準化以後的單位
+  # Truncation bounds, in standardized units
   for (b in intersect(c("lower_", "upper_"), names(code))) {
     end <- arg(b)
     if (origin_is_data(end) && all(is.infinite(end))) next
@@ -329,9 +341,10 @@ origin_latent_parts <- function(o, d, k, rows, at = 1L) {
   out
 }
 
-# ---- 式子的值 ----
+# ---- The value of an expression ----
 
-# 一個宣告的引數，每個 v[...] 換成 .ref(第幾個參考, 索引...)，索引的欄用 IR 算好的
+# The arguments of one declaration, each v[...] replaced by .ref(number of the reference, indices...); the index columns
+# are those already computed by the IR
 origin_code <- function(o, k) {
   if (length(o$code) >= k && !is.null(o$code[[k]])) return(o$code[[k]])
   d <- o$ir$decls[[k]]
@@ -352,7 +365,7 @@ origin_code <- function(o, k) {
     a[!startsWith(names(a) %||% character(), ".")]
   } else list(value = d$rhs)
   code <- lapply(args, mark)
-  # 範圍的欄存成「第幾種範圍」，分組時不用逐列比
+  # Range columns are stored as "which kind of range", so that grouping need not compare row by row
   refs <- lapply(d$refs, \(r) {
     r$axes <- lapply(r$axes, \(a) if (is.list(a)) list(sets = unique(a), which = match(a, unique(a))) else a)
     r
@@ -410,7 +423,7 @@ origin_value <- function(o, e, k, rows) {
     dim(out) <- dim(x[[1L]])
     return(out)
   }
-  # 其他函數只對資料用
+  # Other functions are used on data only
   if (all(vapply(x, origin_is_data, NA)) && (f %in% names(ir_builtin_funs) || f %in% origin_data_functions)) {
     env <- ir_fun_env()
     return(origin_finite(as.numeric(do.call(get(f, envir = env), x))))
@@ -423,7 +436,7 @@ origin_data_functions <- c("==", "!=", ">", "<", ">=", "<=", "&", "|", "!", "abs
 
 origin_finite <- function(x) if (anyNA(x) || any(is.nan(x))) origin_unread("a value is missing or not a number") else x
 
-# 兩個值逐個算。清單和一個值，或兩個一樣長的清單
+# Combine two values one by one. A list and one value, or two lists of the same length
 origin_each <- function(o, f, a, b) {
   if (!is.list(a) && !is.list(b)) return(origin_two(o, f, a, b))
   n <- max(length(a) * is.list(a), length(b) * is.list(b))
@@ -455,7 +468,7 @@ origin_two <- function(o, f, a, b) {
   origin_plain(if (f == "*") origin_product(o, a, b) else origin_sum(a, b, if (f == "-") -1 else 1))
 }
 
-# v[...]：每一軸是一欄（每列一個值）、一種範圍，或要先知道類別的索引
+# v[...]: each axis is a column (one value per row), a kind of range, or an index for which the class must be known first
 origin_reference <- function(o, e, k, rows) {
   ref <- attr(origin_code(o, k), "refs")[[e[[2L]]]]
   v <- ref$var
@@ -482,7 +495,7 @@ origin_reference <- function(o, e, k, rows) {
   out
 }
 
-# 變數 v 的元素 el（每列一個，或全部一樣）
+# The elements el of variable v (one per row, or all the same)
 origin_element <- function(o, v, el) {
   ir <- o$ir
   o$reads <- o$reads + 1L
@@ -504,7 +517,7 @@ origin_element <- function(o, v, el) {
   o$depth <- o$depth + 1L
   if (o$depth > 60L) origin_unread("`%s` is a long chain", v)
   on.exit(o$depth <- o$depth - 1L)
-  # 一列定義好幾個元素時，是第幾個
+  # When one row defines several elements: which one it is
   at <- 1L
   wide <- length(ir$def[[v]]) > d$n_rows && any(vapply(d$refs[[1L]]$axes, is.list, NA))
   if (wide) {
@@ -521,14 +534,15 @@ origin_element <- function(o, v, el) {
   }
   o$reached[g] <- TRUE
   if (ir_dist_listed(d$dist)) return(origin_class(o, d, k, v, el, rows))
-  # 同一個元素讀兩次是同一個 z
+  # Reading the same element twice gives the same z
   z <- origin_one(o, origin_symbol(o, sprintf("z %s %d", v, origin_which(o, "z_at", v, el)), "z", z = TRUE))
   parts <- origin_latent_parts(o, d, k, rows, at)
   out <- origin_each(o, "+", parts$mean, origin_each(o, "*", parts$sd, z))
   if (isTRUE(parts$exp)) out <- origin_plain(origin_exp(o, out))
   text <- paste(v, origin_text(origin_poly(o, out)))
   if (is.null(o$known[[text]])) {
-    # 平均和標準差的參數一定要定住，就算它們在每一行都抵銷了（u[i] - u[j] 的 u 有自由的平均）
+    # The parameters of the mean and the standard deviation must always be fixed, even if they cancel in every line (the u of
+    # u[i] - u[j] has a free mean)
     o$known[[text]] <- TRUE
     for (p in parts[c("mean", "sd")]) if (!origin_is_data(p)) o$seen <- union(o$seen, names(origin_grad(o, p)))
     if (length(o$form[[v]]) < 200L) o$form[[v]] <- c(o$form[[v]], list(out))
@@ -536,24 +550,28 @@ origin_element <- function(o, v, el) {
   out
 }
 
-# 這一組裡第幾個不同的元素。有些列相同、有些不同時要分開
+# Which distinct element in this group it is. Split when some rows are equal and others differ
 origin_which <- function(o, where, v, el) {
   known <- o[[where]][[v]]
   for (i in seq_along(known)) {
     same <- known[[i]] == el
     if (all(same)) return(i)
-    # 一個是固定的元素、另一個每列不同（theta[person] - mean(theta)）：照不同的那個分，不一個一個分
+    # One is a fixed element and the other differs by row (theta[person] - mean(theta)): split by the one that differs, not
+    # one element at a time
     if (any(same)) origin_split(if (length(unique(el)) == 1L) known[[i]] else if (length(unique(known[[i]])) == 1L) el else same)
   }
   o[[where]][[v]] <- c(known, list(el))
   length(known) + 1L
 }
 
-# 類別的潛在變數：現在算的是哪一類。還沒決定時，回去每一類各算一次。
-# 先算它的機率，機率裡讀到的類別（馬可夫鏈的前一期）才會排在前面，每次的順序都一樣
+# Categorical latent variable: which class is being computed now. If not decided yet, go back and compute once for each
+# class.
+# Its probabilities are computed first, so that the classes read in them (the previous time point of a Markov chain) come
+# earlier and the order is the same every time
 origin_class <- function(o, d, k, v, el, rows) {
   r <- ir_dist(d$dist)
-  # 有幾類只看向量引數的長度（機率，或切點加一）；沒有 classes 的是範圍裡的整數（dbern 的 0 和 1）
+  # The number of classes depends only on the length of a vector argument (the probabilities, or the cutpoints plus
+  # one); without classes it is the whole numbers in the range (0 and 1 of dbern)
   values <- as.numeric(if (is.null(r$classes)) seq(r$support[1L], r$support[2L]) else
     seq_len(r$classes(lapply(origin_code(o, k)[r$vec], \(e) origin_list(origin_value(o, e, k, rows))))))
   name <- paste(v, origin_which(o, "class_at", v, el))

@@ -1,5 +1,5 @@
-# jaba.graph 0.3.0：只匯出 jaba.rtmb（RTMB，當時叫 jaba）與 jaba.torch 用到的函數（2026-12-21，原本 121 個）
-# jaba 的 NAMESPACE 是 import(jaba.graph, except = c(jaba))，它的 R/ 與 tests/ 不加前綴用到的名稱都要留
+# Since jaba.graph 0.3.0 only what the engine packages use is exported (2026-12-21; it used to be 121 functions)
+# jaba has import(jaba.graph, except = c(jaba)) in its NAMESPACE, and its R/ and tests/ use these names without a prefix
 
 export(dsl_dist_table)
 export(register_distribution)

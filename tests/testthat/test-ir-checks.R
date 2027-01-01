@@ -1,6 +1,6 @@
-# IR 的不變量：循環、索引範圍、純量列、圖和宣告一致
+# Invariants of the IR: cycles, index ranges, scalar rows, and agreement of the graph with the declarations
 test_that("a cycle between elements stops in ir_compile() with the names of the elements", {
-  # SAR 的條件式寫法：y[1] 讀 y[2]，y[2] 又讀 y[1]
+  # The conditional form of SAR: y[1] reads y[2], and y[2] in turn reads y[1]
   d <- list(y = c(0.1, 0.2, -0.3, 0.4), l = c(4L, 1L, 2L, 3L), r = c(2L, 3L, 4L, 1L))
   m <- jaba_model({
     rho ~ uniform(-1, 1)
@@ -14,7 +14,7 @@ test_that("a cycle between elements stops in ir_compile() with the names of the 
   expect_error(ir_compile(quote({
     for (i in 1:3) x[i] ~ dnorm(0.5 * x[k[i]], 1)
   }), list(k = c(2L, 2L, 1L))), "`x\\[2\\]` depends on itself")
-  # 只有一處成環，藏在長鏈裡
+  # Only one place has a cycle, hidden in a long chain
   k <- c(1L, 1:49)
   k[20] <- 40L
   expect_error(ir_compile(quote({
@@ -28,7 +28,7 @@ test_that("chains stay legal in any order of the rows", {
     x[1] ~ dnorm(0, 1)
     for (t in 2:9) x[t] ~ dnorm(x[t - 1], 1)
   })))
-  # 反向的鏈、兩條互相讀的鏈、二階、面板
+  # A reversed chain, two chains that read each other, second order, a panel
   expect_no_error(ir_compile(quote({
     x[9] ~ dnorm(0, 1)
     for (t in 1:8) x[t] ~ dnorm(x[t + 1], 1)
@@ -45,7 +45,7 @@ test_that("chains stay legal in any order of the rows", {
     for (i in 1:3) for (t in 1:2) x[i, t] ~ dnorm(0, 1)
     for (i in 1:3) for (t in 3:6) x[i, t] ~ dnorm(x[i, t - 1] - x[i, t - 2], 1)
   })))
-  # 任意順序的樹：沒有一軸單調，和逐層的順序比
+  # A tree in any order: no axis is monotone; compare with the order by level
   set.seed(3)
   n <- 400L
   id <- sample.int(n)
@@ -70,13 +70,13 @@ test_that("reading an element that no statement defines stops", {
   expect_no_error(ir_compile(code, list(k = 3L, y = 0)))
   expect_error(ir_compile(code, list(k = 4L, y = 0)), "b\\[4,1\\] is used in the model but has no prior")
   expect_error(ir_compile(code, list(k = 4L, y = 0), list(b = matrix(0, 3, 2))), "b\\[4,1\\] is used in the model but has no prior")
-  # 起始值給了固定的元素：可以讀
+  # The starting values give the fixed element: it can be read
   start <- quote({
     for (t in 2:4) x[t] ~ dnorm(x[t - 1], 1)
   })
   expect_no_error(ir_compile(start, list(), list(x = c(0, 0, 0, 0))))
   expect_error(ir_compile(start, list()), "x\\[1\\] is used in the model but has no prior")
-  # 決定性的變數只定義了一部分
+  # Only a part of a deterministic variable is defined
   expect_error(ir_compile(quote({
     mu[1] <- 3
     for (i in 1:2) y[i] ~ dnorm(mu[g[i]], 1)
@@ -101,7 +101,7 @@ test_that("ir_compile() refuses indices that do not exist", {
   expect_error(ir_compile(quote({
     for (i in 1:3) y[i] ~ dnorm(X[i], 1)
   }), list(X = matrix(1, 3, 2), y = 1:3)), "2 dimension")
-  # 已知一部分類別的 z：缺失的是未知數，不是壞索引
+  # z with a part of the classes known: the missing ones are unknowns, not bad indices
   expect_no_error(ir_compile(quote({
     for (i in 1:3) z[i] ~ dcat(prob = p[1:2])
     for (k in 1:2) mu[k] ~ dnorm(0, 1)

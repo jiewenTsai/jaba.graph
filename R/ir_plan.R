@@ -1,19 +1,21 @@
-# 上收自 jaba.torch 0.8.0/R/ir_plan.R 的純 IR 規劃與初始化工具（零 RTMB / torch / C++ 相依）
+# Pure IR planning and initialization tools, moved up from jaba.torch 0.8.0/R/ir_plan.R (zero dependence on RTMB / torch /
+# C++)
 
-# 呼叫的非空引數（例如 T(dnorm(0, 1), 0, ) 留空的上界）
+# The non-empty arguments of a call (for example the upper bound left empty in T(dnorm(0, 1), 0, ))
 ir_call_args <- function(e) {
   args <- as.list(e)[-1L]
   if (length(args) == 0L) return(args)
   args[as.character(args) != ""]
 }
 
-# 有先驗、影響資料、但不是（全部）觀測到的未知變數（照宣告出現順序）
+# Unknown variables that have a prior and affect the data but are not (completely) observed (in the order in which their
+# declarations appear)
 ir_unknown_vars <- function(ir, data_names = names(ir$inputs)) {
   rows <- which(ir$row_stoch & !ir$row_obs)
   rows <- rows[order(ir$row_decl[rows], rows)]
   target_of <- vapply(ir$decls, `[[`, character(1), "target")
   vars <- unique(target_of[ir$row_decl[rows]])
-  # 從資料列往上走一次，就知道哪些變數影響資料
+  # Going up once from the data rows shows which variables affect the data
   obs <- which(ir$row_obs)
   reach <- logical(ir_n_rows(ir))
   reach[c(obs, ir_ancestors(ir, obs))] <- TRUE
@@ -30,7 +32,7 @@ ir_unknown_vars <- function(ir, data_names = names(ir$inputs)) {
   setdiff(vars, partly[leaf_only])
 }
 
-# 單位標記：潛在節點經由決定性節點與資料連起來的連通分量（union-find）
+# Unit labels: the connected components of latent nodes linked through deterministic nodes and data (union-find)
 ir_unit_labels <- function(ir, latent, marginalize = character(), idx = NULL) {
   if (is.null(idx)) idx <- lapply(stats::setNames(latent, latent), \(v) ir_est_elems(ir, v))
   n_g <- ir_n_rows(ir)
@@ -65,7 +67,7 @@ ir_unit_labels <- function(ir, latent, marginalize = character(), idx = NULL) {
     elem_gid = elem_gid, unit_nodes = seed_name, unit_of_node = unit_gid[seed_gid], node_gid = seed_gid)
 }
 
-# 常數範圍的 sum / prod / inprod / .lse 展開成逐項運算
+# Expand sum / prod / inprod / .lse over constant ranges into term-by-term operations
 ir_expand_ranges <- function(e, env = emptyenv()) {
   if (!is.call(e)) return(e)
   for (i in seq_along(e)[-1L]) {
@@ -109,7 +111,7 @@ ir_expand_ranges <- function(e, env = emptyenv()) {
   if (length(terms) == 1L) terms[[1L]] else Reduce(\(acc, t) call(op, acc, t), terms[-1L], terms[[1L]])
 }
 
-# 1:n 用邊連起來的群組：每個點所在群組裡最小的編號
+# The groups of 1:n connected by edges: for each point, the smallest number in its group
 ir_groups <- function(n, from, to) {
   root <- seq_len(n)
   repeat {

@@ -729,7 +729,7 @@ test_that("Audit P0-6, P1-3, P1-7, P2-1, P2-2: markov() time_label, self-loop, i
     y[1] ~ dbern(prob = ilogit(eta[z[1]]))
     y[2] ~ dbern(prob = ilogit(eta[z[2]]))
   })
-  # ir_compile() 就停（以前要到 ir_layer() 才發現）
+  # ir_compile() already stops (before, this was found only in ir_layer())
   expect_error(ir_compile(code_self, dat_1step, inits = list(eta = c(-1, 1))), "`z\\[2\\]` depends on itself")
 
   # P2-2: learnable time-varying 3D dirichlet transition array P ~ dirichlet(alpha, dim = c(T - 1, K))
@@ -861,14 +861,16 @@ test_that("Carbon P1-5 & P2-3: mixture() with NA observations compiles cleanly; 
 })
 
 test_that("a data covariate of length N is never taken as the K class logits (no category axis)", {
-  # 0.2.0 的 N == K 回退曾把 z 譯成 z[1:K]：每個人拿到整個 z 當 logit（2026-12-21 修正）
+  # The N == K fallback of 0.2.0 used to translate z to z[1:K]: every person got the whole z as logit (corrected on
+  # 2026-12-21)
   dat <- list(y = rep(0:1, 15), person = rep(1:5, 6), n = 5, z = c(-1, -0.5, 0, 0.5, 1), k01 = c(0, 1))
   expect_error(dsl_translate(jaba_model({
     g0 ~ normal(0, 5)
     cls ~ categorical(logit = g0 + z, dim = n) |> enumerate()
     y ~ bernoulli(p = 0.5 + 0 * cls[person], observed = TRUE)
   }), dat), "needs a slice")
-  # 寫成 k01 * (g0 + z)（k01 = c(0, 1) 給類別軸）才對：z 逐人，k01 是兩個類別
+  # Written as k01 * (g0 + z) (k01 = c(0, 1) gives the category axis) it is right: z goes by person, k01 is the two
+  # categories
   code <- paste(deparse(dsl_translate(jaba_model({
     g0 ~ normal(0, 5)
     cls ~ categorical(logit = k01 * (g0 + z), dim = n) |> enumerate()

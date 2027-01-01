@@ -1,4 +1,4 @@
-# 引擎的替身：回傳固定的數字，只查規則
+# A stand-in for the engine: returns fixed numbers; only the rules are checked
 rd <- c(list(N = 30, J = 4, y = rep(0:1, length.out = 120)), as.list(expand.grid(person = 1:30, item = 1:4)))
 rm1 <- jaba_model({
   b ~ normal(0, 3, dim = J)
@@ -40,7 +40,7 @@ test_that("no likelihood without a maximum, or after a cut", {
 test_that("no likelihood and no standard errors when values of single persons were maximised", {
   j <- res(g |> profile_out(theta, b), "ecm", "map")
   for (f in list(logLik, AIC, BIC, vcov)) expect_match(says(f(j)), "`b` (index item) and `theta` (index person) were both maximised", fixed = TRUE)
-  # b 積掉、a 取最大：同一欄，從圖分不出來
+  # b integrated out, a maximised: the same column, and the graph cannot tell them apart
   h <- res(jaba_graph(rm2, rd) |> integrate_out(theta, b), "ecm", "ml")
   expect_match(says(vcov(h)), "cannot tell whether `a` has enough data per value: `b` has the same index", fixed = TRUE)
   expect_match(says(vcov(h)), "Run: vcov(fit(g, gibbs()))", fixed = TRUE)
@@ -65,7 +65,7 @@ test_that("fits with different targets or data are not compared", {
   d2 <- rd
   d2$y <- rev(rd$y)
   expect_match(says(AIC(f, res(jaba_graph(rm1, d2) |> integrate_out(theta), "ecm", "ml"))), "use different data", fixed = TRUE)
-  # 索引欄：換編號可以，換人不行
+  # Index columns: changing the numbering is allowed, changing the persons is not
   same <- \(d) says(check_comparison(f, res(jaba_graph(rm1, d) |> integrate_out(theta), "ecm", "ml"), "AIC()"))
   d2 <- rd
   d2$person <- max(rd$person) + 1 - rd$person

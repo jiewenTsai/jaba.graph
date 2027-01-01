@@ -1,10 +1,12 @@
-# 每一列對「自己那個人」的潛在變數的導數。順著圖往下帶（值, 導數），照式子的連鎖律，不用差分。
-# 一次一個方向：所有人的同一個潛在元素一起加 1。每一列只讀一個人的潛在變數，所以得到的就是對自己那個人的導數。
-# 值是長度 n 的向量，或 n x K 的矩陣（一列一組門檻）
+# The derivative of each row with respect to the latent variable of "its own person". Carries (value, derivative) down
+# the graph with the chain rule of the expressions, without differences.
+# One direction at a time: the same latent element of all persons gets + 1 together. Each row reads the latent variable
+# of only one person, so the result is the derivative for that person.
+# A value is a vector of length n, or an n x K matrix (one set of thresholds per row)
 
 slope_unread <- function(...) stop(structure(class = c("jaba_slope_unread", "error", "condition"), list(message = sprintf(...), call = NULL)))
 
-# 一個引數的函數的導數
+# Derivatives of functions of one argument
 slope_rules <- list(
   exp = \(x) exp(x), log = \(x) 1 / x, sqrt = \(x) 0.5 / sqrt(x), abs = \(x) sign(x), tanh = \(x) 1 - tanh(x)^2, atanh = \(x) 1 / (1 - x^2),
   expit = \(x) stats::dlogis(x), ilogit = \(x) stats::dlogis(x), logit = \(x) 1 / (x * (1 - x)),
@@ -12,7 +14,8 @@ slope_rules <- list(
   icloglog = \(x) exp(x - exp(x)), cloglog = \(x) -1 / ((1 - x) * log1p(-x))
 )
 
-# 式子 e 在 n 列上的值和導數。env 是各變數的值，dot 是有導數的變數
+# The value and derivative of expression e on n rows. env holds the values of the variables, dot the variables that have
+# a derivative
 slope_eval <- function(e, index, n, env, dot) {
   if (!any(all.vars(e) %in% names(dot))) return(list(v = slope_plain(e, index, n, env), d = 0))
   if (is.name(e)) {
@@ -45,7 +48,7 @@ slope_eval <- function(e, index, n, env, dot) {
   slope_unread("the derivative of `%s` is not known", deparse1(e, width.cutoff = 60L))
 }
 
-# 沒有導數的式子：能整組算就整組算，不行就一列一列算
+# Expressions without a derivative: compute the whole group at once if possible, otherwise row by row
 slope_plain <- function(e, index, n, env) {
   if (is.call(e) && identical(e[[1L]], as.name("[")) && is.name(e[[2L]]) && any(vapply(as.list(e)[-(1:2)], identical, NA, quote(expr = )))) {
     return(slope_cells(env[[as.character(e[[2L]])]], e, index, n, env))
@@ -60,7 +63,7 @@ slope_plain <- function(e, index, n, env) {
   if (length(rows[[1L]]) == 1L) unlist(rows) else do.call(rbind, rows)
 }
 
-# x[i, ]：每列取一整列，是矩陣。x[i] 或 x[i, k]：每列一個值
+# x[i, ]: takes a whole row for each row, a matrix. x[i] or x[i, k]: one value per row
 slope_cells <- function(x, e, index, n, env) {
   at <- as.list(e)[-(1:2)]
   empty <- vapply(at, identical, NA, quote(expr = ))
@@ -74,7 +77,8 @@ slope_cells <- function(x, e, index, n, env) {
   if (empty[2L]) x[value(at[[1L]]), , drop = FALSE] else t(x[, value(at[[2L]]), drop = FALSE])
 }
 
-# 觀察變數 v 每一個宣告的分布引數：值和導數。values 是所有未知變數的值，cells 是這個方向上加 1 的元素（變數名 -> 位置）
+# The distribution arguments of every declaration of the observed variable v: value and derivative. values holds the
+# values of all unknown variables, cells the elements that get + 1 in this direction (variable name -> positions)
 slope_rows <- function(ir, plan, values, given, cells, targets, funs_env) {
   funs <- ir_fun_env()
   parent.env(funs) <- funs_env
@@ -117,7 +121,8 @@ slope_rows <- function(ir, plan, values, given, cells, targets, funs_env) {
   out
 }
 
-# 分類的觀察值：每一類的對數機率（n x K）和導數。類別的第一個值是 from
+# Categorical observations: the probability p of each category (n x K) and its derivative dp. The first value of the
+# categories is from
 slope_categories <- list(
   dbern = \(v, d) list(from = 0, p = cbind(1 - v$prob, v$prob), dp = cbind(-d$prob, d$prob)),
   dcat = \(v, d) {

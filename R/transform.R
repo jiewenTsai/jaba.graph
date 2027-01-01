@@ -1,4 +1,4 @@
-# 純量／向量的邊界雙射原語（供 jaba.graph、jaba、jaba.torch 共用）
+# Primitives of the scalar / vector bijections for bounds (shared by jaba.graph, jaba and jaba.torch)
 ir_to_free <- function(x, support) {
   lo <- support[1L]
   hi <- support[2L]
@@ -27,12 +27,14 @@ ir_log_jacobian <- function(u, support) {
   rep(0, length(u))
 }
 
-# 檢查數值在 IEEE-754 雙精度下是否嚴格落在開支撐域內（未因浮點捨入塌縮到邊界）
+# Check whether the values lie strictly inside the open support in IEEE-754 double precision (not collapsed to the
+# boundary by floating-point rounding)
 ir_in_open_support <- function(x, support) {
   is.finite(x) & is.finite(ir_to_free(x, support))
 }
 
-# 在常數環境（ir$inputs + ir_fun_env()）下求值靜態邊界式子；若讀到估計變數或迴圈外未知量回傳 NULL
+# Evaluate a static bound expression in the constant environment (ir$inputs + ir_fun_env()); returns NULL if it reads
+# estimated variables or unknown quantities outside the loop
 ir_eval_static_bound <- function(ir, decl, expr, est_vars = character()) {
   if (is.null(expr) || (is.symbol(expr) && !nzchar(as.character(expr)))) return(NULL)
   vars <- all.vars(expr)
@@ -54,7 +56,8 @@ ir_eval_static_bound <- function(ir, decl, expr, est_vars = character()) {
   list(dynamic = FALSE, values = val)
 }
 
-# 變數 v 的靜態支撐域（本質支撐 ∩ 常數截斷界／均勻界）與是否有參數相依的動態邊界
+# The static support of variable v (essential support ∩ constant truncation bounds / uniform bounds), and whether it has
+# dynamic bounds that depend on parameters
 ir_var_support <- function(ir, v, est_vars = NULL) {
   if (is.null(est_vars)) {
     stoch_decls <- Filter(\(d) identical(d$type, "stoch"), ir$decls)
@@ -93,7 +96,8 @@ ir_var_support <- function(ir, v, est_vars = NULL) {
   list(support = c(lo, hi), dynamic_bounds = dyn, dists = dists)
 }
 
-# 計算有序變數沿指定軸的線性索引區塊清單（每個區塊為一條嚴格遞增序列）
+# Compute the list of linear index blocks of an ordered variable along the given axis (each block is one strictly
+# increasing sequence)
 ordered_blocks <- function(dims, axis = NULL) {
   nd <- length(dims)
   ax <- if (is.null(axis)) {
@@ -122,7 +126,8 @@ ordered_blocks <- function(dims, axis = NULL) {
   })
 }
 
-# 統一的逐變數變換規格（ir_transform v2）：含支撐域交集、dynamic_bounds、fix() free_mask 與 ordered 區塊
+# The unified transformation specification for each variable (ir_transform v2): with the intersection of supports,
+# dynamic_bounds, the free_mask of fix(), and the ordered blocks
 ir_var_transform <- function(ir, v, fix = NULL, ordered = NULL, est_vars = NULL) {
   dims <- ir$vars[[v]]$dims
   n_elem <- prod(dims)

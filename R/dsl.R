@@ -1,5 +1,6 @@
-# R 內嵌語法（DSL v2，2026-12 起以 jaba_model() 為主入口）：
-# PyMC／Stan 風格的向量化寫法（DSL）→ IR 標準形式敘述 → 圖層級 IR（ir_compile / ir_layer）
+# The language inside R (DSL v2; since 2026-12 jaba_model() is the main entry):
+# vectorized statements in the style of PyMC and Stan (DSL) -> statements in the standard form of the IR -> IR at the
+# level of the graph (ir_compile / ir_layer)
 #
 #   model_2pl <- jaba_model({
 #     a ~ lognormal(0, 1, dim = "item")
@@ -9,23 +10,31 @@
 #     y ~ bernoulli(logit = eta, observed = TRUE)
 #   })
 #
-# 核心工程原則（PyMC 風格「只有一種正確寫法，該錯就錯」）：
-# 1. 單一規範寫法與可組合管線（dsl_peel_pipes）：
+# Principles (as in PyMC, there is one right way to write a thing, and what is wrong stops):
+# 1. One form and pipes that combine (dsl_peel_pipes):
 #    fix() / tie() / ordered() / censor() / quadrature() / grid() / laplace() / enumerate() / vi() / latent()
-#    可依任意合法順序組合，重複修飾或互斥組合立即報錯。
-#    strict = TRUE（預設）下禁止舊別名 integrate()、非標準連結函數別名（一律用 plogis/pnorm/qlogis/qnorm）
-#    以及無左邊的裸 mixture()/loglik()；可透過 options(jaba.graph.strict = FALSE) 或 strict = FALSE 相容舊稿。
-# 2. 心計原生原語：
-#    - |> ordered(axis = )：嚴格遞增切點變換（strict 模式下 ordered_logistic/ordered_probit 的自由切點必加）
-#    - |> tie(map)：參數相等拘束（可與 |> fix() 與 |> ordered() 組合；自動降階為單一自由參數 + 決定性映射，絕不重複計先驗）
-#    - |> fix(v)：固定的元素預設不是先驗參數的資料（沒有先驗的列）；fix(v, as_data = TRUE) 才算（見 dsl_fix.R）
-#    - multi_normal(mu, sd = s, corr = R)：直接銜接 lkj_corr() 與標準差向量，自動組裝共變異矩陣
-# 3. 關閉隱式魔法（strict = TRUE）：
-#    - 觀測敘述須明確標註 observed = TRUE
-#    - 封閉詞法作用域（只讀 data 與 coords，不隱式滲入 .GlobalEnv / parent.frame()）
-#    - 具名維度與 coords（dim = c(person = N, item = J) 或 dim = c("person", "item")），2D/3D 廣播依軸名對齊並攔截軸名衝突
-# 4. 3D 陣列、多組 enumerate() 與一階離散馬可夫鏈 markov(init, trans, dim = ...) |> enumerate()（LTA / HMM）
-# 5. 模式與推論解耦：|> latent() + dsl_set_inference(model, ...) / dsl_translate(..., inference = list(...))
+#    combine in any legal order; a repeated modifier or two that exclude each other stop at once.
+#    strict = TRUE (the default) refuses the old alias integrate(), other names of the link functions (always plogis,
+#    pnorm, qlogis, qnorm), and mixture() / loglik() without a left side; options(jaba.graph.strict = FALSE) or
+#    strict = FALSE accepts old scripts.
+# 2. Primitives for psychometrics:
+#    - |> ordered(axis = ): strictly increasing cutpoints (required in strict mode for free cutpoints of
+#      ordered_logistic / ordered_probit)
+#    - |> tie(map): equality of parameters (combines with |> fix() and |> ordered(); reduced to single free
+#      parameters and a deterministic map, so a prior is never counted twice)
+#    - |> fix(v): by default the fixed elements are not data for the parameters of the prior (no row of the prior);
+#      fix(v, as_data = TRUE) makes them data (see dsl_fix.R)
+#    - multi_normal(mu, sd = s, corr = R): takes lkj_corr() and a vector of standard deviations and builds the
+#      covariance matrix
+# 3. Nothing implicit (strict = TRUE):
+#    - an observed statement must say observed = TRUE
+#    - closed lexical scope (reads only data and coords, never .GlobalEnv or parent.frame())
+#    - named dimensions and coords (dim = c(person = N, item = J) or dim = c("person", "item")); 2D and 3D
+#      broadcasting aligns axes by name and stops when names conflict
+# 4. 3D arrays, several enumerate() variables, and first-order discrete Markov chains
+#    markov(init, trans, dim = ...) |> enumerate() (LTA / HMM)
+# 5. Model and inference are separate: |> latent() with dsl_set_inference(model, ...) or
+#    dsl_translate(..., inference = list(...))
 
 #' Write a model in the embedded R DSL syntax
 #'
@@ -110,7 +119,7 @@ jaba_model <- function(expr) {
   structure(list(expr = substitute(expr), env = parent.frame(), inference = list()), class = "jaba_dsl")
 }
 
-# 印出模型：幾行敘述、原始碼、dsl_set_inference() 改過的積分方法
+# Print the model: the number of statements, the source code, the integration methods changed by dsl_set_inference()
 #' @export
 print.jaba_dsl <- function(x, ...) {
   body <- x$expr
@@ -140,17 +149,18 @@ jaba <- function(expr) {
   structure(list(expr = substitute(expr), env = parent.frame(), inference = list()), class = "jaba_dsl")
 }
 
-# 平均：mu =，或 log =（平均的對數）
+# The mean: mu =, or log = (the log of the mean)
 dsl_mean <- function(a) if (is.null(a$log)) a$mu else call("exp", a$log)
 
-# 機率參數：p =、logit =、probit = 擇一（寫成 ilogit()／phi()，IR 會在 logit／probit 尺度上計算）
+# Probability parameter: exactly one of p =, logit =, probit = (written as ilogit() / phi(); the IR computes on the
+# logit / probit scale)
 dsl_prob <- function(a) {
   if (!is.null(a$logit)) return(call("ilogit", a$logit))
   if (!is.null(a$probit)) return(call("phi", a$probit))
   a$p
 }
 
-# 序位分配加 scale：eta 和切點都除以 scale
+# Ordinal distributions with scale: eta and the cutpoints are both divided by scale
 dsl_ord <- function(dist, a) {
   if (is.null(a$scale)) return(call(dist, eta = a$eta, cut = a$cutpoints))
   call(dist, eta = call("/", a$eta, a$scale), cut = call("/", a$cutpoints, a$scale))
@@ -164,7 +174,7 @@ dsl_has_range <- function(e) {
 
 dsl_is_range <- function(e) is.call(e) && identical(e[[1]], as.name(":"))
 
-# 式子裡有沒有給向量的切片（空的軸或範圍），彙總函數裡面的不算
+# Does the expression have a slice that gives a vector (an empty axis or a range)? Those inside a reducer do not count
 dsl_has_slice <- function(e) {
   if (!is.call(e) || dsl_is_reducer(e)) return(FALSE)
   if (identical(e[[1]], as.name("["))) {
@@ -179,7 +189,7 @@ dsl_has_empty <- function(e) {
   any(vapply(as.list(e)[-1], \(x) !dsl_is_empty(x) && dsl_has_empty(x), logical(1)))
 }
 
-# 列內的彙總函數：引數裡可以寫整列 x[rows, ]（翻成 x[rows[i], 1:K]）
+# Reducers within a row: their arguments may hold a whole row x[rows, ] (translated to x[rows[i], 1:K])
 dsl_reducers <- c("inprod", "sum", "prod", "max", "min", "mean", "nn_monotone", "nn_mlp")
 
 dsl_is_reducer <- function(e) {
@@ -188,14 +198,14 @@ dsl_is_reducer <- function(e) {
   fn %in% dsl_reducers && !(fn %in% c("min", "max") && length(e) > 2L)
 }
 
-# 規範 R 連結函數（strict = TRUE 唯一允許）與舊別名映射
+# Canonical R link functions (the only ones allowed with strict = TRUE) and the map of the old aliases
 dsl_fun_canonical <- c(plogis = "ilogit", pnorm = "phi", qlogis = "logit", qnorm = "probit")
 dsl_fun_legacy <- c(
   inv_logit = "plogis", ilogit = "plogis", expit = "plogis",
   Phi = "pnorm", phi = "pnorm", iprobit = "pnorm",
   logit = "qlogis", probit = "qnorm"
 )
-# 相容別名表（供 strict = FALSE 與外部檢視）
+# Table of compatible aliases (for strict = FALSE and for inspection from outside)
 dsl_fun_alias <- c(
   inv_logit = "ilogit", ilogit = "ilogit", expit = "ilogit", plogis = "ilogit",
   pnorm = "phi", Phi = "phi", phi = "phi", iprobit = "phi",
@@ -226,7 +236,7 @@ dsl_rename_funs <- function(e, in_red = FALSE, strict = TRUE) {
   e
 }
 
-# 積分與推論策略：管線函數 → IR/引擎的 latent 名稱與可給的引數
+# Integration and inference strategies: pipe function -> latent name in the IR / engine and the arguments it accepts
 dsl_methods <- list(
   quadrature = list(latent = "quadrature", args = "n_points"),
   grid = list(latent = "grid", args = "nodes"),
@@ -241,7 +251,7 @@ dsl_method_canonical <- function(name) {
 }
 dsl_integrate_alias <- c(quadrature = "quadrature", grid = "grid", laplace = "laplace", sum = "enumerate")
 
-# 管線的方法呼叫 → list(name, args)（引數還沒求值）
+# Method call of a pipe -> list(name, args) (arguments not yet evaluated)
 dsl_method <- function(m, name, strict = TRUE) {
   fn <- as.character(m[[1]])
   if (length(m) < 2L) stop(sprintf("jaba_model: write `%s ~ dist(...) |> %s()`", name, fn), call. = FALSE)
@@ -272,10 +282,10 @@ dsl_method <- function(m, name, strict = TRUE) {
   list(name = dsl_method_canonical(fn), args = args)
 }
 
-# 敘述 p 有沒有用到這幾個修飾子的任何一個
+# Does statement p use any one of these modifiers?
 dsl_has <- function(p, what) !all(vapply(p[what], is.null, NA))
 
-# 任意順序剝離可組合管線修飾子：fix / tie / ordered / censor / manifest / method
+# Takes off the modifiers, which combine in any order: fix / tie / ordered / censor / manifest / method
 dsl_peel_pipes <- function(rhs, name, strict = TRUE) {
   method_verbs <- c(names(dsl_methods), "integrate")
   all_verbs <- c("fix", "tie", "ordered", "cut", "censor", "manifest", method_verbs)
@@ -284,7 +294,7 @@ dsl_peel_pipes <- function(rhs, name, strict = TRUE) {
 
   while (is.call(rhs) && is.name(rhs[[1]]) && as.character(rhs[[1]]) %in% all_verbs) {
     fn <- as.character(rhs[[1]])
-    # cut() 現在是圖上的動作，不是模式的一部分
+    # cut() is an action on the graph now, not a part of the model
     if (fn == "cut") {
       stop(sprintf(paste0("jaba_model: `|> cut()` on `%s` is no longer part of a model. Write the model without it and then: ",
         "jaba_graph(model, data) |> cut_from(%s, y), where `y` is the observed variable that `%s` must not learn from"), name, name, name), call. = FALSE)
@@ -337,7 +347,7 @@ dsl_peel_pipes <- function(rhs, name, strict = TRUE) {
   }
 
   out$rhs <- rhs
-  # 互斥組合立即攔截
+  # Mutually exclusive combinations are stopped at once
   for (fn in c("manifest", "censor")) if (!is.null(out[[fn]]) && dsl_has(out, c("method", "fix", "tie", "ordered"))) {
     stop(sprintf("jaba_model: %s() is for observed data; `%s` cannot combine %s() with fix/tie/ordered/method", fn, name, fn), call. = FALSE)
   }
@@ -354,7 +364,7 @@ dsl_peel_pipes <- function(rhs, name, strict = TRUE) {
   out
 }
 
-# 檢查並標準化推論設定項目（供 dsl_set_inference 與 dsl_translate(inference = ) 使用）
+# Check and standardize an inference setting (used by dsl_set_inference and dsl_translate(inference = ))
 dsl_parse_inference_spec <- function(spec, var) {
   if (is.null(spec) || (is.character(spec) && length(spec) == 1L && identical(spec, "fixed"))) {
     return(list(clear = TRUE))
@@ -426,7 +436,7 @@ dsl_set_inference <- function(model, ...) {
   out
 }
 
-# 解析 LHS：單一變數名 y 或多結果 c(y1, y2, ...)
+# Parse the LHS: a single variable name y or several outcomes c(y1, y2, ...)
 dsl_parse_lhs_vars <- function(lhs) {
   if (is.name(lhs)) return(as.character(lhs))
   if (is.call(lhs) && identical(lhs[[1]], as.name("c")) && length(lhs) >= 3L) {
@@ -444,8 +454,8 @@ dsl_parse_lhs_vars <- function(lhs) {
     deparse1(lhs), call. = FALSE)
 }
 
-# 將單一 `obs ~ dist(...)` 或 `{ obs1 ~ dist1(...); obs2 ~ dist2(...) }` 轉成對數密度呼叫式子
-# 回傳 list(expr = call, targets = character)
+# Turn a single `obs ~ dist(...)` or `{ obs1 ~ dist1(...); obs2 ~ dist2(...) }` into log density call expressions
+# Returns list(expr = call, targets = character)
 dsl_mix_comp_expr <- function(comp, default_obs = NULL, strict = TRUE) {
   to_lpdf <- function(obs_sym, rhs) {
     if (!is.name(obs_sym)) {
@@ -519,7 +529,7 @@ dsl_parse_observed_flag <- function(val, where) {
   val
 }
 
-# 解析 mixture(weight, comp1, ..., compK, observed = TRUE)
+# Parse mixture(weight, comp1, ..., compK, observed = TRUE)
 dsl_parse_mixture <- function(rhs, lhs_vars = NULL, strict = TRUE) {
   args <- as.list(rhs)[-1]
   nm <- names(args) %||% rep("", length(args))
@@ -566,9 +576,9 @@ dsl_parse_mixture <- function(rhs, lhs_vars = NULL, strict = TRUE) {
   )
 }
 
-# 一個敘述 → list(kind = "stoch"／"determ", ...)
+# One statement -> list(kind = "stoch" / "determ", ...)
 dsl_statement <- function(s, strict = TRUE) {
-  # 獨立裸 loglik(expr)：strict = TRUE 禁用，strict = FALSE 維持舊相容
+  # Standalone bare loglik(expr): forbidden with strict = TRUE, kept for old code with strict = FALSE
   if (is.call(s) && identical(s[[1]], as.name("loglik"))) {
     if (isTRUE(strict)) {
       stop("jaba_model (strict): bare `loglik(...)` is not allowed; write `y ~ loglik(expr) |> manifest()` or `c(y1, y2) ~ loglik(expr) |> manifest()` (or `observed = TRUE`; or use strict = FALSE in dsl_translate())",
@@ -580,7 +590,7 @@ dsl_statement <- function(s, strict = TRUE) {
     return(list(kind = "stoch", name = NA_character_, standalone_ll = TRUE, lhs_vars = character(),
       dist = "loglik", args = list(ll = dsl_rename_funs(s[[2]], strict = strict))))
   }
-  # 獨立裸 mixture(w, ...)：strict = TRUE 禁用，strict = FALSE 維持舊相容
+  # Standalone bare mixture(w, ...): forbidden with strict = TRUE, kept for old code with strict = FALSE
   if (is.call(s) && identical(s[[1]], as.name("mixture"))) {
     if (isTRUE(strict)) {
       stop("jaba_model (strict): bare `mixture(...)` is not allowed; write `y ~ mixture(w, d1, d2) |> manifest()` or `c(y1, y2) ~ mixture(w, { ... }, { ... }) |> manifest()` (or `observed = TRUE`; or use strict = FALSE in dsl_translate())",
@@ -610,7 +620,7 @@ dsl_statement <- function(s, strict = TRUE) {
     obs_arg
   }
 
-  # 單一或多結果混合敘述：y ~ mixture(...) 或 c(y, rt) ~ mixture(...) |> manifest()
+  # Mixture statement with one or several outcomes: y ~ mixture(...) or c(y, rt) ~ mixture(...) |> manifest()
   if (is_tilde && is.call(base_rhs) && identical(base_rhs[[1]], as.name("mixture"))) {
     if (dsl_has(peeled, c("censor", "method", "fix", "tie", "ordered"))) {
       stop(sprintf("jaba_model: mixture() on `%s` only supports `|> manifest()` as a pipe modifier", lhs_label), call. = FALSE)
@@ -619,7 +629,7 @@ dsl_statement <- function(s, strict = TRUE) {
     res$observed <- merge_manifest(res$observed, lhs_label)
     return(res)
   }
-  # 多結果自訂對數概似：c(y, rt) ~ loglik(expr) |> manifest()
+  # Custom log-likelihood with several outcomes: c(y, rt) ~ loglik(expr) |> manifest()
   if (is_tilde && length(lhs_vars) > 1L) {
     if (is.call(base_rhs) && identical(base_rhs[[1]], as.name("loglik"))) {
       if (dsl_has(peeled, c("censor", "method", "fix", "tie", "ordered"))) {
@@ -654,8 +664,9 @@ dsl_statement <- function(s, strict = TRUE) {
     ordered = peeled$ordered, censor = peeled$censor), m)
 }
 
-# 分配呼叫的引數依名稱對好（位置引數依 dsl_dists 的順序），dim / lower / upper / observed 另外取出。
-# 少寫的引數在這裡停（內建和登記的都一樣），預設值也只在這裡補
+# Gives the arguments of a distribution call their names (positional ones in the order of dsl_dists) and takes out
+# dim, lower, upper and observed. A missing argument stops here (built-in and registered alike), and only here are
+# defaults filled in
 dsl_match <- function(rhs, of) {
   dist <- as.character(rhs[[1]])
   spec <- dsl_dist_table()[[dist]]
@@ -665,7 +676,7 @@ dsl_match <- function(rhs, of) {
   lower <- args[["lower"]]
   upper <- args[["upper"]]
   observed <- dsl_parse_observed_flag(args[["observed"]], paste0(dist, "()"))
-  # lower、upper 是 uniform() 自己的引數，不是截斷
+  # lower and upper are uniform()'s own arguments, not a truncation
   if (any(c("lower", "upper") %in% spec$args)) lower <- upper <- NULL
   extra <- setdiff(c("dim", "lower", "upper", "observed"), spec$args)
   args <- args[!nm %in% extra]
@@ -698,7 +709,7 @@ dsl_match <- function(rhs, of) {
   list(dist = dist, args = c(args, fill[lengths(fill) > 0L]), dim = dim, lower = lower, upper = upper, observed = observed)
 }
 
-# lower =、upper = 可用的分配：翻成截斷 T(分配, lower, upper)
+# Distributions that accept lower =, upper =: translated to the truncation T(distribution, lower, upper)
 dsl_truncatable <- c("normal", "lognormal", "student_t", "exponential", "gamma", "beta")
 
 dsl_truncate <- function(dcall, s, ctx, n, i) {
@@ -714,7 +725,7 @@ dsl_truncate <- function(dcall, s, ctx, n, i) {
   call("T", dcall, bound(s$lower, -Inf), bound(s$upper, Inf))
 }
 
-# 矩陣或三維參數的界限：對到軸以後每個元素要剩一個數
+# Bounds of a matrix or three-dimensional parameter: after matching the axes, one number must remain for each element
 dsl_check_bound <- function(s, b, dim, ctx) {
   left <- setdiff(all.vars(s[[b]]), names(Filter(\(d) identical(as.integer(d), 1L), ctx$dims)))
   bad <- Filter(\(v) is.null(ctx$dims[[v]]) || prod(ctx$dims[[v]]) > 1L, left)
@@ -735,7 +746,7 @@ dsl_dims_of <- function(v, dims) {
   d
 }
 
-# 在 ctx$env 下安全求值（strict = TRUE 時不滲漏外部環境，並給清楚的錯誤訊息）
+# Safe evaluation in ctx$env (with strict = TRUE nothing leaks in from the outer environment, with a clear error message)
 dsl_eval <- function(expr, ctx, label = deparse1(expr), env = ctx$env) {
   tryCatch(
     eval(expr, env),
@@ -751,7 +762,8 @@ dsl_eval <- function(expr, ctx, label = deparse1(expr), env = ctx$env) {
   )
 }
 
-# 解析 dim = ...：支援數值、具名數值 c(person = N, item = J)、與 coords 字串向量 c("person", "item")
+# Parse dim = ...: supports numbers, named numbers c(person = N, item = J), and a character vector of coords
+# c("person", "item")
 dsl_eval_dim <- function(dim_expr, ctx, name) {
   if (is.null(dim_expr)) return(list(dims = NULL, dim_names = NULL))
   val <- dsl_eval(dim_expr, ctx, paste0("dim of `", name, "`"))
@@ -805,7 +817,7 @@ dsl_eval_dim <- function(dim_expr, ctx, name) {
   list(dims = dims, dim_names = dim_names)
 }
 
-# 幾個列數要一致：1 或同一個 n
+# Several numbers of rows must agree: 1 or the same n
 dsl_common <- function(r, e) {
   n <- max(c(1L, r))
   if (any(r != 1L & r != n)) {
@@ -814,7 +826,8 @@ dsl_common <- function(r, e) {
   n
 }
 
-# 每列一個數的式子有幾列（1 = 不隨列變）。多維陣列要用索引取出一個數：lambda[item, 2] 或 cut[item, 1, group]
+# How many rows an expression with one number per row has (1 = does not vary by row). A multi-dimensional array needs
+# indices that pick out one number: lambda[item, 2] or cut[item, 1, group]
 dsl_rows <- function(e, dims, in_red = FALSE) {
   if (is.numeric(e) || is.logical(e)) {
     if (length(e) != 1L) stop("jaba_model: write vectors of numbers in `data`, not in the code", call. = FALSE)
@@ -863,8 +876,8 @@ dsl_rows <- function(e, dims, in_red = FALSE) {
   dsl_common(vapply(as.list(e)[-1], dsl_rows, integer(1), dims = dims, in_red = red), e)
 }
 
-# n 列的敘述：長度 n 的名稱加上 [i]，索引式裡也一樣（a[item] → a[item[i]]）。
-# 彙總函數裡（in_red）的名稱是整個向量：w → w[1:K]
+# Statement with n rows: names of length n get [i], also inside index expressions (a[item] -> a[item[i]]).
+# A name inside a reducer (in_red) is the whole vector: w -> w[1:K]
 dsl_index <- function(e, dims, n, i, in_red = FALSE) {
   if (in_red && is.name(e)) {
     k <- dims[[as.character(e)]]
@@ -901,9 +914,11 @@ dsl_index <- function(e, dims, n, i, in_red = FALSE) {
   e
 }
 
-# 記下變數某一軸的標籤：索引它的因子的水準，或 coords 的座標。同一軸被兩組不同的標籤索引時作廢（NA），
-# 之後照整數命名。因子的整數碼照水準的順序（預設是字母順序），不一定是資料裡出現的順序，
-# 所以 a[1] 是哪一題要看水準，後端用這份標籤把元素叫成 a[水準]
+# Note the labels of one axis of a variable: the levels of the factor that indexes it, or the coordinates of coords.
+# They become void (NA) when the same axis is indexed by two different sets of labels, and names are then integers.
+# The integer codes of a factor follow the order of its levels (alphabetical by default), not necessarily the order of
+# appearance in the data, so the levels tell which item a[1] is; the back end uses these labels to call the elements
+# a[level]
 dsl_note_labels <- function(ctx, v, ax, lv) {
   cur <- ctx$axis_labels[[v]] %||% list()
   key <- as.character(ax)
@@ -913,7 +928,8 @@ dsl_note_labels <- function(ctx, v, ax, lv) {
   invisible(NULL)
 }
 
-# 每個變數每一軸的標籤（沒有就是 NULL）。長度要等於那一軸的大小，而且不重複，否則不用
+# The labels of each axis of each variable (NULL if there are none). They are used only if their length equals the size
+# of that axis and there are no duplicates
 dsl_axis_labels <- function(ctx) {
   out <- list()
   vars <- unique(c(names(ctx$axis_labels), names(ctx$dim_names)))
@@ -934,7 +950,8 @@ dsl_axis_labels <- function(ctx) {
   out
 }
 
-# 將索引處的 factor / character 資料向量對齊 coords 座標軸（避免 alphabetical factor 置換與非數值索引退化）
+# Align the factor / character data vector at an index with the axis of coords (avoids permutation by an alphabetical
+# factor and degeneration of non-numeric indices)
 dsl_map_coord_idx <- function(e, ctx) {
   if (!is.call(e)) return(e)
   if (identical(e[[1]], as.name("[")) && is.name(e[[2]])) {
@@ -971,7 +988,8 @@ dsl_map_coord_idx <- function(e, ctx) {
               stop(sprintf("jaba_model: character index `%s` into `%s` requires `coords = list(...)` and a named coordinate dimension on `%s`",
                 nm, v, v), call. = FALSE)
             } else {
-              # factor 但目標軸無具名 coords：轉為整數代碼存入 overrides，讓 ir_ref 辨識為靜態數值索引而非全向量讀取
+              # A factor, but the target axis has no named coords: store it as integer codes in overrides, so that ir_ref recognizes
+              # it as a static numeric index and not as a read of the full vector
               if (is.null(ctx$mapped_coord_of[[nm]])) {
                 ctx$overrides[[nm]] <- as.integer(raw_col)
                 ctx$env[[nm]] <- as.integer(raw_col)
@@ -990,7 +1008,7 @@ dsl_map_coord_idx <- function(e, ctx) {
   e
 }
 
-# X %*% beta（X 是 n × p 的矩陣名稱、beta 是長度 p 的向量）→ 每列 inprod(X[X_row, ], beta)
+# X %*% beta (X is the name of an n × p matrix, beta a vector of length p) -> inprod(X[X_row, ], beta) per row
 dsl_matmul <- function(e, ctx) {
   e <- dsl_map_coord_idx(e, ctx)
   if (!is.call(e)) return(e)
@@ -1007,7 +1025,7 @@ dsl_matmul <- function(e, ctx) {
   call("inprod", as.call(list(as.name("["), a, as.name(rn), quote(expr = ))), e[[3]])
 }
 
-# 敘述依相依關係排序（宣告式，順序不影響意思）；有循環就報錯
+# Sort the statements by their dependencies (declarative: the order does not change the meaning); a cycle is an error
 dsl_order <- function(stmts) {
   nms <- vapply(stmts, `[[`, character(1), "name")
   deps <- lapply(stmts, \(s) {
@@ -1032,7 +1050,7 @@ dsl_order <- function(stmts) {
   stmts[ord]
 }
 
-# 只用到資料的式子（rep(1, K)、diag(2)）：先算出來，存成常數
+# Expressions that use data only (rep(1, K), diag(2)): computed first and stored as a constant
 dsl_constant <- function(e, ctx, label) {
   if (!all(all.vars(e) %in% ctx$data_names)) return(NULL)
   value <- dsl_eval(e, ctx, label, env = dsl_fold_env(ctx))
@@ -1042,10 +1060,12 @@ dsl_constant <- function(e, ctx, label) {
   as.name(nm)
 }
 
-# 向量引數 → list(expr, K)：支援 1D 名稱、2D 切片 v[rows, ] / v[, col]、3D 切片 v[item, , group]、或資料常數式
+# Vector argument -> list(expr, K): supports a 1D name, a 2D slice v[rows, ] / v[, col], a 3D slice v[item, , group],
+# or an expression of data constants
 dsl_vec_arg <- function(e, ctx, n, i, label, target_axis = NULL) {
   if (is.call(e) && !identical(e[[1]], as.name("["))) {
-    # 資料的長度不只一種（每列一個值的 x 乘上每類一個值的 v）：不能整個算一次，R 會循環補齊
+    # The data have more than one length (x with one value per row times v with one value per category): cannot be computed
+    # once as a whole, because R would recycle
     cn <- if (dsl_has_empty(e) || dsl_mixed_lengths(e, ctx)) NULL else dsl_constant(e, ctx, label)
     if (is.null(cn)) return(dsl_vec_expr(e, ctx, n, i, label, target_axis))
     e <- cn
@@ -1098,7 +1118,7 @@ dsl_vec_arg <- function(e, ctx, n, i, label, target_axis = NULL) {
     label), call. = FALSE)
 }
 
-# 逐元素的部分有沒有兩種以上的長度（1 不算）
+# Do the elementwise parts have two or more lengths (1 does not count)?
 dsl_mixed_lengths <- function(e, ctx) {
   lens <- integer()
   walk <- function(x) {
@@ -1114,13 +1134,15 @@ dsl_mixed_lengths <- function(e, ctx) {
   length(unique(lens)) > 1L
 }
 
-# 引數在哪個值上一定有限、導數也有限（沒選到的那一邊改在這裡算）
+# The value at which the argument surely gives a finite result and a finite derivative (the branch not chosen is
+# computed there)
 dsl_safe_at <- c(log = 1, log10 = 1, log2 = 1, log1p = 0, sqrt = 1, exp = 0, expm1 = 0, cosh = 0, sinh = 0, tan = 0,
   logit = .5, qlogis = .5, probit = .5, qnorm = .5, cloglog = .5, acos = 0, asin = 0, atanh = 0, acosh = 2,
   gamma = 1, lgamma = 1, digamma = 1, trigamma = 1, factorial = 1, lfactorial = 1)
 
-# ifelse(test, yes, no) 改寫成 test * yes + (1 - test) * no 時，沒選到的那一邊如果是 Inf 或 NaN，0 * Inf 會讓整列變成 NaN，
-# 導數也是。所以那一邊裡分母、log() 這類函數的引數 x 換成 on * x + off * 安全的值：選到時是 x，沒選到時結果有限
+# When ifelse(test, yes, no) is rewritten as test * yes + (1 - test) * no and the branch not chosen is Inf or NaN,
+# 0 * Inf makes the whole row NaN, and the derivative too. So in that branch the denominators and the arguments x of
+# functions like log() are replaced by on * x + off * safe value: x when chosen, a finite result when not chosen
 dsl_guard_branch <- function(e, on, off) {
   p <- \(z) call("(", z)
   number <- function(x) {
@@ -1143,9 +1165,10 @@ dsl_guard_branch <- function(e, on, off) {
   walk(e)
 }
 
-# 翻好的式子（一列一個向量）裡，R 只給一個數的寫法：
-# - ifelse(一個數, 向量, 向量) 只回傳第一個元素：改寫成 test * yes + (1 - test) * no，逐元素算
-# - 兩個引數的 max()、min() 是全部元素的最大值：停下來
+# In the translated expression (one vector per row), notations for which R gives only one number:
+# - ifelse(one number, vector, vector) returns only the first element: rewritten as test * yes + (1 - test) * no,
+#   computed elementwise
+# - max() and min() with two arguments are the maximum over all elements: stop
 dsl_vec_elementwise <- function(e, label) {
   is_vec <- function(x) {
     if (!is.call(x) || dsl_is_reducer(x)) return(FALSE)
@@ -1164,7 +1187,7 @@ dsl_vec_elementwise <- function(e, label) {
       a <- as.list(match.call(ifelse, x))[-1]
       if (length(a) == 3L && !is_vec(a$test)) {
         p <- \(z) call("(", z)
-        # test 是數（0 是假，其他是真），不是比較式：先變成 0 或 1
+        # test is a number (0 is false, anything else is true), not a comparison: turn it into 0 or 1 first
         while (is.call(a$test) && identical(a$test[[1]], as.name("("))) a$test <- a$test[[2]]
         is_logic <- is.call(a$test) && as.character(a$test[[1]])[1] %in% c("==", "!=", "<", ">", "<=", ">=", "&", "|", "!")
         if (!is_logic) a$test <- call("!=", p(a$test), 0)
@@ -1179,9 +1202,10 @@ dsl_vec_elementwise <- function(e, label) {
   walk(e)
 }
 
-# 向量的式子（a[item, ] * theta[person] + c[item, ] 或 exp(log_s)）
+# Vector expressions (a[item, ] * theta[person] + c[item, ] or exp(log_s))
 dsl_vec_expr <- function(e, ctx, n, i, label, target_axis = NULL) {
-  # 預先掃描切片空軸名稱與 1D 變數座標／來源，於 N == K 時精確區分類別軸 [1:K] 與觀測軸 [i]
+  # Scan in advance the names of the empty axes of slices and the coordinates / sources of 1D variables, to separate
+  # exactly the category axis [1:K] from the observation axis [i] when N == K
   slice_axes <- character()
   sym_1d <- character()
   scan_e <- function(x) {
@@ -1228,10 +1252,13 @@ dsl_vec_expr <- function(e, ctx, n, i, label, target_axis = NULL) {
       if (vn %in% ctx$data_names) return(FALSE)
     }
     if (!allow_n_as_k) return(FALSE)
-    # allow_n_as_k 回退（N == K 且無切片）：若同時含模型參數與觀測資料欄位（如 alpha + beta * x），
-    # 僅將模型參數視為 [1:K] 類別向量，資料共變項 x 維持逐觀測 x[i]
-    # 資料欄位在這個回退裡一律維持逐觀測：沒有類別軸的線索時，長度 N 的資料是共變項，不是 K 個類別的值
-    # （0.2.0 曾把 categorical(logit = g0 + z) 的 z 當成 z[1:K]，每個人拿到整個 z 當 logit，靜默算錯；2026-12-21）
+    # allow_n_as_k fallback (N == K and no slice): if the expression has both model parameters and observed data columns
+    # (such as alpha + beta * x), only the model parameters are taken as category vectors [1:K], and the data covariate x
+    # stays one value per observation, x[i]
+    # Data columns always stay per observation in this fallback: without a hint of a category axis, data of length N are a
+    # covariate, not the values of K categories
+    # (0.2.0 once took the z of categorical(logit = g0 + z) as z[1:K]: every person got the whole z as logit, a silent
+    # wrong result; 2026-12-21)
     !(vn %in% ctx$data_names)
   }
 
@@ -1267,7 +1294,8 @@ dsl_vec_expr <- function(e, ctx, n, i, label, target_axis = NULL) {
     list(expr = walk(e), K = K)
   }
   res <- run_walk(allow_n_as_k = FALSE)
-  # 長度同時等於列數與類別數的名稱：沒有軸名也沒有索引時分不出是哪一個，停下來
+  # Names whose length equals both the number of rows and the number of categories: without an axis name or an index it
+  # is not clear which one it is, so stop
   if (n > 1L && length(sym_n) > 0L && (length(res$K) == 0L || n %in% res$K)) {
     clear <- vapply(sym_n, \(vn) {
       ax <- ctx$dim_names[[vn]][1L]
@@ -1301,7 +1329,7 @@ dsl_vec_expr <- function(e, ctx, n, i, label, target_axis = NULL) {
   list(expr = dsl_vec_elementwise(res$expr, label), K = K[1])
 }
 
-# 矩陣引數 → list(expr, K)：K × K 的名稱、3D 切片 M[, , g]、或只用到資料的式子
+# Matrix argument -> list(expr, K): the name of a K × K matrix, a 3D slice M[, , g], or an expression of data only
 dsl_mat_arg <- function(e, ctx, label, n = 1L, i = NULL) {
   if (is.call(e) && identical(e[[1]], as.name("[")) && is.name(e[[2]])) {
     v <- as.character(e[[2]])
@@ -1339,7 +1367,8 @@ dsl_mat_arg <- function(e, ctx, label, n = 1L, i = NULL) {
   list(expr = call("[", e, rng, rng), K = as.integer(d[1]))
 }
 
-# 一個分配的引數翻好：純量引數依 n 列加 [i]；向量、矩陣引數見上。回傳 list(args, K)
+# Translate the arguments of a distribution: scalar arguments get [i] over n rows; vector and matrix arguments as
+# above. Returns list(args, K)
 dsl_dist_args <- function(s, ctx, n, i, target_axis = NULL) {
   spec <- dsl_dist_table()[[s$dist]]
   out <- list()
@@ -1376,7 +1405,8 @@ dsl_loop <- function(stmt, var, n, from = 1L) {
   call("for", var, call(":", as.integer(from), as.integer(n)), stmt)
 }
 
-# 遞迴將表達式內所有範圍切片（如 s[1:K]、exp(log_s[1:K])、2 * s[g[i], 1:K]、R[1:K, 1:K]）的 1:K 換成純量索引 reps
+# Recursively replace the 1:K of every range slice in the expression (such as s[1:K], exp(log_s[1:K]),
+# 2 * s[g[i], 1:K], R[1:K, 1:K]) by the scalar indices reps
 dsl_replace_range_slots <- function(expr, reps) {
   if (!is.call(expr) || dsl_is_reducer(expr)) return(expr)
   if (identical(expr[[1]], as.name("["))) {
@@ -1399,7 +1429,8 @@ dsl_replace_range_slots <- function(expr, reps) {
   out
 }
 
-# 2D / 3D 具名或無名軸向廣播對齊（支援 dim = c(person = N, item = J) 即使 N == J，並攔截軸名不符）
+# Broadcasting along named or unnamed axes for 2D / 3D (supports dim = c(person = N, item = J) even if N == J, and
+# stops on axis names that do not match)
 dsl_broadcast_arg <- function(e, target_name, target_dims, target_dnames, idx_vars, ctx, tmp_env) {
   bc <- function(x) {
     if (is.name(x) && !is.null(ctx$dims[[as.character(x)]])) {
@@ -1409,7 +1440,8 @@ dsl_broadcast_arg <- function(e, target_name, target_dims, target_dnames, idx_va
       if (length(d) == 1L && d == 1L) return(x)
 
       matched_axes <- NULL
-      # 具名軸向優先：雙邊都有具名軸時嚴格按軸名比對（即使維度長度相同也能消除歧義，軸名不符立即報錯）
+      # Named axes come first: when both sides have named axes, match strictly by axis name (this resolves the ambiguity even
+      # if the dimensions have the same length; axis names that do not match are an error at once)
       if (!is.null(target_dnames) && !is.null(dn)) {
         if (anyDuplicated(dn) || anyDuplicated(target_dnames)) {
           stop(sprintf("jaba_model: duplicate axis names are not allowed in named broadcasting (`%s` -> `%s`)",
@@ -1455,7 +1487,7 @@ dsl_broadcast_arg <- function(e, target_name, target_dims, target_dnames, idx_va
       ctx$dims[[nm]] <- 1L
       return(as.name(nm))
     }
-    # 彙總函數裡的名稱是整個向量，不對到某一軸
+    # A name inside a reducer is the whole vector and is not matched to one axis
     if (!is.call(x) || identical(x[[1]], as.name("[")) || dsl_is_reducer(x)) return(x)
     for (m in seq_along(x)[-1]) {
       if (!dsl_is_empty(x[[m]])) x[[m]] <- bc(x[[m]])
@@ -1465,7 +1497,7 @@ dsl_broadcast_arg <- function(e, target_name, target_dims, target_dnames, idx_va
   bc(e)
 }
 
-# 一階離散馬可夫鏈（LTA / HMM）：markov(init = pi0, trans = P, dim = T 或 c(N, T))
+# First-order discrete Markov chain (LTA / HMM): markov(init = pi0, trans = P, dim = T or c(N, T))
 dsl_markov <- function(s, ctx, dim, iv) {
   if (s$kind == "obs") {
     stop(sprintf("jaba_model: markov() is for latent discrete state chains; `%s` is in `data`", s$name), call. = FALSE)
@@ -1484,7 +1516,7 @@ dsl_markov <- function(s, ctx, dim, iv) {
     stop(sprintf("jaba_model: markov() for `%s` needs at least 2 time points (got %d)", s$name, n_time), call. = FALSE)
   }
 
-  # init：長度 K 向量（共用）或 N × K 矩陣（每單位初始分配）
+  # init: a vector of length K (shared) or an N × K matrix (an initial distribution per unit)
   init_e <- s$args$init
   if (is.call(init_e) && !identical(init_e[[1]], as.name("["))) {
     cn <- dsl_constant(init_e, ctx, paste0(s$name, "_init"))
@@ -1506,7 +1538,7 @@ dsl_markov <- function(s, ctx, dim, iv) {
   }
   if (K < 2L) stop(sprintf("jaba_model: markov() for `%s` needs at least 2 states (got %d)", s$name, K), call. = FALSE)
 
-  # trans：K × K（時間齊次）、(T - 1) × K × K（如 dirichlet(alpha, dim = c(T - 1, K))）或 K × K × (T - 1)
+  # trans: K × K (time-homogeneous), (T - 1) × K × K (such as dirichlet(alpha, dim = c(T - 1, K))) or K × K × (T - 1)
   trans_e <- s$args$trans
   if (is.call(trans_e) && !identical(trans_e[[1]], as.name("["))) {
     cn <- dsl_constant(trans_e, ctx, paste0(s$name, "_trans"))
@@ -1527,7 +1559,8 @@ dsl_markov <- function(s, ctx, dim, iv) {
       (n_time - 1L != K)) {
     trans_mode <- "time_last"
   } else if (length(trans_d) == 3L && all(trans_d == K) && (n_time - 1L == K)) {
-    # 立方體 [K, K, K] 消歧：依 ctx$simplex_vars、軸名（dim_names / dimnames）、或靜態列和為 1 的軸判定
+    # Disambiguate the cube [K, K, K]: by ctx$simplex_vars, by axis names (dim_names / dimnames), or by the axis along which
+    # the static row sums are 1
     dn_tr <- ctx$dim_names[[trans_nm]]
     if (is.null(dn_tr) && exists(trans_nm, envir = ctx$env, inherits = FALSE)) {
       dn_tr <- names(dimnames(get(trans_nm, envir = ctx$env, inherits = FALSE)))
@@ -1581,7 +1614,7 @@ dsl_markov <- function(s, ctx, dim, iv) {
     ctx$dims[[s$name]] <- n_time
     return(list(first, dsl_loop(step, t, n_time, from = 2L)))
   }
-  # 2D 面板馬可夫鏈：z[i, 1] 與 z[i, t]
+  # 2D panel Markov chain: z[i, 1] and z[i, t]
   first <- dsl_loop(call("~", call("[", x, i, 1L), call("dcat", prob = init_ref)), i, n_units)
   prev <- call("[", x, i, call("-", t, 1L))
   step <- dsl_loop(dsl_loop(call("~", call("[", x, i, t), call("dcat", prob = mk_tr_prob(prev))), t, n_time, from = 2L), i, n_units)
@@ -1589,7 +1622,7 @@ dsl_markov <- function(s, ctx, dim, iv) {
   list(first, step)
 }
 
-# 一個分配敘述（未知數或觀測）→ IR 敘述的清單，並記下左邊的形狀
+# One distribution statement (unknown or observed) -> list of IR statements; also notes the shape of the left-hand side
 dsl_dist_stmt <- function(s, ctx, iv) {
   spec <- dsl_dist_table()[[s$dist]]
   out_type <- spec$out %||% "scalar"
@@ -1666,9 +1699,9 @@ dsl_dist_stmt <- function(s, ctx, iv) {
     return(list(if (n == 1L && s$kind == "unknown") stmt else dsl_loop(stmt, i, n)))
   }
   if (out_type == "vector") {
-    # multi_normal(mu, sd = s, corr = R)：自動組裝共變異矩陣
+    # multi_normal(mu, sd = s, corr = R): builds the covariance matrix
     extra_stmts <- list()
-    # 支援 2D 批次向量先驗（如 P ~ dirichlet(alpha, dim = c(T - 1, K)) -> 3D (T-1, K, K)）
+    # Supports batched 2D vector priors (such as P ~ dirichlet(alpha, dim = c(T - 1, K)) -> 3D (T-1, K, K))
     if (s$kind == "unknown" && length(dim) == 2L) {
       if (identical(s$dist, "dirichlet")) ctx$simplex_vars <- c(ctx$simplex_vars, s$name)
       da <- dsl_dist_args(s, ctx, 1L, i)
@@ -1712,7 +1745,7 @@ dsl_dist_stmt <- function(s, ctx, iv) {
     ctx$dims[[s$name]] <- c(da$K, da$K)
     return(list(call("~", call("[", x, rng, rng), spec$ir(da$args))))
   }
-  # series：第一期，接著 for (t in 2:T) 依前一期
+  # series: the first time point, then for (t in 2:T) given the previous one
   if (s$kind == "obs" || length(dim) != 1L) {
     stop(sprintf("jaba_model: %s() needs dim = the length of the series", s$dist), call. = FALSE)
   }
@@ -1725,18 +1758,19 @@ dsl_dist_stmt <- function(s, ctx, iv) {
   Filter(Negate(is.null), list(first, dsl_loop(step, t, dim, from = 2L)))
 }
 
-# ---- 序位反應的切點是不是遞增 ----------------------------------------------------------------
-# info：n（列數）、sliced（式子裡有沒有切片）、ctx、data、axis（ordered() 變數的軸）、unknown（未知變數的敘述）、determ（確定性變數的式子）
+# ---- Are the cutpoints of an ordinal response increasing? ------------------------------------
+# info: n (number of rows), sliced (does the expression have a slice), ctx, data, axis (the axis of ordered()
+# variables), unknown (the statements of unknown variables), determ (the expressions of deterministic variables)
 
-# 式子裡所有的呼叫，外面的在前
+# All calls in an expression, the outer ones first
 dsl_calls <- function(e) {
   if (!is.call(e)) return(list())
   c(list(e), unlist(lapply(as.list(e)[-1L], \(x) if (!dsl_is_empty(x)) dsl_calls(x)), recursive = FALSE))
 }
 
-# 寫在 cutpoints 裡的式子有沒有一整個向量（切片、範圍、沒有索引的向量）
+# Does the expression written in cutpoints hold a whole vector (a slice, a range, a vector without an index)?
 dsl_cut_is_vec <- function(e, info) {
-  # 有切片時，長度等於列數的名字是每列一個數
+  # If there is a slice, a name whose length equals the number of rows is one number per row
   if (is.name(e)) {
     n <- prod(info$ctx$dims[[as.character(e)]] %||% 1L)
     return(n > 1L && !(info$sliced && n == info$n))
@@ -1747,7 +1781,7 @@ dsl_cut_is_vec <- function(e, info) {
   any(vapply(as.list(e)[-1], \(x) !dsl_is_empty(x) && dsl_cut_is_vec(x, info), logical(1)))
 }
 
-# 式子的正負號：1 一定是正的、-1 一定是負的、0 看不出來
+# The sign of an expression: 1 surely positive, -1 surely negative, 0 cannot tell
 dsl_cut_sign <- function(e, info) {
   if (is.numeric(e)) return(if (length(e) == 1L && !is.na(e)) sign(e) else 0)
   v <- if (is.name(e)) as.character(e) else if (is.call(e) && identical(e[[1]], as.name("["))) as.character(e[[2]])
@@ -1761,7 +1795,7 @@ dsl_cut_sign <- function(e, info) {
     s <- info$unknown[[v]]
     if (is.null(s)) return(0)
     num <- \(x) if (is.null(x)) NA else tryCatch(range(as.numeric(eval(x, info$ctx$env))), error = \(err) NA)
-    # 分配本身的範圍（half_t() 的下限是 0），加上 lower、upper 和 uniform() 的兩端
+    # The range of the distribution itself (the lower end of half_t() is 0), with lower, upper and the two ends of uniform()
     lo <- c(dist_range(s$dist)[1L], num(s$lower), if (identical(s$dist, "uniform")) num(s$args$lower))
     hi <- c(dist_range(s$dist)[2L], num(s$upper), if (identical(s$dist, "uniform")) num(s$args$upper))
     return(if (isTRUE(any(lo >= 0, na.rm = TRUE))) 1 else if (isTRUE(any(hi <= 0, na.rm = TRUE))) -1 else 0)
@@ -1788,7 +1822,8 @@ dsl_cut_sign <- function(e, info) {
   0
 }
 
-# 切點式子的方向："const"（每列一個數）、"inc"（嚴格遞增）、"dec"，或 list(why, e) 說明看不出來的原因
+# The direction of a cutpoint expression: "const" (one number per row), "inc" (strictly increasing), "dec", or
+# list(why, e) with the reason why it cannot be seen
 dsl_cut_dir <- function(e, info) {
   if (!dsl_cut_is_vec(e, info)) return("const")
   bad <- \(why, e, ...) list(why = why, e = e, ...)
@@ -1799,7 +1834,7 @@ dsl_cut_dir <- function(e, info) {
     idx <- if (is.name(e)) list(quote(expr = )) else as.list(e)[-(1:2)]
     along <- which(vapply(idx, \(x) dsl_is_empty(x) || dsl_is_range(x), logical(1)))
     if (length(along) != 1L) return(bad("shape", e))
-    # 範圍 1:3 遞增、3:1 遞減
+    # The range 1:3 increases, 3:1 decreases
     way <- 1
     if (!dsl_is_empty(idx[[along]])) {
       r <- tryCatch(eval(idx[[along]], info$ctx$env), error = \(err) NULL)
@@ -1856,8 +1891,8 @@ dsl_cut_dir <- function(e, info) {
   bad("other", e)
 }
 
-# 一項一項加起來的切點（c1 + gap[1] * c(0, 1, 1) + gap[2] * c(0, 0, 1)）：每一步有沒有變大。
-# 每一項都不能變小，看不出來時是 NULL
+# Cutpoints added up term by term (c1 + gap[1] * c(0, 1, 1) + gap[2] * c(0, 0, 1)): does each step become larger?
+# No term may become smaller; NULL when this cannot be seen
 dsl_cut_steps <- function(e, info) {
   if (!dsl_cut_is_vec(e, info)) return(FALSE)
   go <- \(x) dsl_cut_steps(x, info)
@@ -1879,14 +1914,15 @@ dsl_cut_steps <- function(e, info) {
   if (identical(dsl_cut_dir(e, info), "inc")) TRUE
 }
 
-# 切點看不出來是遞增的就停，說明是哪一部分、要改成什麼
+# Stop when the cutpoints cannot be seen to increase, and say which part it is and what to change it to
 dsl_check_cuts <- function(cp, dist, info) {
-  # 沒有切片、但另有一個長度不是列數的向量（單獨一組切點）時，長度等於列數的名字也是每列一個數
+  # When there is no slice, but another vector whose length is not the number of rows (a single set of cutpoints), a name
+  # whose length equals the number of rows is also one number per row
   len <- vapply(all.vars(cp), \(v) prod(info$ctx$dims[[v]] %||% 1L), 1)
   info$sliced <- info$sliced || any(len > 1L & len != info$n)
   d <- dsl_cut_dir(cp, info)
   if (is.list(d) && isTRUE(all(dsl_cut_steps(cp, info) %||% FALSE))) return(invisible())
-  # 一個切點（兩個類別）不必遞增；長度不對的在翻譯時檢查
+  # A single cutpoint (two categories) need not increase; a wrong length is checked during translation
   if (identical(d, "inc") || identical(d, "const")) return(invisible())
   txt <- deparse1(cp)
   hint <- ". To skip this check, use strict = FALSE in dsl_translate(), or options(jaba.graph.strict = FALSE)"
@@ -1915,7 +1951,7 @@ dsl_check_cuts <- function(cp, dist, info) {
   stop("jaba_model (strict): ", msg, hint, call. = FALSE)
 }
 
-# 解析有序軸（數字或具名維度字串；3D 必顯式指定 axis =）
+# Resolve the ordered axis (a number or the character name of a dimension; 3D must give axis = explicitly)
 dsl_resolve_ordered_axis <- function(ord_spec, dims, dnames, name, ctx) {
   nd <- length(dims)
   raw <- ord_spec$axis
@@ -1951,8 +1987,9 @@ dsl_resolve_ordered_axis <- function(ord_spec, dims, dnames, name, ctx) {
   ax
 }
 
-# tie() 降階：產生單一自由參數 <name>_free[1:M]（每個拘束群只計一次先驗）+ 決定性映射 <name>[...] <- ...
-# 可與 fix() 與 ordered() 任意組合，支援 1D / 2D / 3D 純量分配參數
+# Lowering of tie(): creates a single free parameter <name>_free[1:M] (the prior counts once per constraint group) +
+# the deterministic map <name>[...] <- ...
+# Can be combined freely with fix() and ordered(); supports 1D / 2D / 3D parameters with a scalar distribution
 dsl_tie_stmt <- function(s, ctx, iv) {
   spec <- dsl_dist_table()[[s$dist]]
   if (!is.null(spec$out)) {
@@ -1984,7 +2021,7 @@ dsl_tie_stmt <- function(s, ctx, iv) {
   }
   is_fixed <- !is.na(fix_vec)
 
-  # 檢查：同一非 NA 標籤不可同時套在固定槽位與自由槽位
+  # Check: the same non-NA label cannot be on both a fixed slot and a free slot
   if (has_fix && any(is_fixed) && any(!is_fixed)) {
     fix_lbls <- unique(as.character(tie_vec[is_fixed & !is.na(tie_vec)]))
     free_lbls <- unique(as.character(tie_vec[!is_fixed & !is.na(tie_vec)]))
@@ -1995,7 +2032,7 @@ dsl_tie_stmt <- function(s, ctx, iv) {
     }
   }
 
-  # 依首次出現順序配置唯一自由參數索引 1..M
+  # Assign the unique free parameter indices 1..M in the order of first appearance
   free_idx <- rep(NA_integer_, n_el)
   keys <- character(0)
   for (pos in seq_len(n_el)) {
@@ -2010,7 +2047,7 @@ dsl_tie_stmt <- function(s, ctx, iv) {
     free_idx[pos] <- m
   }
   M <- length(keys)
-  # 先驗參數與截斷界須為純量（同一自由參數共用單一先驗）
+  # Prior parameters and truncation bounds must be scalars (one free parameter shares a single prior)
   for (anm in names(s$args)) {
     r <- dsl_rows(s$args[[anm]], ctx$dims)
     if (r != 1L) {
@@ -2038,7 +2075,7 @@ dsl_tie_stmt <- function(s, ctx, iv) {
   }
   dsl_check_fix(s$name, fix_vec, dims, call("~", free_sym, prior_rhs), s$dist, ctx)
   if (M > 0L) ctx$dims[[free_name]] <- M
-  # as_data = TRUE：固定值當成同一個先驗的觀測值。同一個標籤是一個值，只算一次
+  # as_data = TRUE: fixed values are taken as observed values of the same prior. One label is one value and counts once
   data_name <- NULL
   if (any(is_fixed) && s$as_data) {
     once <- dsl_held_once(s$name, fix_vec, tie_vec)
@@ -2047,7 +2084,7 @@ dsl_tie_stmt <- function(s, ctx, iv) {
     prior_code <- c(prior_code, list(copy$code))
   }
 
-  # 驗證 ordered() + tie() 的嚴格遞增區塊對應到 free_name
+  # Validate that the strictly increasing blocks of ordered() + tie() map to free_name
   ord_entry <- NULL
   ord_ax <- NULL
   if (!is.null(s$ordered)) {
@@ -2085,7 +2122,8 @@ dsl_tie_stmt <- function(s, ctx, iv) {
     if (M > 0L) ord_entry <- list(free_var = free_name, axis = ord_ax, blocks = mapped_blks, source = s$name)
   }
 
-  # 決定性重建 <name>：無固定值時單一維度迴圈；有固定值時拆成固定與自由兩筆靜態索引宣告（O(1) decls）
+  # Deterministic rebuild of <name>: without fixed values, a single loop per dimension; with fixed values, split into two
+  # declarations with static indices, fixed and free (O(1) decls)
   x <- as.name(s$name)
   det_stmts <- list()
   if (!any(is_fixed)) {
@@ -2140,8 +2178,9 @@ dsl_new_name <- function(ctx, v) {
   v
 }
 
-# multi_normal(sd =, corr =)：先寫共變異數矩陣 <name>_cov[r, c] <- sd[r] * sd[c] * corr[r, c]；sd 或 corr 隨列 i 變時每列一個。
-# 回傳 list(args = 換成 cov 的引數, code = 這些敘述)
+# multi_normal(sd =, corr =): first write the covariance matrix <name>_cov[r, c] <- sd[r] * sd[c] * corr[r, c]; one
+# for each row when sd or corr varies with row i. Returns list(args = the arguments with cov in their place, code =
+# these statements)
 dsl_cov_stmts <- function(s, da, n, i, ctx) {
   K <- da$K
   sig_name <- dsl_new_name(ctx, paste0(s$name, "_cov"))
@@ -2163,7 +2202,8 @@ dsl_cov_stmts <- function(s, da, n, i, ctx) {
   list(args = da$args, code = if (row_varies) lapply(code, \(cs) dsl_loop(cs, i, n)) else code)
 }
 
-# lkj_corr(eta, dim = K)：用典型偏相關（CPC）建構下三角 Cholesky L 與 R = L L'
+# lkj_corr(eta, dim = K): builds the lower triangular Cholesky factor L from canonical partial correlations (CPC), and
+# R = L L'
 dsl_lkj <- function(s, ctx, dim) {
   if (s$kind == "obs") stop(sprintf("jaba_model: lkj_corr() is for a parameter; `%s` is in `data`", s$name), call. = FALSE)
   if (length(dim) != 1L || dim < 2L) stop(sprintf("jaba_model: lkj_corr() needs dim = K (K >= 2) for `%s`", s$name), call. = FALSE)
@@ -2208,7 +2248,7 @@ dsl_lkj <- function(s, ctx, dim) {
   out
 }
 
-# censor()：在界限上或超出界限的值換成 NA，另加 y_cens[i] ~ dinterval(y[i], y_limits[i, 1:2])
+# censor(): values on or beyond a limit become NA, and y_cens[i] ~ dinterval(y[i], y_limits[i, 1:2]) is added
 dsl_censor <- function(s, ctx, iv, y) {
   if (!is.null(dsl_dist_table()[[s$dist]]$out) || !is.null(dim(y))) {
     stop(sprintf("jaba_model: censor() is for univariate distributions and vector data (`%s`)", s$name), call. = FALSE)
@@ -2238,7 +2278,7 @@ dsl_censor <- function(s, ctx, iv, y) {
   list(code = list(dsl_loop(stmt, i, n)), data = stats::setNames(list(y_new, code), c(s$name, c_name)))
 }
 
-# 檢查並正規化 coords 引數
+# Check and normalize the coords argument
 dsl_validate_coords <- function(coords) {
   if (is.null(coords)) return(NULL)
   if (!is.list(coords) || length(coords) == 0L) {
@@ -2268,14 +2308,15 @@ dsl_validate_coords <- function(coords) {
   coords
 }
 
-# 一個敘述讀到的名稱
+# The names that a statement reads
 dsl_stmt_vars <- function(s) {
   c(all.vars(s$value), unlist(lapply(s$args, all.vars)),
     if (!is.null(s$mixture)) c(all.vars(s$mixture$weight), unlist(lapply(s$mixture$comps, all.vars))))
 }
 
-# mixture() 和 loglik() 的遺漏值：整列都缺的列不算（obs 是 NA）。別的敘述沒讀到的變數，NA 換成 0（fill），
-# 免得後面以為還有沒建模的遺漏值
+# Missing values of mixture() and loglik(): rows that are missing as a whole do not count (obs is NA). For variables
+# that no other statement reads, NA becomes 0 (fill), so that later steps do not think that there are still missing
+# values without a model
 dsl_ll_rows <- function(s, n, data, stmts, what) {
   out <- list(obs = numeric(n), fill = list())
   if (length(s$lhs_vars) == 0L) return(out)
@@ -2338,7 +2379,8 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
   dup <- unique(defined[duplicated(defined)])
   if (length(dup) > 0L) stop("jaba_model: defined more than once: ", paste(dup, collapse = ", "), call. = FALSE)
 
-  # 合併 model$inference 與呼叫端 inference 覆寫，並檢查變數名存在於隨機宣告中
+  # Merge model$inference with the override inference of the caller, and check that the variable names exist among the
+  # stochastic declarations
   eff_inf <- model$inference %||% list()
   if (!is.null(inference)) {
     if (!is.list(inference)) stop("jaba_model: `inference` must be a named list", call. = FALSE)
@@ -2375,7 +2417,7 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
   stmts <- dsl_order(stmts)
   defined <- vapply(stmts, `[[`, character(1), "name")
 
-  # 迴圈變數：不和任何名稱重複（支援 3D：i, j, k 與序列 t）
+  # Loop variables: must not repeat any name (supports 3D: i, j, k and the series t)
   taken <- c(all.names(body), names(data))
   free <- Filter(\(v) !v %in% taken, c("i", "j", "k", "t", "l", paste0("i", 1:100)))
   iv <- list(i = as.name(free[1]), j = as.name(free[2]), k = as.name(free[3]), t = as.name(free[4]))
@@ -2397,7 +2439,7 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
       ctx$dim_names[[dv]] <- attr(data[[dv]], "dim_names", exact = TRUE)
     }
   }
-  # 封閉詞法作用域（strict = TRUE 只讀 data 與 baseenv；strict = FALSE 維持舊式 model$env）
+  # Closed lexical scope (strict = TRUE reads only data and baseenv; strict = FALSE keeps the old model$env)
   ctx$env <- list2env(data, parent = if (isTRUE(strict)) baseenv() else model$env)
   ctx$fun_env <- model$env
   ctx$stoch_names <- defined
@@ -2424,7 +2466,7 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
   for (s in stmts) {
     if (s$kind == "stoch") {
       if (isTRUE(s$standalone_ll)) {
-        # 多結果或單結果 mixture() / loglik() 的 observed 檢查
+        # Check of observed for mixture() / loglik() with several outcomes or one
         if (length(s$lhs_vars) > 0L) {
           miss_lhs <- setdiff(s$lhs_vars, names(data))
           if (length(miss_lhs) > 0L) {
@@ -2474,7 +2516,7 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
     }
 
     s <- dsl_check_stmt(s, ctx)
-    # 連續的未知數，與由它算出來的量（取整數的檢查用）
+    # The continuous unknowns and the quantities computed from them (used by the check of rounding)
     if (s$kind == "determ") {
       roots <- unique(unlist(ctx$cont_roots[intersect(all.vars(s$value), names(ctx$cont_roots))]))
       if (length(roots) > 0L) ctx$cont_roots[[s$name]] <- roots
@@ -2482,7 +2524,8 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
       ctx$cont_roots[[s$name]] <- s$name
     }
 
-    # 任意 K 成分 mixture() 降階為 log_mix（2 成分純量權重）或 log_mix_k（K >= 2 向量權重）
+    # Lower a mixture() with any number K of components to log_mix (2 components, scalar weight) or log_mix_k
+    # (K >= 2, vector of weights)
     if (!is.null(s$mixture)) {
       comp_lps <- s$mixture$comps
       K_mix <- length(comp_lps)
@@ -2499,7 +2542,8 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
         }
       }
 
-      # 判斷權重是純量/逐列機率 p（僅 K == 2 且非單純形向量）或是長度 K 的單純形向量 w[1:K] / w[i, 1:K]
+      # Decide whether the weight is a scalar / per-row probability p (only if K == 2 and it is not a simplex vector) or a
+      # simplex vector of length K, w[1:K] / w[i, 1:K]
       use_scalar_2 <- FALSE
       if (K_mix == 2L && !is_const_vec_k && !dsl_has_empty(w_expr)) {
         w_is_vec_k <- dsl_has_slice(w_expr)
@@ -2585,14 +2629,15 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
         s$name, s$name), call. = FALSE)
     }
 
-    # strict 模式檢查：ordered_logistic / ordered_probit 的切點要看得出來是遞增的（dsl_check_cuts()）
+    # Check in strict mode: it must be visible that the cutpoints of ordered_logistic / ordered_probit increase
+    # (dsl_check_cuts())
     if (isTRUE(strict) && s$kind %in% c("obs", "unknown") && s$dist %in% c("ordered_logistic", "ordered_probit") &&
       length(intersect(all.vars(s$args$cutpoints), c(stoch_unknown_declared, names(determ_values)))) > 0L) {
       dsl_check_cuts(s$args$cutpoints, s$dist, list(n = length(data[[s$name]]), sliced = dsl_has_slice(s$args$cutpoints),
         ctx = ctx, data = data, axis = ordered_axis_map, unknown = unknown_stmts, determ = determ_values))
     }
 
-    # 記錄未知隨機變數與 ordered 宣告
+    # Record the unknown random variables and the ordered declarations
     if (s$kind == "unknown") {
       stoch_unknown_declared <- c(stoch_unknown_declared, s$name)
       unknown_stmts[[s$name]] <- s
@@ -2609,7 +2654,7 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
     } else if (!is.null(s$tie)) {
       ts <- dsl_tie_stmt(s, ctx, iv)
       out <- c(out, ts$code)
-      # 全部固定時沒有自由參數，不是等值限制，只剩常數
+      # When everything is fixed there is no free parameter: not an equality constraint, only constants are left
       if (ts$n_free > 0L) {
         ties[[s$name]] <- list(free_var = ts$free_var, map = ts$map, n_free = ts$n_free, fixed = ts$fixed)
       }
@@ -2660,7 +2705,7 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
     }
   }
 
-  # 未知數不在 data 裡，模式裡也沒有東西用到它：多半是忘了給資料
+  # The unknown is not in data and nothing in the model uses it: most likely the data were forgotten
   used <- unique(unlist(lapply(stmts, \(s) c(dsl_stmt_vars(s), all.vars(s$lower), all.vars(s$upper)))))
   unused <- vapply(stmts, \(s) s$kind == "stoch" && !isTRUE(s$standalone_ll) && is.null(data[[s$name]]) && !s$name %in% used, logical(1))
   if (any(unused)) {
@@ -2669,7 +2714,8 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
       v, v), call. = FALSE)
   }
 
-  # 逐變數推論規則表（rules[[var]] = list(rule = ..., ...)），允許 quadrature 不同點數與 vi() 混搭
+  # Table of inference rules per variable (rules[[var]] = list(rule = ..., ...)); allows quadrature with different numbers
+  # of points mixed with vi()
   rules_out <- list()
   for (m_nm in names(opts)) {
     for (v_nm in names(opts[[m_nm]])) {
@@ -2681,7 +2727,7 @@ dsl_translate <- function(model, data, coords = NULL, inference = NULL,
     latent = if (length(latent) > 0L) latent,
     rules = if (length(rules_out) > 0L) rules_out,
     constants = ctx$constants,
-    # fix() 的值在 held，固定元素在 code 裡已經是常數
+    # The values of fix() are in held; in code the fixed elements are constants already
     held = lapply(stats::setNames(names(held), names(held)), \(v) {
       dsl_held_entry(v, held[[v]], dsl_prior_unknowns(held[[v]]$stmt, stmts, held, data))
     }),

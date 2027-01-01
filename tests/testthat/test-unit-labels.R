@@ -1,14 +1,15 @@
-# 連通塊的標籤（ir_unit_labels()）和逐對走圖的結果一致
+# The labels of connected blocks (ir_unit_labels()) agree with walking the graph pair by pair
 compiled <- function(m, d) {
   tr <- dsl_translate(m, d)
   ir_compile(tr$code, c(utils::modifyList(d, tr$data), tr$constants))
 }
-# 逐對走圖的連通塊（不用套件的函數）：回傳每個潛在元素的塊
+# Connected blocks by walking the graph pair by pair (without functions of the package): returns the block of each latent
+# element
 blocks_by_hand <- function(ir, v) {
   n <- length(ir$row_decl)
   adj <- matrix(FALSE, n, n)
   lat <- seq_len(n) %in% ir$def[[v]]
-  # 往下只穿過潛在列與決定性列
+  # Downward, pass only through latent rows and deterministic rows
   adj[cbind(ir$edges$from, ir$edges$to)] <- TRUE
   carries <- lat
   for (s in seq_len(n)) carries <- carries | (!ir$row_stoch & (colSums(adj[carries, , drop = FALSE]) > 0))
@@ -39,7 +40,7 @@ test_that("the labels are the connected blocks of the latent elements", {
     x ~ ar1(rho, 1, dim = 5) |> quadrature(n_points = 5)
     z ~ normal(x, 1, observed = TRUE)
   })
-  # 經過決定性節點、經過總和也一樣
+  # The same through a deterministic node and through a sum
   via <- jaba_model({
     b0 ~ normal(0, 1)
     theta ~ normal(0, 1, dim = 5) |> quadrature(n_points = 5)
@@ -58,7 +59,7 @@ test_that("the labels are the connected blocks of the latent elements", {
   expect_identical(n_blocks(compiled(rasch, d), "theta"), 5L)
   for (m in list(dyad, via, all_of)) expect_lt(n_blocks(compiled(m, d), "theta"), 5L)
   expect_identical(n_blocks(compiled(chain, d), "x"), 1L)
-  # 分段定義的決定性節點：宣告層看不出來，要看每一列
+  # A deterministic node defined piecewise: it cannot be seen at the level of declarations, every row must be looked at
   code <- function(k2) bquote({
     for (i in 1:4) th[i] ~ dnorm(0, 1)
     e[1] <- th[1]

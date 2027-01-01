@@ -1,4 +1,5 @@
-# 前端：敘述逐列計算，會改變意思的寫法要停下來或算對。對照值一律手寫
+# Front end: statements are computed row by row; forms that would change the meaning must stop or be computed correctly.
+# The reference values are all written by hand
 lj <- function(m, d, values, ...) {
   tr <- dsl_translate(m, d, ...)
   dat <- utils::modifyList(d, tr$data)
@@ -18,7 +19,7 @@ test_that("functions that need the whole vector stop when they get model unknown
     }), list(F = str2lang(f))))
     expect_error(dsl_translate(m, d8), "whole vector|not available", info = f)
   }
-  # 函數藏在索引、混合成分、截斷界裡也一樣
+  # The same when the function is hidden in an index, a mixture component or a truncation bound
   expect_error(dsl_translate(jaba_model({
     b ~ normal(0, 1, dim = 2)
     y ~ mixture(0.5, normal(rev(b[g]), 1), normal(0, 1), observed = TRUE)
@@ -39,7 +40,7 @@ test_that("the same functions of data only are evaluated once on the full data",
   mu <- 0.7 * cumsum(d8$x) + th[rev(d8$g)] + mean(d8$x) + 0.8 + 0.1 * (1:8)
   expect_equal(lj(m, d8, list(b = 0.7, th = th)),
     dnorm(0.7, log = TRUE) + sum(dnorm(th, log = TRUE)) + sum(dnorm(d8$y, mu, 1, log = TRUE)))
-  # 標籤不能算
+  # Labels cannot be computed with
   m2 <- jaba_model({
     th ~ normal(0, 1, dim = 2)
     y ~ normal(th[rev(f)], 1, observed = TRUE)
@@ -83,7 +84,7 @@ test_that("link functions with extra arguments are computed as R defines them", 
     want <- dnorm(b, log = TRUE) + sum(dnorm(p01$y, eval(str2lang(f), list(x = p01$x, b = b)), 1, log = TRUE))
     expect_equal(lj(m, p01, list(b = b)), want, info = f)
   }
-  # 截斷界裡的也要改寫
+  # Those in truncation bounds must be rewritten too
   mt <- jaba_model({
     b ~ normal(0, 1)
     y ~ normal(b, 1, lower = -pnorm(x, 1, 2) - 1, observed = TRUE)
@@ -123,7 +124,8 @@ test_that("a range where a row needs one value stops; ranges in reducers and vec
 })
 
 test_that("a vector whose length is both the rows and the categories must be indexed", {
-  # 三列、三類：kk 是類別的分數，u 是每列的值；兩種讀法不同，不能猜
+  # Three rows, three categories: kk are the scores of the categories, u is one value per row; the two readings differ, and
+  # it must not guess
   d <- list(y = c(1L, 3L, 2L), kk = c(0, 1, 2), row = 1:3)
   mk <- function(e) eval(substitute(jaba_model({
     a0 ~ normal(0, 1)
@@ -135,17 +137,17 @@ test_that("a vector whose length is both the rows and the categories must be ind
   u <- c(-0.5, 0.8, 1.1)
   lc <- function(z, y) z[y] - log(sum(exp(z)))
   prior <- dnorm(a0, log = TRUE) + sum(dnorm(u, log = TRUE))
-  # kk 逐類別、u 逐列
+  # kk by category, u by row
   want1 <- prior + sum(vapply(1:3, \(i) lc(a0 + d$kk * u[i], d$y[i]), 1))
   expect_equal(lj(mk("a0 + kk[1:3] * u[row]"), d, list(a0 = a0, u = u)), want1)
-  # kk 逐列、u 逐類別
+  # kk by row, u by category
   want2 <- prior + sum(vapply(1:3, \(i) lc(a0 + d$kk[i] * u, d$y[i]), 1))
   expect_equal(lj(mk("a0 + kk[row] * u[1:3]"), d, list(a0 = a0, u = u)), want2)
-  # 列數不同時沒有歧義
+  # No ambiguity when the number of rows is different
   d4 <- list(y = c(1L, 3L, 2L, 2L), kk = c(0, 1, 2), row = 1:4, w = c(1, 2, 0, -1))
   want3 <- prior + sum(vapply(1:4, \(i) lc(a0 + d4$kk * d4$w[i] + u, d4$y[i]), 1))
   expect_equal(lj(mk("a0 + kk * w + u"), d4, list(a0 = a0, u = u)), want3)
-  # 兩列兩成分的混合權重
+  # Mixture weights with two rows and two components
   m2 <- jaba_model({
     m1 ~ normal(0, 1)
     y ~ mixture(w, normal(m1, 1), normal(3, 1), observed = TRUE)
@@ -206,33 +208,33 @@ test_that("a sum over the rows is not taken for one value per row", {
   }
   a <- c(0.4, -0.9)
   pr <- sum(dnorm(a, log = TRUE))
-  # 以前 sum(a[p]) 在每一列變成 a[p[i]]，sum(X %*% a) 變成 X %*% a
+  # Before, sum(a[p]) became a[p[i]] in every row, and sum(X %*% a) became X %*% a
   for (e in c("sum(a[p])", "a[p] - mean(a[p])", "max(a[p])", "prod(a[p], 2)", "sum(a[p] * x)", "sum(X %*% a)", "mean(X %*% a + x)",
     "sum(inprod(X[r, ], a))")) {
     expect_error(dsl_translate(mk(e), d), "give it a name first", info = e)
   }
   expect_error(dsl_translate(mk("s", more = "s <- sum(a[p])"), d), "give it a name first")
-  # 先取名就算對
+  # It is computed correctly when it gets a name first
   expect_equal(lj(mk("v - mean(v)", more = "v <- a[p]"), d, list(a = a)), pr + sum(dnorm(d$y, a[d$p] - mean(a[d$p]), 1, log = TRUE)))
   expect_equal(lj(mk("sum(v)", more = "v <- X %*% a"), d, list(a = a)), pr + sum(dnorm(d$y, sum(d$X %*% a), 1, log = TRUE)))
-  # 每一列自己的切片，乘上那一列的數
+  # The slice that belongs to each row, times the number of that row
   expect_equal(lj(mk("sum(X[r, ] * a[p])"), d, list(a = a)), pr + sum(dnorm(d$y, rowSums(d$X) * a[d$p], 1, log = TRUE)))
   expect_equal(lj(mk("sum(a[p] * w)"), d, list(a = a)), pr + sum(dnorm(d$y, a[d$p] * 3.5, 1, log = TRUE)))
 
-  # 長度不同時不能循環補齊
+  # With different lengths it must not recycle
   for (e in c("inprod(X[r, ], w)", "sum(X[r, ] * x)", "X %*% w", "inprod(x, w)", "sum(x * w)", "inprod(X[r, ], 2)")) {
     expect_error(dsl_translate(mk(e, "a ~ normal(0, 1)", "k <- a * 2"), d), "length", info = e)
   }
   expect_error(dsl_translate(mk("S %*% (S %*% u)", "u ~ normal(0, 1, dim = 6)"), d), "give it a name first|length")
   expect_error(dsl_translate(mk("mean(a, x)"), d), "one argument")
-  # 訊息用使用者自己的寫法
+  # The message uses the user's own form
   expect_error(dsl_translate(mk("sum(X %*% a)"), d), "v <- X %*% a", fixed = TRUE)
 })
 
 test_that("a sum in a statement with two axes is the sum of the whole vector", {
   M <- matrix(c(0.1, 0.5, -0.3, 1, 0.2, 0), 3)
   d <- list(z = c(1, 2, 4), y = c(0.1, -0.2), r = c(1L, 3L), k = c(2L, 1L))
-  # sum(a) 以前變成 a[j]，sum(z) 變成 z[i]
+  # sum(a) used to become a[j], and sum(z) became z[i]
   m <- jaba_model({
     a ~ normal(0, 1, dim = 2)
     m ~ normal(sum(a) + 0.1 * sum(z) + a, 1, dim = c(3, 2))
@@ -307,7 +309,7 @@ test_that("ifelse() between two vectors in a vector argument works element by el
     }), list(S = str2lang(e))))
     expect_equal(lj(m, d, v), prior + pcm(d$z, st), info = e)
   }
-  # 一邊是數；巢狀
+  # One side is a number; nested
   m <- jaba_model({
     t1 ~ normal(0, 2, dim = D)
     t2 ~ normal(0, 2, dim = D)
@@ -316,14 +318,14 @@ test_that("ifelse() between two vectors in a vector argument works element by el
   st0 <- st
   st0[d$g == 2 & d$z <= 0, ] <- 0
   expect_equal(lj(m, d, v), prior + pcm(d$z, st0))
-  # 平均向量
+  # Mean vector
   m <- jaba_model({
     t1 ~ normal(0, 2, dim = D)
     t2 ~ normal(0, 2, dim = D)
     Y ~ multi_normal(ifelse(g == 1, t1, t2), cov = diag(2), observed = TRUE)
   })
   expect_equal(lj(m, d, v), prior + sum(dnorm(d$Y, st, 1, log = TRUE)))
-  # 兩個向量都是資料：不能在整份資料上算一次（那樣長度是列數）
+  # Both vectors are data: they must not be computed once on the full data (the length would then be the number of rows)
   m <- jaba_model({
     b ~ normal(0, 1)
     y ~ partial_credit(b, ifelse(g == 1, v1, v2), observed = TRUE)
@@ -348,7 +350,7 @@ test_that("max() of two vectors in a vector argument stops and names pmax()", {
   v <- list(t1 = c(-0.3, 0.8), t2 = c(0.4, -1.1))
   hand <- sum(dnorm(unlist(v), 0, 2, log = TRUE)) + sum(dnorm(d$Y, rep(pmax(v$t1, v$t2), each = 3), 1, log = TRUE))
   expect_equal(lj(m("pmax(t1, t2)"), d, v), hand)
-  # 只有一個向量：整個向量的最大值
+  # Only one vector: the maximum of the whole vector
   hand <- sum(dnorm(unlist(v), 0, 2, log = TRUE)) + sum(dnorm(d$Y, rep(v$t2 - max(v$t1), each = 3), 1, log = TRUE))
   expect_equal(lj(m("t2 - max(t1)"), d, v), hand)
 })

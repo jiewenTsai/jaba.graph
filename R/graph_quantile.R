@@ -1,9 +1,10 @@
-# 分位數迴歸加上潛在變數，分位數不是 .5 時：
-#   能力另外由別的作答測量，它在分位數那一行的斜率有偏誤，停下
-#   例外：那一行另有一個只有它讀的每人變數，直接加進平均，前面是固定的數字，標準差要估，
-#         而且能力的係數所有題目共用一個。這時照跑，印警告
-#   個人變數前面是每題要估的係數時也停下
-# 分位數相同的好幾行當成同一行
+# Quantile regression with latent variables, when the quantile is not .5:
+#   the ability is also measured by other responses: its slope in the quantile line is biased, so stop
+#   exception: that line also has a variable with one value per person that only this line reads, added directly to the
+#         mean, with a fixed number in front and a standard deviation to be estimated,
+#         and the coefficient of the ability is one shared by all items. Then run, and print a warning
+#   also stop when a coefficient to be estimated for each item stands in front of the person variable
+# Several lines with the same quantile are treated as one line
 
 graph_check_quantile <- function(g) {
   graph_note_loglik(g)
@@ -13,7 +14,7 @@ graph_check_quantile <- function(g) {
   for (q in unique(p[is.na(p) | p != .5])) graph_check_quantile_at(g, names(lines)[p %in% q], q)
 }
 
-# 每列的機率是使用者自己寫的：說出沒有檢查什麼
+# The probability of each row was written by the user: say what was not checked
 graph_note_loglik <- function(g) {
   for (x in Filter(\(x) isTRUE(x$observed) && identical(x$dist, "loglik"), g$nodes)) {
     y <- (x$vars %||% x$name)[1L]
@@ -23,7 +24,7 @@ graph_note_loglik <- function(g) {
   }
 }
 
-# 式子的值。含未知數，或每列不同時是 NA
+# The value of an expression. NA when it contains unknowns or differs by row
 graph_number <- function(g, e) {
   if (is.null(e) || length(graph_roots(g, e)) > 0L) return(NA_real_)
   v <- tryCatch(unique(as.numeric(eval(graph_unfold(g, e), graph_data(g), g$model$env))), error = \(e) NA_real_)
@@ -33,13 +34,15 @@ graph_number <- function(g, e) {
 graph_check_quantile_at <- function(g, lines, p) {
   cols <- graph_columns(g)
   unknown <- graph_unknown(g)
-  # 每人（每組）一個值的連續變數：有自己的分布、用索引欄讀。題目參數也有索引欄，所以只看積掉的，都沒積掉時全部看
+  # Continuous variables with one value per person (per group): they have their own distribution and are read with an index
+  # column. Item parameters have an index column too, so look only at the integrated ones, or at all of them if none is
+  # integrated
   held <- graph_with(g, c("integrate_out", "condition_out"))
   latent <- Filter(\(v) length(cols[[v]]) > 0L && !dist_is_discrete(g$nodes[[v]]$dist) && (length(held) == 0L || v %in% held), unknown)
   terms <- unlist(lapply(lines, \(y) graph_products(graph_unfold(g, g$nodes[[y]]$args$mu))), recursive = FALSE, use.names = FALSE)
   reads <- lapply(terms, \(f) lapply(f, \(e) unique(graph_roots(g, e))))
   here <- intersect(unique(unlist(reads)), latent)
-  # 隨機截距的分布讀到能力，也算這一行讀到能力
+  # When the distribution of a random intercept reads the ability, this line also counts as reading the ability
   above <- lapply(stats::setNames(nm = here), \(v) intersect(graph_all_roots(g, v), latent))
   others <- Filter(\(x) x$op == "~" && isTRUE(x$observed) && !x$name %in% lines, g$nodes)
   elsewhere <- unique(unlist(lapply(others, \(x) graph_roots(g, x$rhs))))
@@ -49,7 +52,7 @@ graph_check_quantile_at <- function(g, lines, p) {
   y <- lines[1L]
   at <- if (is.na(p)) "a quantile other than 0.5" else sprintf("quantile %s", format(p))
   other_way <- "Change the quantile in asymmetric_laplace() to 0.5, or model the mean of `%s`."
-  # 每一項裡，v 以外的因子
+  # In each term, the factors other than v
   beside <- function(v) {
     k <- which(vapply(reads, \(r) v %in% unlist(r), NA))
     lapply(k, \(i) terms[[i]][!vapply(reads[[i]], \(r) v %in% r, NA)])
@@ -57,11 +60,12 @@ graph_check_quantile_at <- function(g, lines, p) {
   indexed <- \(fs) any(vapply(unlist(fs, recursive = FALSE), \(e) any(vapply(graph_roots(g, e), \(w) length(cols[[w]]) > 0L, NA)), NA))
   unit_of <- graph_unit_of(g)
   same_unit <- \(v, a) length(cols[[v]]) > 0L && all(unit_of(cols[[a]]) %in% unit_of(cols[[v]]))
-  # 沒有積掉任何變數時，每題的係數看起來也像每人的變數。乘在能力前面的是斜率，不是個人變數
+  # When no variable is integrated out, the coefficient of each item also looks like a person variable. What is multiplied
+  # with the ability is a slope, not a person variable
   slope <- \(v) length(ability) > 0L && !any(vapply(ability, \(a) same_unit(v, a), NA))
   loaded <- Filter(\(v) !slope(v) && indexed(beside(v)), own)
   if (length(loaded) > 1L) {
-    # 兩個互乘的，標準差要估的那一個是個人變數
+    # Of two that are multiplied with each other, the one whose standard deviation is to be estimated is the person variable
     free <- Filter(\(v) length(graph_scale_of(g, v)) > 0L, loaded)
     if (length(free) != 1L) {
       graph_stop(sprintf("`%s` has a product of `%s` and `%s` at %s: their size and their ratios are biased.", y, loaded[1L], loaded[2L], at),
@@ -74,7 +78,7 @@ graph_check_quantile_at <- function(g, lines, p) {
       more = sprintf("Change the quantile to 0.5, or put a fixed number in front of `%s` and estimate its SD.", v))
   }
   if (length(ability) > 0L) {
-    # 能力是有個人變數同一個單位的那一個，沒有時是第一個
+    # The ability is the one that has a person variable with the same unit; if there is none, it is the first one
     near <- lapply(stats::setNames(nm = ability), \(a) Filter(\(v) same_unit(v, a), own))
     a <- ability[order(lengths(near) == 0L)[1L]]
     own <- unique(unlist(near, use.names = FALSE))
@@ -101,7 +105,7 @@ graph_check_quantile_at <- function(g, lines, p) {
   }
 }
 
-# 一個變數的分布往上讀到的所有隨機節點
+# All random nodes that the distribution of a variable reads, going upward
 graph_all_roots <- function(g, v) {
   seen <- character()
   walk <- function(v) for (w in graph_roots(g, g$nodes[[v]]$rhs)) if (!w %in% seen) {

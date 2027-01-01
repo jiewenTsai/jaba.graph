@@ -1,4 +1,5 @@
-# 一個變數的形狀只有一個算法（graph_shapes()）：寫的 dim 加上分配一次抽出的形狀，和翻譯出來的模型一樣
+# The shape of a variable is computed in one way only (graph_shapes()): the written dim plus the shape of one draw,
+# as in the translated model
 dims_of <- function(g) lapply(graph_size(g), `[[`, "dim")
 
 test_that("the shape of a variable is its dim plus the shape of one draw, as in the compiled model", {
@@ -16,7 +17,7 @@ test_that("the shape of a variable is its dim plus the shape of one draw, as in 
   d <- list(y = c(0.3, -1, 0.5, 2, 0, 1, -0.4, 0.2, 1.5, -2, 0.1, 0.7), person = rep(1:6, 2), N = 6, J = 4, zero = c(0, 0), I2 = diag(2),
     alpha = c(1, 1, 1))
   g <- jaba_graph(m, d)
-  expect_null(g$cache$ir)  # 只讀敘述和資料
+  expect_null(g$cache$ir)  # only statements and data are read
   expect_identical(dims_of(g)[c("R", "s", "th", "one", "W", "V", "q", "p")],
     list(R = c(2L, 2L), s = 2L, th = c(6L, 2L), one = 2L, W = c(2L, 2L), V = c(2L, 2L), q = c(4L, 3L), p = 3L))
   expect_identical(dims_of(g), lapply(graph_ir(g)$vars[names(g$nodes)], \(v) as.integer(v$dims)))
@@ -25,7 +26,7 @@ test_that("the shape of a variable is its dim plus the shape of one draw, as in 
   for (tag in c("th ~ multi_normal(zero, sd = s, corr = R)  [6 x 2 values]", "R ~ lkj_corr(2)  [2 x 2 values]", "q ~ dirichlet(alpha)  [4 x 3 values]")) {
     expect_true(any(grepl(tag, shown, fixed = TRUE)), label = tag)
   }
-  # 匯出給 jaba.torch 的形狀是同一個
+  # The export to jaba.torch has the same shape
   m2 <- jaba_model({
     w ~ dirichlet(alpha, dim = G)
     mu ~ normal(0, 2, dim = 3)

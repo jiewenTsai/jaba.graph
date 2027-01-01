@@ -1,5 +1,7 @@
-# 登記的分配：每一筆是 density_of() 的那些欄（R/distributions.R，和內建的一樣），加上 logd(x, a)、center(a)、symmetric；a 是引數的 list。
-# 名稱是 IR 的名稱 d_<名稱>。語法、ir_logjoint()、simulate() 和引擎都用 ir_dist() 讀
+# Registered distributions: each record has the fields of density_of() (R/distributions.R, as the built-in ones), and
+# logd(x, a), center(a) and symmetric; a is the list of arguments.
+# The name is the one in the IR, d_<name>. The language, ir_logjoint(), simulate() and the engines all read it with
+# ir_dist()
 registered <- new.env(parent = emptyenv())
 kept_names <- "normal_above_0" # what the export to jaba.torch calls normal(lower = 0)
 
@@ -62,7 +64,7 @@ register_distribution <- function(name, args, log_prob, random = NULL, support =
   if (!is.numeric(support) || length(support) != 2L || !(support[1L] < support[2L])) {
     stop("register_distribution: `support` must be c(lower, upper)", call. = FALSE)
   }
-  # location、scale 是用引數寫的式子，只讀一次
+  # location and scale are expressions in the arguments and are read only once
   read <- function(text, what) {
     e <- if (is.character(text) && length(text) == 1L) tryCatch(str2lang(text), error = \(err) NULL)
     if (is.null(e) || !all(all.vars(e) %in% args)) {
@@ -101,7 +103,8 @@ register_distribution <- function(name, args, log_prob, random = NULL, support =
 #' @export
 registered_distributions <- function() mget(ls(registered), envir = registered)
 
-# 內建登記：half_t_var(df, scale) 是 v = s^2、s ~ half_t(df, scale) 的密度，p(v) = 2 dt(sqrt(v) / A, df) / A / (2 sqrt(v))
+# Built-in registrations: half_t_var(df, scale) is the density of v = s^2 with s ~ half_t(df, scale),
+# p(v) = 2 dt(sqrt(v) / A, df) / A / (2 sqrt(v))
 register_distribution("half_t", c("df", "scale"),
   log_prob = \(x, df, scale) ifelse(x >= 0, log(2) + stats::dt(x / scale, df, log = TRUE) - log(scale), -Inf),
   random = \(n, df, scale) scale * abs(stats::rt(n, df)), support = c(0, Inf), init = \(df, scale) scale)

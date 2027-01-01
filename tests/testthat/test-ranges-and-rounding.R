@@ -1,4 +1,4 @@
-# fix() 與先驗的範圍；矩陣參數的界限；取整數的函數
+# fix() and the range of the prior; bounds of matrix parameters; rounding functions
 
 rr_ir <- function(m, d) {
   tr <- dsl_translate(m, d)
@@ -23,17 +23,17 @@ test_that("fix() outside the range of the prior stops and names the element, the
   expect_error(run(quote(gamma(2, 1, lower = .5, upper = 2, dim = J)), quote(c(NA, NA, 3))), "between 0.5 and 2")
   expect_error(run(quote(beta(2, 1)), quote(1.5)), "b = 1.5.*between 0 and 1")
   expect_error(run(quote(half_normal(1, dim = J)), quote(c(-1, NA, NA))), "from 0")
-  # 界限上與範圍內
+  # On the bounds and inside the range
   for (v in list(quote(c(-.2, NA, .3)), quote(c(0, 0, NA)))) expect_no_error(run(quote(normal(0, 2, lower = -.2, upper = .3, dim = J)), v))
   expect_no_error(run(quote(half_normal(1, dim = J)), quote(c(0, NA, NA))))
   expect_no_error(run(quote(normal(0, 2, dim = J)), quote(c(-50, NA, NA))))
-  # tie() 加 fix()
+  # tie() together with fix()
   m <- jaba_model({
     b ~ normal(0, 2, lower = 0, dim = J) |> tie(c("a", "a", NA)) |> fix(c(NA, NA, -1))
     y ~ normal(b[item], 1, observed = TRUE)
   })
   expect_error(dsl_translate(m, d), "b\\[3\\] = -1.*from 0")
-  # 界限含未知數時不檢查
+  # Not checked when the bounds contain unknowns
   m <- jaba_model({
     s ~ normal(0, 1)
     b ~ normal(0, 2, lower = s, dim = J) |> fix(c(-9, NA, NA))

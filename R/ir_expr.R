@@ -1,6 +1,7 @@
-# 看式子本身的性質：化簡、展開決定性節點、線性、尺度、類別。只看文字，不代值，也不看每一列
+# Properties of an expression by itself: simplification, expansion of deterministic nodes, linearity, scale, class. Looks
+# only at the text, without plugging in values and without looking at each row
 
-# ---- 1. 符號 AST 化簡與決定性節點展開（不改寫原始 ir$decls） ----
+# ---- 1. Symbolic AST simplification and expansion of deterministic nodes (does not rewrite the original ir$decls) ----
 
 ir_ast_simplify <- function(e) {
   if (!is.call(e)) return(e)
@@ -41,7 +42,8 @@ ir_ast_simplify <- function(e) {
   e
 }
 
-# 跳過呼叫開頭 e[[1]] 的安全符號代換（避免名為 c / exp 的變數把函數名稱換壞）
+# Safe symbol substitution that skips the head e[[1]] of a call (so that a variable named c / exp does not break the
+# function name)
 ir_subst_symbols <- function(e, map) {
   if (is.name(e)) {
     nm <- as.character(e)
@@ -55,7 +57,8 @@ ir_subst_symbols <- function(e, map) {
   e
 }
 
-# 建立單一模板決定性宣告的展開表（分段遞迴定義如 mu[1] <- 0; mu[t] <- rho * mu[t-1] 自動標記為不可單一代入）
+# Build the expansion table of deterministic declarations with a single template (piecewise recursive definitions such as
+# mu[1] <- 0; mu[t] <- rho * mu[t-1] are marked automatically as not substitutable by one template)
 ir_determ_templates <- function(ir) {
   det_ks <- which(vapply(ir$decls, \(d) identical(d$type, "determ"), logical(1)))
   if (length(det_ks) == 0L) return(list(templates = list(), piecewise = character()))
@@ -63,7 +66,8 @@ ir_determ_templates <- function(ir) {
   counts <- table(tgs)
   templates <- list()
   piecewise <- character()
-  # 按 ir$order 的拓撲順序建立，讓下游決定性節點自動展開上游決定性節點
+  # Built in the topological order of ir$order, so that downstream deterministic nodes automatically expand the upstream
+  # ones
   ord_det <- intersect(ir$order, det_ks)
   for (k in ord_det) {
     d <- ir$decls[[k]]
@@ -116,7 +120,7 @@ ir_expand_determ_ast <- function(e, templates) {
   e
 }
 
-# 將式子中的決定性節點與常數範圍展開為純隨機變數／資料 AST
+# Expand the deterministic nodes and constant ranges in an expression to an AST of random variables / data only
 ir_inline_expr <- function(ir, expr, templates = ir_determ_templates(ir)$templates, expand_ranges = TRUE) {
   out <- ir_expand_determ_ast(expr, templates)
   if (expand_ranges) {
@@ -126,13 +130,16 @@ ir_inline_expr <- function(ir, expr, templates = ir_determ_templates(ir)$templat
   ir_ast_simplify(out)
 }
 
-# ---- 2. 式子的性質：線性、精確度或變異數、類別的依賴、Rasch ----
+# ---- 2. Properties of expressions: linearity, precision or variance, dependence on classes, Rasch ----
 
-# expr 對 var（一個或好幾個變數，一起看）是不是線性：expr = c0 + Σ_m coef_m * ref_m。整個家族只有這一份判斷。
-# 只讀式子，不代值。乘積的兩邊都讀到 var、var 在索引裡、不認得的函數裡有 var，都不是線性
-# - linear：是不是線性。why：不是的話，哪一段不是
-# - ok：線性，而且每一項都是「係數 × 一個元素」，c0 與 terms 可以直接用
-# - terms：每一項的元素 ref 與係數 coef。sum()、c() 這類把元素混在一起的式子是線性，但列不出來，terms 是 NULL
+# Is expr linear in var (one or several variables, taken together): expr = c0 + Σ_m coef_m * ref_m. This is the only copy
+# of this decision in the whole family.
+# Reads only the expression, without plugging in values. Not linear: both sides of a product read var, var is inside an
+# index, or an unknown function contains var
+# - linear: is it linear. why: if not, which part is not
+# - ok: linear, and every term is "coefficient × one element", so c0 and terms can be used directly
+# - terms: the element ref and the coefficient coef of each term. Expressions that mix elements, such as sum() and c(),
+#   are linear but cannot be listed, and terms is NULL
 ir_linear_form <- function(expr, var, env = NULL) {
   if (!is.null(env)) expr <- ir_expand_ranges(expr, env)
   reads <- \(e) any(all.vars(e) %in% var)
@@ -141,12 +148,12 @@ ir_linear_form <- function(expr, var, env = NULL) {
   mixed <- list(linear = TRUE, ok = FALSE, c0 = NULL, terms = NULL)
   is_zero <- \(x) is.numeric(x) && length(x) == 1L && x == 0
   some <- \(terms) Filter(\(x) !is_zero(x$coef), terms)
-  # 係數和常數項同時換成 f(它)
+  # Replace the coefficients and the constant term together by f(it)
   each <- function(r, f, ok = r$ok) {
     if (!r$linear || is.null(r$terms)) return(r)
     yes(ir_ast_simplify(f(r$c0)), some(lapply(r$terms, \(x) list(ref = x$ref, coef = ir_ast_simplify(f(x$coef))))), ok)
   }
-  # 兩段相加、相減，或 ifelse() 的兩邊
+  # Two parts added or subtracted, or the two branches of ifelse()
   join <- function(a, b, f) {
     if (!a$linear) return(a)
     if (!b$linear) return(b)
@@ -170,13 +177,13 @@ ir_linear_form <- function(expr, var, env = NULL) {
     if (fn %in% c("+", "-") && n == 2L) return(join(rec(a[[1L]]), rec(a[[2L]]), \(x, y) call(fn, x, y)))
     if (fn %in% c("*", "%*%", "inprod") && n == 2L) {
       if (all(hit)) return(no("a product of two latent terms", e))
-      # 矩陣乘法和內積的係數不是逐列的
+      # The coefficients of a matrix product or an inner product are not row by row
       return(each(rec(a[[which(hit)]]), \(x) if (hit[1L]) call(fn, x, a[[2L]]) else call(fn, a[[1L]], x), ok = fn == "*"))
     }
     if (fn == "/" && n == 2L) return(if (hit[2L]) no("a latent denominator", e) else each(rec(a[[1L]]), \(x) call("/", x, a[[2L]])))
     if (fn %in% c("[", ".jc_slice")) {
       if (any(hit[-1L])) return(no("a latent index", e))
-      # 切片如 v[i, 1:K]、v[i, ] 一次讀好幾個元素
+      # Slices such as v[i, 1:K] and v[i, ] read several elements at once
       if (is.name(e[[2L]])) {
         slice <- n < length(e) - 1L || any(vapply(a[-1L], \(x) is.call(x) && identical(x[[1L]], as.name(":")), NA))
         return(yes(0, stats::setNames(list(list(ref = e, coef = 1)), key()), ok = !slice && fn == "["))
@@ -187,7 +194,7 @@ ir_linear_form <- function(expr, var, env = NULL) {
     if (fn %in% c("^", "pow") && n == 2L && is.numeric(a[[2L]]) && length(a[[2L]]) == 1L && a[[2L]] %in% 0:1) {
       return(if (a[[2L]] == 1) rec(a[[1L]]) else yes(1, list()))
     }
-    # 把元素混在一起的線性函數。.jc_*() 是 jaba.rcpp 逐列求值的寫法
+    # Linear functions that mix elements. .jc_*() is the notation of jaba.rcpp for row-by-row evaluation
     if (fn == ".jc_rowreduce" && as.character(a[[1L]]) %in% c("sum", "mean")) a <- a[2L]
     else if (!fn %in% c("sum", "mean", "c", ".jc_cbind", ".jc_rows")) return(no("a nonlinear function of a latent term", e))
     for (x in a) if (!(r <- rec(x))$linear) return(r)
@@ -200,9 +207,9 @@ ir_linear_form <- function(expr, var, env = NULL) {
     c1 = if (!is.null(one)) one$coef else if (r$ok && length(r$terms) == 0L) 0, ref = one$ref))
 }
 
-# 分析常態標準差式子 scale_expr 對變數 var 的冪次關係：
-# - kind = "precision"（sd = c / sqrt(var[idx])，即 sd^-2 = c^-2 * var[idx]，Gamma 共軛）
-# - kind = "variance" （sd = c * sqrt(var[idx])，即 sd^2  = c^2  * var[idx]，Inv-Gamma 共軛）
+# Analyse the power relation between the expression scale_expr of a normal standard deviation and the variable var:
+# - kind = "precision" (sd = c / sqrt(var[idx]), i.e. sd^-2 = c^-2 * var[idx], Gamma conjugate)
+# - kind = "variance" (sd = c * sqrt(var[idx]), i.e. sd^2 = c^2 * var[idx], Inv-Gamma conjugate)
 ir_scale_trait <- function(scale_expr, var) {
   fail <- list(ok = FALSE, kind = "nonlinear", sd_power = NA_real_, ref = NULL, coef = NULL)
   rec <- function(e) {
@@ -264,7 +271,8 @@ ir_scale_trait <- function(scale_expr, var) {
   list(ok = FALSE, kind = if (abs(r$power - 1) < 1e-12) "sd" else "nonlinear", sd_power = r$power, ref = r$ref, coef = r$coef)
 }
 
-# Rasch / CML 靜態判定：宣告 k 是否為斜率恆等於 1 的 Rasch 家族（初值 a = 1 的 2PL 在符號層即被擋下）
+# Static Rasch / CML decision: is declaration k of the Rasch family, with a slope identically equal to 1 (a 2PL with the
+# starting value a = 1 is already stopped at the symbolic level)
 ir_rasch_trait <- function(ir, k, latent_var, any_slope = FALSE, est_vars = ir_unknown_vars(ir),
                            templates = ir_determ_templates(ir)$templates) {
   d <- ir$decls[[k]]

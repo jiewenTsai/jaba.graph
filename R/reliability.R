@@ -1,4 +1,4 @@
-# 信度：後驗平均的變異數，佔它加上平均後驗變異數的比例
+# Reliability: the variance of the posterior means, as a share of itself plus the mean posterior variance
 
 #' Reliability of the person estimates
 #'
@@ -31,7 +31,7 @@ reliability.jaba_graph_fit <- function(object, by = NULL, ...) {
   from <- if (fit_maximises(object)) removed else graph_unknown(g)
   vars <- Filter(\(v) by %in% cols[[v]] && !dist_is_discrete(g$nodes[[v]]$dist), from)
   if (length(vars) == 0L) stop(sprintf("reliability(): no variable has one value for each %s", by), call. = FALSE)
-  # 下面沒有任何資料的值只有先驗，不算
+  # Values with no data below them have only the prior and do not count
   ir <- graph_ir(g)
   below <- ir_ancestors(ir, unlist(lapply(Filter(\(x) isTRUE(x$observed), g$nodes), \(x) lapply(x$vars, \(y) {
     row <- ir$def[[y]]
@@ -42,7 +42,7 @@ reliability.jaba_graph_fit <- function(object, by = NULL, ...) {
     d <- graph_ir(g)$vars[[v]]$dims
     axis <- if (length(d) > 1L) graph_axis(g, v, by)
     if (length(axis) != 1L) axis <- 1L
-    # 每人好幾個值時，另一軸的每一格各算一個
+    # With several values per person, one result for each cell of the other axis
     x <- array(seq_len(nrow(s)), d)
     cell <- if (length(d) == 1L) list(x) else apply(x, setdiff(seq_along(d), axis), c, simplify = FALSE)
     has <- as.vector(ir$def[[v]]) %in% below

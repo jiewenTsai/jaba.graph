@@ -1,4 +1,4 @@
-# 個人適配用的導數：對差分
+# The derivatives used for person fit: against differences
 test_that("the derivative of every category probability is the difference quotient", {
   set.seed(4)
   N <- 20

@@ -422,7 +422,8 @@ test_that("align_draws fixes orthogonal Procrustes rotation (LSIRM) and coupled 
   expect_equal(mean(cfa_al[, "Phi[1,2]"]), 0.5, tolerance = 0.05)
 })
 
-# 對齊前後的對數聯合密度。對稱的定義就是它不變，所以對每一個模型都要成立
+# The log joint density before and after alignment. The definition of a symmetry is that it does not change, so this must
+# hold for every model
 sym_joint_change <- function(m, d, draw, S = 8L) {
   g <- jaba_graph(m, d)
   ir <- jaba.graph:::graph_ir(g)
@@ -450,7 +451,8 @@ test_that("align_draws() leaves the log joint density of every model unchanged",
   mix <- \(...) function() c(list(mu = rnorm(2), z = sym_z()), list(...) |> lapply(\(f) f()))
   efa <- \(...) function() c(list(th = matrix(rnorm(12), 6), a = matrix(rnorm(10), 5)), list(...) |> lapply(\(f) f()))
   one <- \() rnorm(1)
-  # 看起來像對稱，其實不是：類別或因素的一部分還用在別的地方，或先驗不對稱
+  # These look like a symmetry but are not: a part of the class or factor is also used elsewhere, or the prior is not
+  # symmetric
   cases <- list(
     "class covariate" = list(jaba_model({
       g0 ~ normal(0, 1); g1 ~ normal(0, 1); mu ~ normal(0, 1, dim = 2)

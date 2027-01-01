@@ -1,4 +1,4 @@
-# register_distribution()：語法、log joint、模擬都從同一張登記表讀
+# register_distribution(): the syntax, the log joint and the simulation all read from the same registry
 
 test_that("half_t() and half_t_var() are there without an engine package", {
   m <- jaba_model({
@@ -8,7 +8,7 @@ test_that("half_t() and half_t_var() are there without an engine package", {
   })
   ir <- ir_compile(dsl_translate(m, list(y = 1))$code, list(y = 1))
   expect_equal(ir_var_support(ir, "v")$support, c(0, Inf))
-  # 變異數的密度換回標準差要相等
+  # The density of the variance, converted back to the standard deviation, must be equal
   at <- ir_logjoint(ir, list(s = 1.3, v = 1.7), by = "row")
   expect_equal(at$logdens[at$node == "s"], log(2) + dt(1.3 / 2, 3, log = TRUE) - log(2))
   expect_equal(at$logdens[at$node == "v"], log(2) + dt(sqrt(1.7) / 2, 3, log = TRUE) - log(2) - log(2 * sqrt(1.7)))

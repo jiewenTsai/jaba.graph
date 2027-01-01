@@ -1,22 +1,25 @@
-# 中介表示（IR）：引擎讀的模式描述
+# Intermediate representation (IR): the description of a model that the engines read
 #
-# 產生器是 ir_compile()：直接讀 BUGS 語法樹。單變量分配的標準參數名稱與 T() 的 lower_／upper_ 沿用 nimble 的定義
+# ir_compile() makes it, straight from the syntax tree of BUGS code. The standard names of the arguments of univariate
+# distributions and lower_ / upper_ of T() follow nimble
 #
-# 一個宣告（一行 ~ 或 <-，連同外層的 for 迴圈）是 IR 的一筆，不展開成逐節點的圖。
-# 每筆的欄位：
-#   id、type（"stoch"／"determ"）、kind（"lik"／"prior"／"det"）、target（左邊的變數名稱）、
-#   lhs（左邊的式子）、rhs（標準化後的分配呼叫 dnorm(mean = , sd = )，或決定性的式子）、dist（分配名稱）、
-#   truncated、code（原敘述，錯誤訊息用）、index_names、grid（迴圈格點，整數矩陣，每列一組迴圈變數值）、
-#   n_rows、refs（每個 v[...] 參考在格點上的各軸索引，見 ir_ref()）
-# 整個模式：decls、vars（變數表：dims、data、defined）、order（宣告的計算順序）、
-#   列層級的圖（gid0、def、reads、edges，見 ir_assemble()）
+# One declaration (a line with ~ or <-, with its for loops) is one entry of the IR; it is not expanded to a graph of
+# single nodes. The fields of an entry:
+#   id, type ("stoch" / "determ"), kind ("lik" / "prior" / "det"), target (the variable on the left),
+#   lhs (the expression on the left), rhs (the standardized call dnorm(mean = , sd = ), or a deterministic expression),
+#   dist (name of the distribution), truncated, code (the original statement, for messages), index_names,
+#   grid (the loop indices, an integer matrix with one set of loop values per row), n_rows,
+#   refs (for each reference v[...] the index of every axis over the grid, see ir_ref())
+# The whole model: decls, vars (table of variables: dims, data, defined), order (the order in which the declarations are
+#   computed), the graph at the level of rows (gid0, def, reads, edges, see ir_assemble())
 #
-# 多變量分配（dmnorm、dwish、dinvwish）直接用矩陣當參數（見 ir_standardize_mv()）。
+# Multivariate distributions (dmnorm, dwish, dinvwish) take matrices as arguments (see ir_standardize_mv()).
 
-# base R 4.4 起有 %||%。這裡留一份給套件內部用，不匯出（匯出會遮蔽 base 的同名運算子）
+# base R has %||% from 4.4 on. A copy is kept here for use inside the package; it is not exported (an export would mask
+# the operator of the same name in base)
 `%||%` <- function(x, y) if (is.null(x)) y else x
 
-# 左邊的連結函數 → 反函數（vec_fun 的名稱）
+# Link function on the left-hand side -> inverse function (its name in vec_fun)
 ir_link_inverse <- c(logit = "ilogit", log = "exp", probit = "iprobit", cloglog = "icloglog")
 
 #' Compile declaration-level metadata without row expansion
@@ -31,7 +34,7 @@ ir_link_inverse <- c(logit = "ilogit", log = "exp", probit = "iprobit", cloglog 
 #' @export
 ir_compile_decls <- function(code, data = list(), inits = list()) {
   if (inherits(code, "jaba_graph")) {
-    # 圖：形狀照 graph_shapes()（R/graph.R）
+    # A graph: the shapes come from graph_shapes() (R/graph.R)
     g <- code
     if (length(data) == 0L) data <- g$data
     size <- graph_shapes(g, data)
@@ -95,7 +98,8 @@ ir_compile <- function(code, data = list(), inits = list()) {
   ir_expand_rows(ir_compile_decls(code, data = data, inits = inits), data = data, inits = inits)
 }
 
-# 序位反應的切點全部是資料時，逐列看值是不是遞增。不遞增的話有的類別機率是負的，概似會變成 0 或 NaN
+# When the cutpoints of an ordinal response are all data, look row by row whether the values increase. If they do not,
+# some category probabilities are negative, and the likelihood becomes 0 or NaN
 ir_check_data_cuts <- function(ir, env, targets) {
   for (k in seq_along(ir$decls)) {
     d <- ir$decls[[k]]
@@ -117,11 +121,13 @@ ir_check_data_cuts <- function(ir, env, targets) {
   }
 }
 
-# 一筆宣告。env：資料與常數（求索引用）；targets：所有宣告的左邊變數（它們當索引時是動態索引）
+# One declaration. env: data and constants (to evaluate indices); targets: the left-hand variables of all declarations
+# (used as an index, they are dynamic indices)
 ir_decl <- function(id, type, lhs, rhs, dist, truncated, code, grid, env, targets) {
   n_rows <- nrow(grid)
   idx_names <- colnames(grid) %||% character()
-  # 參數式子：隨機宣告是分配的引數，決定性宣告是整個式子
+  # Parameter expressions: for a stochastic declaration the arguments of the distribution, for a deterministic one the
+  # whole expression
   rhs_args <- if (type == "stoch") {
     a <- as.list(rhs)[-1]
     a[!startsWith(names(a) %||% character(), ".")]
@@ -129,8 +135,9 @@ ir_decl <- function(id, type, lhs, rhs, dist, truncated, code, grid, env, target
     list(value = rhs)
   }
   static_names <- c(idx_names, setdiff(ls(env), targets))
-  # 索引式子在格點上逐列求值：sid[i, k - 1] 要的是每列一個值，不是 R 矩陣取子集的交叉乘積
-  # （compare-kits：P 500 時交叉乘積是 n_rows² 個元素，建物件吃掉 40 GB 以上）
+  # Index expressions are evaluated row by row over the grid: sid[i, k - 1] means one value per row, not the cross product
+  # of R's matrix subsetting
+  # (compare-kits: with P 500 the cross product has n_rows² elements, and building the object took more than 40 GB)
   grid_env <- c(as.list(as.data.frame(grid)), list(`[` = ir_elementwise_bracket))
   lhs_ref <- ir_ref(lhs, grid_env, env, static_names, n_rows)
   rhs_refs <- lapply(unlist(lapply(rhs_args, ir_index_refs), recursive = FALSE),
@@ -142,8 +149,9 @@ ir_decl <- function(id, type, lhs, rhs, dist, truncated, code, grid, env, target
     index_names = idx_names, grid = grid, n_rows = n_rows, refs = c(list(lhs_ref), rhs_refs, bare_refs))
 }
 
-# 格點上的 x[i, j]：x 是陣列、每一軸都給了索引、長度是 1 或同一個 n（n > 1）時逐元素取 x[cbind(i, j)]；
-# 其他情況（向量、有空軸、長度不一）照 R 的 [
+# x[i, j] over the grid: when x is an array, every axis has an index, and the lengths are 1 or the same n (n > 1), take
+# x[cbind(i, j)] elementwise;
+# in all other cases (a vector, an empty axis, different lengths) it is R's [
 ir_elementwise_bracket <- function(x, ...) {
   idx <- tryCatch(list(...), error = function(e) NULL)
   d <- dim(x)
@@ -155,10 +163,10 @@ ir_elementwise_bracket <- function(x, ...) {
   base::`[`(x, ...)
 }
 
-# 一個參考（v 或 v[...]）在格點上的各軸索引。每軸是：
-# - 整數向量（每列一個值）；
-# - 整數向量的清單（索引裡的範圍 a:b，每列一段）；
-# - NULL（動態索引：索引依賴未知數，例如 mu[z[i]]，視為整軸都用到）
+# The index of one reference (v or v[...]) on each axis over the grid. Each axis is:
+# - an integer vector (one value per row);
+# - a list of integer vectors (a range a:b in the index, one segment per row);
+# - NULL (a dynamic index: it depends on an unknown, for example mu[z[i]], and is taken to use the whole axis)
 ir_ref <- function(e, grid_env, env, static_names, n_rows) {
   if (is.name(e)) return(list(var = as.character(e), bare = TRUE, axes = list()))
   idx <- as.list(e)[-(1:2)]
@@ -178,7 +186,8 @@ ir_ref <- function(e, grid_env, env, static_names, n_rows) {
         stop(sprintf("jaba: the range %s in %s runs backwards (%d:%d in row %d)", deparse1(ix), deparse1(e), lo[r], hi[r], r),
           call. = FALSE)
       }
-      # 範圍相同的列共用同一個向量（最常見的是每一列都是 1:K）：清單裡只多一個指標，不是每列一份
+      # Rows with the same range share one vector (most often every row is 1:K): the list only gets one more pointer, not one
+      # copy per row
       key <- lo * (max(hi) + 1) + hi
       first <- which(!duplicated(key))
       segs <- mapply(seq.int, lo[first], hi[first], SIMPLIFY = FALSE)
@@ -192,7 +201,8 @@ ir_ref <- function(e, grid_env, env, static_names, n_rows) {
   list(var = as.character(e[[2]]), bare = FALSE, axes = axes)
 }
 
-# 索引的值要是 1..size 的整數。label：索引的式子；var：被索引的變數；axis：第幾軸（只有一軸時 NULL）
+# The values of an index must be integers in 1..size. label: the index expression; var: the indexed variable; axis: the
+# number of the axis (NULL when there is only one)
 ir_check_index <- function(v, size, label, var, axis = NULL, where = NULL, allow_na = FALSE) {
   fail <- function(what, bad) {
     r <- which(bad)
@@ -216,14 +226,14 @@ ir_check_index <- function(v, size, label, var, axis = NULL, where = NULL, allow
   invisible(TRUE)
 }
 
-# 參考用到的元素：list(row, elem)，elem 是變數內行優先的線性位置
+# The elements that a reference uses: list(row, elem), where elem is the column-major linear position in the variable
 ir_ref_elems <- function(ref, dims, n_rows) {
   n_elem <- prod(dims)
   if (ref$bare) {
     return(list(row = rep(seq_len(n_rows), each = n_elem), elem = rep(seq_len(n_elem), n_rows)))
   }
-  # 每一列在各軸的長度都相同時（最常見：整個範圍 d[item, ]、或每列一樣長的範圍），
-  # 各軸排成「長度 × 列」的矩陣，用同一組位置一次展開，不逐列做
+  # When all rows have the same length on every axis (most often a whole range d[item, ], or ranges equally long in every
+  # row), each axis is arranged as a "length × rows" matrix and expanded at once with one set of positions, not row by row
   mats <- lapply(seq_along(ref$axes), \(a) {
     ax <- ref$axes[[a]]
     if (is.null(ax)) return(list(full = seq_len(dims[a])))
@@ -252,7 +262,8 @@ ir_ref_elems <- function(ref, dims, n_rows) {
   if (!any(vapply(axes, is.list, logical(1)))) {
     return(list(row = seq_len(n_rows), elem = ir_linear_index(axes, dims)))
   }
-  # 有範圍或動態軸：每列展開成各軸的笛卡兒積（第一軸變化最快，和行優先一致）
+  # With ranges or dynamic axes: each row expands to the Cartesian product of the axes (the first axis varies fastest, as
+  # in column-major order)
   axes <- lapply(axes, \(ax) if (is.list(ax)) ax else as.list(ax))
   len <- Reduce(`*`, lapply(axes, lengths))
   rep_each <- rep(1L, n_rows)
@@ -264,11 +275,13 @@ ir_ref_elems <- function(ref, dims, n_rows) {
   list(row = rep(seq_len(n_rows), len), elem = ir_linear_index(cols, dims))
 }
 
-# 把宣告接成整個模式：kind、計算順序、列層級的圖。
-# 每個宣告的第 r 列是一個「列」，全域編號 gid = gid0[k] + r。全部用索引欄向量化算，不逐節點展開：
-# - def[[v]]：變數 v 每個元素（行優先線性位置）由哪一列定義；資料或沒定義的元素是 NA
-# - reads：data.frame(var, elem, row)：第 row 列讀了 v 的第 elem 個元素（不含只當常數用的資料）
-# - edges：data.frame(from, to)：列 → 列的邊（from 定義的值被 to 讀到），去掉重複
+# Join the declarations into the whole model: kind, order of computation, row-level graph.
+# Row r of a declaration is one "row" with the global number gid = gid0[k] + r. Everything is computed with vectorized
+# index columns, without expanding node by node:
+# - def[[v]]: which row defines each element of variable v (column-major linear position); NA for data and for elements
+#   that are not defined
+# - reads: data.frame(var, elem, row): row number row reads element number elem of v (without data used only as constants)
+# - edges: data.frame(from, to): row -> row edges (the value defined by from is read by to), duplicates removed
 ir_assemble <- function(decls, vars) {
   decls <- lapply(decls, \(d) {
     d$kind <- if (d$type == "determ") "det" else if (vars[[d$target]]$data) "lik" else "prior"
@@ -305,11 +318,12 @@ ir_assemble <- function(decls, vars) {
     row_decl = row_decl, row_stoch = row_stoch, cache = new.env(parent = emptyenv()))
 }
 
-# 每一列讀到的元素：data.frame(var, elem, row)
+# The elements that each row reads: data.frame(var, elem, row)
 ir_collect_reads <- function(decls, vars, gid0) {
-  # 只當常數用的資料（共變數、索引）不必記
+  # Data used only as constants (covariates, indices) need not be recorded
   tracked <- names(vars)[vapply(vars, \(x) x$defined || !x$data, logical(1))]
-  # 每個變數一段（elem, row），變數內用數值鍵去重複（unique() 對 data.frame 會先貼成字串，十萬列時慢十倍）
+  # One segment (elem, row) per variable; within a variable, duplicates are removed with a numeric key (unique() on a
+  # data.frame first pastes to strings, ten times slower with a hundred thousand rows)
   n_total <- sum(vapply(decls, `[[`, integer(1), "n_rows")) + 1
   parts <- unlist(lapply(seq_along(decls), \(k) {
     d <- decls[[k]]
@@ -331,7 +345,8 @@ ir_collect_reads <- function(decls, vars, gid0) {
     row = as.integer(unlist(lapply(by_var, `[[`, "row"), use.names = FALSE))))
 }
 
-# 宣告的計算順序：決定性宣告依彼此相依的拓撲順序（強連通分量攤平），隨機宣告放最後
+# The order in which declarations are computed: deterministic ones in the topological order of their mutual dependencies
+# (strongly connected components are flattened), stochastic ones last
 ir_decl_order <- function(decls, gid0, edges) {
   e_from <- findInterval(edges$from - 1L, gid0)
   e_to <- findInterval(edges$to - 1L, gid0)
@@ -342,7 +357,7 @@ ir_decl_order <- function(decls, gid0, edges) {
   c(ordered[is_det[ordered]], which(!is_det))
 }
 
-# 運算式裡不在 [ ] 前面的變數名稱（函數名稱不算）
+# The variable names in an expression that do not stand in front of [ ] (function names do not count)
 ir_bare_names <- function(e) {
   if (is.list(e)) return(unique(unlist(lapply(e, ir_bare_names))))
   if (is.name(e)) return(setdiff(as.character(e), ""))
@@ -351,7 +366,7 @@ ir_bare_names <- function(e) {
   unique(unlist(lapply(parts, ir_bare_names)))
 }
 
-# { } 與 for 攤平：每個敘述帶著外層迴圈的 (變數, 範圍式) 清單
+# Flatten { } and for: each statement carries the list of (variable, range expression) of its outer loops
 ir_flatten <- function(code, loops = list()) {
   if (is.call(code) && identical(code[[1]], as.name("{"))) {
     return(unlist(lapply(as.list(code)[-1], ir_flatten, loops = loops), recursive = FALSE))
@@ -363,13 +378,14 @@ ir_flatten <- function(code, loops = list()) {
   list(list(stmt = code, loops = loops))
 }
 
-# ---- 多變量分配的標準形式 ----
-# 矩陣直接當參數，不做 Cholesky：
-#   dmnorm(mean, prec)／dmnorm(mean, cov = )／dmnorm(mean, cholesky = U, prec_param = )
-#     → dmnorm(mean = , cov = )；prec 給的是 Q 時 cov = inverse(Q)，cholesky 時 t(U) %*% U（prec_param = 1 再取反矩陣）
-#   dwish(R, df)／dwish(S = , df) → dwish(df = , scale = )；R 是尺度的反矩陣，scale = inverse(R)
-#   dinvwish(S, df)／dinvwish(R = , df) → dinvwish(df = , scale = )；R 時 scale = inverse(R)
-# 密度在 R/ir_logjoint.R
+# ---- Standard form of multivariate distributions ----
+# The matrix itself is the argument; no Cholesky factor is made:
+#   dmnorm(mean, prec), dmnorm(mean, cov = ), dmnorm(mean, cholesky = U, prec_param = )
+#     -> dmnorm(mean = , cov = ); cov = inverse(Q) when prec gives Q, t(U) %*% U for cholesky (and its inverse when
+#     prec_param = 1)
+#   dwish(R, df), dwish(S = , df) -> dwish(df = , scale = ); R is the inverse of the scale, so scale = inverse(R)
+#   dinvwish(S, df), dinvwish(R = , df) -> dinvwish(df = , scale = ); scale = inverse(R) when R is given
+# The densities are in R/ir_logjoint.R
 ir_mv_forms <- list(
   dmnorm = list(pos = c("mean", "prec"), mat = c(prec = "inverse", cov = "as_is"), param = "prec_param",
     keep = "mean", out = "cov"),
@@ -388,7 +404,7 @@ ir_standardize_mv <- function(flat) {
     if (is.null(form)) return(item)
     args <- as.list(rhs)[-1]
     nm <- names(args) %||% rep("", length(args))
-    # 已是標準形式（內嵌語法直接寫出的）：不換算
+    # Already in standard form (written directly by the embedded syntax): no conversion
     if (setequal(nm, c(form$keep, form$out)) && length(nm) == 2) return(item)
     free_pos <- setdiff(form$pos, nm)
     unnamed <- which(nm == "")
@@ -408,7 +424,8 @@ ir_standardize_mv <- function(flat) {
       if (!is.numeric(flag) || length(flag) != 1 || !flag %in% c(0, 1)) {
         stop(sprintf("jaba: `%s` must be 0 or 1: %s", form$param, deparse1(rhs)), call. = FALSE)
       }
-      # dmnorm：prec_param = 1 時 U 是精確矩陣的分解；Wishart：scale_param = 0 時 U 是 R（尺度的反矩陣）的分解
+      # dmnorm: with prec_param = 1, U is the factor of the precision matrix; Wishart: with scale_param = 0, U is the factor of
+      # R (the inverse of the scale matrix)
       to_inverse <- if (dist == "dmnorm") flag == 1 else flag == 0
       mat <- if (to_inverse) call("inverse", full) else full
     } else {
@@ -427,9 +444,11 @@ ir_standardize_mv <- function(flat) {
   })
 }
 
-# 迴圈格點：每一列是一組迴圈變數的值；內層範圍依賴外層變數時逐列求值
+# Loop grid: each row is one set of values of the loop variables; when an inner range depends on an outer variable, it is
+# evaluated row by row
 ir_loop_grid <- function(loops, env) {
-  # 逐欄用向量處理：data.frame 的列索引會替每一列產生不重複的列名，大資料時又慢又占記憶體
+  # Work on vectors, column by column: row indexing of a data.frame creates unique row names for every row, which is slow
+  # and takes a lot of memory with large data
   n <- 1L
   cols <- list()
   for (lp in loops) {
@@ -451,7 +470,7 @@ ir_loop_grid <- function(loops, env) {
   matrix(as.integer(unlist(cols, use.names = FALSE)), n, length(cols), dimnames = list(NULL, names(cols)))
 }
 
-# 運算式裡所有 v[...] 參考（含索引裡的巢狀參考，例如 a[item[k]] 的 item[k]）
+# All v[...] references in an expression (including nested references inside an index, such as the item[k] of a[item[k]])
 ir_index_refs <- function(e) {
   if (!is.call(e)) return(list())
   if (identical(e[[1]], as.name("["))) {
@@ -462,7 +481,7 @@ ir_index_refs <- function(e) {
   unlist(lapply(as.list(e)[-1], ir_index_refs), recursive = FALSE)
 }
 
-# 敘述左邊的變數名稱（連結函數裡的也算：logit(p[i]) 的 p）
+# The name of the variable on the left of a statement (also inside a link function: the p of logit(p[i]))
 ir_lhs_var <- function(st) {
   if (!is.call(st)) return("")
   lhs <- st[[2]]
@@ -480,7 +499,8 @@ ir_read_decl <- function(item, k, env, targets) {
     rhs <- call(ir_link_inverse[[as.character(lhs[[1]])]], rhs)
     lhs <- lhs[[2]]
   }
-  # 截斷 T(分配, 下界, 上界)：和 nimble 一樣標準化成分配加 lower_、upper_ 兩個引數，缺的界是 -Inf、Inf
+  # Truncation T(distribution, lower, upper): standardized as in nimble to the distribution plus the two arguments lower_
+  # and upper_; a missing bound is -Inf or Inf
   truncated <- op == "~" && is.call(rhs) && identical(rhs[[1]], as.name("T"))
   bounds <- NULL
   if (truncated) {
@@ -504,7 +524,8 @@ ir_read_decl <- function(item, k, env, targets) {
   ir_decl(k, type, lhs, rhs, dist, truncated, st, grid, env, targets)
 }
 
-# 變數表：資料（data 裡有）或未知數。未知數的維度：inits 有就照它，否則取各軸用到的最大索引
+# The variable table: data (in data) or unknowns. Dimensions of an unknown: those of inits if given, otherwise the largest
+# index used on each axis
 ir_var_table <- function(decls, data, inits = list()) {
   targets <- unique(vapply(decls, `[[`, character(1), "target"))
   all_refs <- unlist(lapply(decls, `[[`, "refs"), recursive = FALSE)
@@ -519,7 +540,7 @@ ir_var_table <- function(decls, data, inits = list()) {
       n_axis <- if (length(refs) == 0) 0 else max(lengths(lapply(refs, `[[`, "axes")))
       if (n_axis == 0) 1L else {
         vapply(seq_len(n_axis), \(a) {
-          # 每個參考各自取最大值，不把所有列的索引接成一條
+          # Take the maximum of each reference separately, without joining the indices of all rows into one vector
           vals <- unlist(lapply(refs, \(r) {
             ax <- if (length(r$axes) >= a) r$axes[[a]]
             if (length(ax) > 0) max(if (is.list(ax)) unlist(ax, use.names = FALSE) else ax)
@@ -528,7 +549,8 @@ ir_var_table <- function(decls, data, inits = list()) {
         }, integer(1))
       }
     }
-    # 資料的維度是固定的，索引超出就停；起始值比模式用到的小時，維度照模式
+    # The dimensions of data are fixed, so stop when an index goes beyond them; when the starting values are smaller than what
+    # the model uses, the dimensions follow the model
     if (!is.null(src)) {
       refs <- Filter(\(r) r$var == v && !r$bare, all_refs)
       for (r in refs) {
@@ -554,7 +576,7 @@ ir_var_table <- function(decls, data, inits = list()) {
   stats::setNames(rows, all_vars)
 }
 
-# 各軸的索引欄 → 行優先的線性位置（和 R 陣列一致）
+# Index columns of the axes -> column-major linear position (as in R arrays)
 ir_linear_index <- function(cols, dims) {
   if (length(cols) == 0) return(NULL)
   lin <- cols[[1]]
@@ -566,7 +588,7 @@ ir_linear_index <- function(cols, dims) {
   lin
 }
 
-# 一個宣告的節點名稱，寫法和 nimble 相同（"y[3, 2]"、"v[1, 1:2]"、"alpha0"）
+# The node names of one declaration, written as in nimble ("y[3, 2]", "v[1, 1:2]", "alpha0")
 ir_node_names <- function(decl) {
   axes <- decl$refs[[1]]$axes
   if (length(axes) == 0) return(rep(decl$target, decl$n_rows))
@@ -577,17 +599,19 @@ ir_node_names <- function(decl) {
   sprintf("%s[%s]", decl$target, do.call(paste, c(txt, sep = ", ")))
 }
 
-# 隨機宣告標準化後的參數（分配的引數，不含 nimble 的 . 開頭副本與截斷界）
+# The standardized parameters of a stochastic declaration (the arguments of the distribution, without nimble's copies
+# that start with . and without the truncation bounds)
 ir_dist_args <- function(decl) {
   a <- as.list(decl$rhs)[-1]
   nm <- names(a) %||% character()
   a[!startsWith(nm, ".") & !nm %in% c("lower_", "upper_")]
 }
 
-# ---- 值：資料、起始值，以及哪些元素觀測到 ----
+# ---- Values: data, starting values, and which elements are observed ----
 
-# 變數的值（資料與 inits 合起來）、每個變數哪些元素觀測到、每列是不是資料（隨機且左邊元素全部觀測到）。
-# values：具名清單，每個變數一個陣列（形狀照 vars 的 dims）
+# The values of the variables (data and inits together), which elements of each variable are observed, and whether each
+# row is data (stochastic, with all elements on the left observed).
+# values: a named list with one array per variable (shaped by the dims of vars)
 ir_set_values <- function(ir, values, data) {
   ir$values <- values
   ir$inputs <- data
@@ -607,8 +631,9 @@ ir_set_values <- function(ir, values, data) {
   ir
 }
 
-# 有些元素是常數、有些有先驗的變數（fix() 固定的元素、mi[1] <- 0）：常數的值先放進 $values，
-# 引擎直接讀值時（不經過決定性的列）也拿得到
+# Variables in which some elements are constants and others have a prior (elements fixed by fix(), mi[1] <- 0): the values
+# of the constants are put into $values first, so that an engine that reads values directly (without going through the
+# deterministic rows) also gets them
 ir_held_rows <- function(ir) {
   rows <- unlist(lapply(ir$def, \(d) {
     d <- unique(d[!is.na(d)])
@@ -618,8 +643,8 @@ ir_held_rows <- function(ir) {
   setdiff(rows, ir$edges$to[ir$edges$to %in% rows])
 }
 
-# fix() 固定的元素：清單，每個變數一筆元素位置。dsl_translate() 把它們寫成 x[...] <- x_fix_val[...]，
-# 引擎把程式碼和常數交給 ir_compile() 時只有這個名字留著
+# The elements fixed by fix(): a list with the element positions of each variable. dsl_translate() writes them as
+# x[...] <- x_fix_val[...], and when an engine gives the code and the constants to ir_compile(), only this name is left
 ir_find_held <- function(ir) {
   out <- list()
   for (k in seq_along(ir$decls)) {
@@ -649,7 +674,7 @@ ir_fill_held <- function(ir) {
   ir
 }
 
-# 資料與 inits 填成變數形狀的陣列；資料優先，其餘是 NA
+# Fill data and inits into an array with the shape of the variable; data come first, everything else is NA
 ir_fill_value <- function(x, data, inits) {
   dims <- x$dims
   out <- if (length(dims) > 1) array(NA_real_, dims) else rep(NA_real_, dims)
@@ -662,7 +687,8 @@ ir_fill_value <- function(x, data, inits) {
       out[keep] <- vals[keep]
       return(out)
     }
-    # 比變數小的陣列放在前面的區塊（例如 inits 只給了 b[1:3]，模式用到 b[1:5]）
+    # An array smaller than the variable goes into the leading block (for example inits gives only b[1:3] and the model uses
+    # b[1:5])
     if (length(src_dims) == length(dims) && all(src_dims <= dims)) {
       pos <- if (length(dims) == 1) seq_along(vals) else arrayInd(seq_along(vals), src_dims)
       keep <- !is.na(vals)
@@ -676,14 +702,14 @@ ir_fill_value <- function(x, data, inits) {
   put(out, data[[x$name]])
 }
 
-# ---- 圖上的查詢 ----
+# ---- Queries on the graph ----
 
 ir_n_rows <- function(ir) length(ir$row_decl)
 
-# 宣告 k 的列
+# The rows of declaration k
 ir_decl_rows <- function(ir, k) ir$gid0[k] + seq_len(ir$decls[[k]]$n_rows)
 
-# 定義變數 vars 某些元素的列（elems 給了時只看那些元素）
+# The rows that define some elements of the variables vars (only those elements when elems is given)
 ir_var_rows <- function(ir, vars, elems = NULL) {
   out <- unlist(lapply(vars, \(v) {
     d <- ir$def[[v]]
@@ -694,15 +720,16 @@ ir_var_rows <- function(ir, vars, elems = NULL) {
   sort(unique(out))
 }
 
-# 讀到變數 vars（某些元素）的列
+# The rows that read the variables vars (some of their elements)
 ir_var_readers <- function(ir, vars, elems = NULL) {
   sel <- ir$reads$var %in% vars
   if (!is.null(elems)) sel <- sel & ir$reads$elem %in% elems
   unique(ir$reads$row[sel])
 }
 
-# 每一列的鄰居：dir = "down" 是讀到它的列，"up" 是它讀到的列。存成兩個整數向量，不是每列一個向量的清單：
-# 第 g 列的鄰居是 to[(at[g] + 1):at[g + 1]]，順序和 ir$edges 相同
+# The neighbours of each row: dir = "down" are the rows that read it, "up" the rows that it reads. Stored as two integer
+# vectors, not as a list with one vector per row:
+# the neighbours of row g are to[(at[g] + 1):at[g + 1]], in the same order as ir$edges
 ir_neighbour_index <- function(ir, dir) {
   if (is.null(ir$cache[[dir]])) {
     from <- if (dir == "down") ir$edges$from else ir$edges$to
@@ -713,7 +740,8 @@ ir_neighbour_index <- function(ir, dir) {
   ir$cache[[dir]]
 }
 
-# rows 這些列的鄰居，依 rows 的順序接起來。from 是每個鄰居從哪一列來的，n 是每一列有幾個鄰居
+# The neighbours of the rows in rows, joined in the order of rows. from is the row that each neighbour comes from, n the
+# number of neighbours of each row
 ir_neighbours <- function(ir, rows, dir = "down", with_from = FALSE) {
   x <- ir_neighbour_index(ir, dir)
   first <- x$at[rows]
@@ -722,9 +750,11 @@ ir_neighbours <- function(ir, rows, dir = "down", with_from = FALSE) {
   if (with_from) list(from = rep(rows, n), to = to, n = n) else to
 }
 
-# 下游（同 nimble 的 getDependencies）：從 seed 列出發，經過決定性列往下，碰到隨機列就停（隨機列本身算）。
-# first：直接讀到起點的列（起點是沒有宣告的變數元素時用，例如沒有先驗的參數）
-# through_stoch = TRUE：碰到隨機列也繼續往下（整個下游）
+# Downstream (like getDependencies of nimble): start from the rows seed, go down through deterministic rows, and stop at
+# stochastic rows (the stochastic row itself counts).
+# first: the rows that read the starting point directly (used when the starting point is an element of a variable without
+# a declaration, for example a parameter without a prior)
+# through_stoch = TRUE: continue downward through stochastic rows too (everything downstream)
 ir_dependents <- function(ir, seed, first = integer(), self = TRUE, stoch_only = FALSE, through_stoch = FALSE) {
   go <- if (through_stoch) rep(TRUE, ir_n_rows(ir)) else !ir$row_stoch
   seen <- logical(ir_n_rows(ir))
@@ -743,7 +773,8 @@ ir_dependents <- function(ir, seed, first = integer(), self = TRUE, stoch_only =
   out
 }
 
-# 一組列內部的相依深度：沒有組內父列的是第 1 層，其餘是組內父列最深一層 + 1（最長路徑）
+# Depth of the dependencies within a set of rows: rows without a parent in the set are level 1; the others are the deepest
+# level among their parents in the set + 1 (longest path)
 ir_row_levels <- function(ir, gids) {
   sel <- ir$edges$from %in% gids & ir$edges$to %in% gids & ir$edges$from != ir$edges$to
   pos_f <- match(ir$edges$from[sel], gids)
@@ -770,11 +801,11 @@ ir_row_levels <- function(ir, gids) {
   lev
 }
 
-# 一組列的計算順序（拓撲順序；同一層依列編號）
+# The order in which a set of rows is computed (topological order; by row number within a level)
 ir_topo_order <- function(ir, gids) order(ir_row_levels(ir, gids), gids)
 
-# 變數 v 的節點各自的元素位置：每個定義它的列一個節點；沒有任何宣告時整個變數是一個節点
-# （同 nimble 的 expandNodeNames(v)）。stoch_only：只要隨機列
+# The element positions of each node of variable v: one node per row that defines it; without any declaration the whole
+# variable is one node (like expandNodeNames(v) of nimble). stoch_only: only stochastic rows
 ir_node_elems <- function(ir, v, stoch_only = FALSE) {
   d <- ir$def[[v]]
   if (is.null(d) || all(is.na(d))) return(if (stoch_only) list() else list(seq_len(prod(ir$vars[[v]]$dims))))
@@ -784,8 +815,10 @@ ir_node_elems <- function(ir, v, stoch_only = FALSE) {
   unname(by_row[keep])
 }
 
-# 估計的元素：隨機宣告定義、沒有觀測到的元素（部分觀測的變數只估缺失的）。
-# 沒有先驗宣告的參數：全部元素，扣掉有決定性宣告的（例如 mi[1] <- 0，mi[2] 估計）
+# Elements to be estimated: those defined by a stochastic declaration and not observed (for a partly observed variable
+# only the missing ones).
+# Parameters without a prior declaration: all elements except those with a deterministic declaration (for example with
+# mi[1] <- 0, mi[2] is estimated)
 ir_est_elems <- function(ir, v) {
   n <- prod(ir$vars[[v]]$dims)
   d <- ir$def[[v]] %||% rep(NA_integer_, n)
@@ -797,18 +830,18 @@ ir_est_elems <- function(ir, v) {
   which(!(defined & !stoch))
 }
 
-# 變數 v 沒有觀測的隨機列（同 nimble 的 expandNodeNames(v) 再取 isStoch 且不是 isData）
+# The stochastic rows of variable v that are not observed (like expandNodeNames(v) of nimble, then isStoch and not isData)
 ir_latent_rows <- function(ir, v) {
   rows <- ir_var_rows(ir, v)
   rows[ir$row_stoch[rows] & !ir$row_obs[rows]]
 }
 
-# 列的分配名稱（決定性列是 NA）
+# The name of the distribution of a row (NA for a deterministic row)
 ir_row_dist <- function(ir, g) {
   vapply(ir$decls, `[[`, character(1), "dist")[ir$row_decl[g]]
 }
 
-# 列定義的元素（左邊變數內的位置）
+# The elements that a row defines (positions in the variable on the left)
 ir_row_elems <- function(ir, g) {
   d <- ir$decls[[ir$row_decl[g]]]
   which(ir$def[[d$target]] == g)
@@ -869,7 +902,7 @@ ir_fun_env <- function() {
   list2env(utils::modifyList(ir_builtin_funs, getOption("jaba.graph.custom_funs", list())), parent = baseenv())
 }
 
-# 上游所有的列（經過隨機列也繼續往上），不含 rows 本身
+# All upstream rows (also continuing upward through stochastic rows), without rows themselves
 ir_ancestors <- function(ir, rows) {
   seen <- logical(ir_n_rows(ir))
   frontier <- unique(rows)
@@ -882,13 +915,13 @@ ir_ancestors <- function(ir, rows) {
   setdiff(which(seen), rows)
 }
 
-# 列的節點名稱（錯誤訊息用）
+# The node name of a row (for error messages)
 ir_row_name <- function(ir, g) {
   k <- ir$row_decl[g]
   ir_node_names(ir$decls[[k]])[g - ir$gid0[k]]
 }
 
-# 元素的名稱（"b[2]"、"S[1,2]"、純量是 "a"）
+# The names of elements ("b[2]", "S[1,2]", a scalar is "a")
 ir_elem_names <- function(ir, v, elems) {
   dims <- ir$vars[[v]]$dims
   if (prod(dims) == 1 && length(dims) == 1) return(rep(v, length(elems)))

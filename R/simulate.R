@@ -1,11 +1,13 @@
-# 順著圖抽一組資料，三個引擎共用。不經過引擎，照 IR 的計算順序抽。
-# 計畫：所有列依拓撲層級分組，同一層、同一個宣告的列彼此不相依。式子只用逐元素的運算時整組一次算
-# （x[a, b] 改成 x[cbind(a, b)]），其他逐列算
+# Draw a data set along the graph, shared by the three engines. It does not go through an engine but draws in the
+# computation order of the IR.
+# Plan: all rows are grouped by topological level; rows of the same level and the same declaration do not depend on each
+# other. When an expression uses only elementwise operations, the whole group is computed at once
+# (x[a, b] becomes x[cbind(a, b)]); the others are computed row by row
 
 sim_elementwise <- c("+", "-", "*", "/", "^", "(", "exp", "log", "sqrt", "expit", "ilogit", "logit", "icloglog", "cloglog", "phi",
   "iprobit", "probit", "pow", "lgamma", "gamma", "abs", "pnorm", "tanh", "atanh", "step", "sign", "ifelse")
 
-# 整組一次算得出來：只有逐元素的函數，索引沒有整軸或範圍
+# Can the whole group be computed at once: only elementwise functions, and no whole axis or range in an index
 sim_vectorises <- function(e) {
   if (!is.call(e)) return(TRUE)
   if (identical(e[[1L]], as.name("["))) {
@@ -14,7 +16,7 @@ sim_vectorises <- function(e) {
   is.name(e[[1L]]) && as.character(e[[1L]]) %in% sim_elementwise && all(vapply(as.list(e)[-1L], sim_vectorises, NA))
 }
 
-# x[a, b] 改成 x[cbind(a, b)]，才是逐元素而不是子矩陣
+# x[a, b] becomes x[cbind(a, b)], so that it is elementwise and not a submatrix
 sim_by_element <- function(e) {
   if (!is.call(e)) return(e)
   args <- lapply(as.list(e)[-1L], sim_by_element)
@@ -37,7 +39,7 @@ sim_plan <- function(ir) {
     whole = vapply(ir$decls, \(d) all(vapply(if (d$type == "determ") list(d$rhs) else as.list(d$rhs)[-1L], sim_vectorises, NA)), NA))
 }
 
-# 超出界線的重抽
+# Draw again those outside the bounds
 sim_within <- function(draw, n, lower, upper, v) {
   x <- draw(seq_len(n))
   for (i in 1:10000) {
@@ -48,18 +50,21 @@ sim_within <- function(draw, n, lower, upper, v) {
   stop(sprintf("simulate(): no draw of `%s` falls inside its bounds", v), call. = FALSE)
 }
 
-# 順著圖走一次。values 是各變數現在的值，given 是不抽也不重算的變數。
-# draw：每個分布放什麼值。抽樣用 sim_draws，預測用 sim_means。怎麼抽、平均是什麼在 ir_dist() 那一筆；有 vec 的密度一次一列
+# Walks through the graph once. values has the current value of each variable, given the variables that are neither
+# drawn nor computed again.
+# draw: what value a distribution gets. sim_draws for simulation, sim_means for prediction. How to draw and what the
+# mean is are in the record of ir_dist(); a density with vec is done one row at a time
 sim_draws <- function(dist, v) {
   r <- ir_dist(dist)
   if (is.null(r$rand)) stop(sprintf("simulate() is not available for `%s`: there is no way to draw from its distribution.", v), call. = FALSE)
   list(run = r$rand, whole = is.null(r$vec))
 }
 
-# keep：觀察到的變數，算出來的另外交回，別的式子讀到的還是資料裡的值。
-# ordered：抽完後沿 axis 排序的變數，正好是限制在遞增集合上的先驗
+# keep: observed variables; what is computed for them is returned separately, and other expressions still read the values
+# in the data.
+# ordered: variables that are sorted along axis after drawing, which is exactly the prior restricted to the increasing set
 sim_once <- function(ir, plan, values, given, funs_env = baseenv(), table = sim_draws, keep = character(), ordered = list()) {
-  # 模型裡用到的使用者函數在模型所在的環境找
+  # User functions in the model are looked up in the environment of the model
   funs <- ir_fun_env()
   parent.env(funs) <- funs_env
   env <- list2env(c(ir$inputs[setdiff(names(ir$inputs), names(values))], values), parent = funs)
@@ -93,7 +98,8 @@ sim_once <- function(ir, plan, values, given, funs_env = baseenv(), table = sim_
   utils::modifyList(mget(union(names(values), plan$targets), envir = env), made)
 }
 
-# 先驗在 axis 這一軸上都相同（式子沒有讀那一軸的索引，也沒有固定的元素）：獨立抽再排序才是限制在遞增集合上的先驗
+# The prior is the same along this axis (the expression does not read the index of that axis, and there are no fixed
+# elements): only then is drawing independently and sorting the prior restricted to the increasing set
 sim_can_sort <- function(ir, v, axis = NULL) {
   d <- Filter(\(d) d$target == v, ir$decls)
   if (length(d) != 1L || !is.null(ir$held[[v]]) || !is.call(d[[1L]]$lhs)) return(FALSE)
@@ -140,7 +146,8 @@ simulate.jaba_graph_fit <- function(object, nsim = 1, seed = NULL, ...) {
   ir <- graph_ir(g)
   new <- graph_with(g, "integrate_out")
   observed <- unlist(lapply(Filter(\(x) isTRUE(x$observed), g$nodes), `[[`, "vars"), use.names = FALSE)
-  # 觀察變數缺了幾個值、又被別的節點讀到時也是未知，還是要整個重抽
+  # An observed variable with some missing values that is read by another node is also unknown, but it must still be drawn
+  # again as a whole
   kept <- setdiff(graph_unknown(g), c(new, observed))
   sim_says(g, new, kept)
   plan <- sim_plan(ir)
@@ -151,7 +158,7 @@ simulate.jaba_graph_fit <- function(object, nsim = 1, seed = NULL, ...) {
     for (v in kept) values[[v]][] <- as.numeric(at[[v]])
     now <- sim_once(ir, plan, values, kept, g$model$env %||% baseenv())
     data <- sim_fill(g, now, observed)
-    # 用 fix() 固定的元素放回原來的值
+    # Elements fixed with fix() get their original values back
     for (v in new) if (any(ir$observed[[v]])) now[[v]][ir$observed[[v]]] <- ir$values[[v]][ir$observed[[v]]]
     structure(data, truth = now[graph_unknown(g)])
   })
@@ -220,7 +227,8 @@ simulate.jaba_graph <- function(object, nsim = 1, seed = NULL, at = list(), ...)
   })
 }
 
-# 抽出的反應放進資料。資料裡缺的留著缺，整個都缺的是還沒有資料。超出 censor() 界限的記成界限
+# Put the drawn responses into the data. What is missing in the data stays missing; if all are missing, there are no data
+# yet. Values beyond the limits of censor() are recorded as the limit
 sim_fill <- function(g, now, observed) {
   data <- g$data
   for (v in observed) {
@@ -250,7 +258,7 @@ fit_values.jaba_graph_fit <- function(f, n = 1) NextMethod()
 #' @exportS3Method
 fit_values.default <- function(f, n = 1) stop(sprintf("%s() does not give values for simulate() yet", method_of(f)$name), call. = FALSE)
 
-# profiled：每人一個值的變數取最大時也不行
+# profiled: also not possible when a variable with one value per person is maximised
 sim_check <- function(f, what, profiled = TRUE) {
   g <- graph_of(f)
   if (fit_maximises(f) && quantile_outcome(g)) {
@@ -270,7 +278,7 @@ sim_check <- function(f, what, profiled = TRUE) {
   if (profiled && fit_maximises(f) && isTRUE(graph_overfit(g)$rule %in% c("unit", "discrete", "nothing"))) check_overfit(f, what)
 }
 
-# censor() 的界限，每個值一個。沒有設限時是 NULL
+# The limits of censor(), one for each value. NULL when there is no censoring
 graph_censor <- function(g, v, n) {
   own <- g$nodes[[v]]$censor
   if (is.null(own)) return(NULL)

@@ -1,17 +1,20 @@
-# IR 的不變量（ir_compile() 結尾與 ir_validate() 檢查）：
-#   元素之間沒有循環；邊等於「定義」接上「讀取」；讀到的元素都存在；每個元素只定義一次；
-#   純量的列只收純量的參數
-# 全部用向量算，二十萬列約 0.2 秒
+# The invariants of the IR (checked at the end of ir_compile() and by ir_validate()):
+#   no cycle between elements; edges equal the "definitions" joined to the "reads"; all elements that are read exist; each
+#   element is defined only once;
+#   a scalar row takes only scalar parameters
+# Everything is computed with vectors, about 0.2 seconds for two hundred thousand rows
 
-# 元素之間的循環。只看可能成環的邊：同一個宣告裡的，或宣告層強連通分量裡的。
-# 自己讀自己的長鏈（x[t] 讀 x[t - 1]）不逐層剝：先看沿著某一軸是否單調，單調就沒有環
+# Cycles between elements. Look only at edges that can form a cycle: within one declaration, or within a strongly
+# connected component at the declaration level.
+# A long chain that reads itself (x[t] reads x[t - 1]) is not peeled level by level: first see whether it is monotone
+# along some axis; if it is, there is no cycle
 ir_check_cycles <- function(ir) {
   from <- ir$edges$from
   to <- ir$edges$to
   if (length(from) == 0L) return(invisible(TRUE))
   bad <- which(from == to)
   if (length(bad) > 0L) {
-    # 自訂對數概似的列可以讀自己的觀測值
+    # A row with a custom log-likelihood may read its own observed value
     dist <- vapply(ir$decls, `[[`, character(1), "dist")[ir$row_decl[to[bad]]]
     bad <- bad[!(dist %in% "dloglik" & ir$row_obs[to[bad]])]
     if (length(bad) > 0L) ir_stop_cycle(ir, to[bad[1]])
@@ -32,7 +35,8 @@ ir_check_cycles <- function(ir) {
   if (!any(keep) || all(from[keep] < to[keep]) || all(from[keep] > to[keep])) return(invisible(TRUE))
   from <- from[keep]
   to <- to[keep]
-  # 左邊元素在各軸的位置：某一軸單調時，只剩那一軸上相等的邊可能成環
+  # The positions of the left-hand elements on each axis: when one axis is monotone, only the edges that are equal on that
+  # axis can form a cycle
   n_axis <- max(vapply(ir$decls, \(d) length(d$refs[[1]]$axes), integer(1)))
   for (a in rev(seq_len(n_axis))) {
     pos <- unlist(lapply(ir$decls, \(d) {
@@ -52,7 +56,8 @@ ir_check_cycles <- function(ir) {
   invisible(TRUE)
 }
 
-# 一層一層拿掉沒有父節點的列，回傳拿不掉的（在環上或環的下游）。每一步只碰這一層的孩子
+# Remove the rows without a parent level by level; returns those that cannot be removed (on a cycle or downstream of one).
+# Each step touches only the children of the current level
 ir_peel <- function(from, to) {
   nodes <- unique(c(from, to))
   f <- match(from, nodes)
@@ -76,7 +81,7 @@ ir_peel <- function(from, to) {
   nodes[!gone]
 }
 
-# 循環的錯誤訊息：沿著父節點往上走到重複，列出環上的元素
+# Error message for a cycle: go up along the parents until one repeats, and list the elements on the cycle
 ir_stop_cycle <- function(ir, g, from = g, to = g, left = g) {
   path <- g
   repeat {
@@ -103,9 +108,11 @@ ir_stop_cycle <- function(ir, g, from = g, to = g, left = g) {
   if (dyn) ". An index that is not known in advance counts as reading the whole axis" else ""), call. = FALSE)
 }
 
-# 純量的列不能收向量的參數：dnorm(b * x[1:n], 1) 這種寫法在每一列讀整個向量，引擎會循環或錯位。
-# 只往逐元素的函數裡面看；inprod()、sum()、矩陣乘法等收向量，不往裡看。
-# 一列是向量或矩陣的密度（out）和登記的不看；收向量的引數（vec）不算
+# A row of one number cannot take an argument that is a vector: dnorm(b * x[1:n], 1) reads the whole vector in every
+# row, and an engine would recycle it or shift the rows.
+# Only the inside of elementwise functions is checked; inprod(), sum(), matrix products and the like take vectors and
+# are not looked into. Densities whose row is a vector or a matrix (out) and registered ones are not checked;
+# arguments that take a vector (vec) do not count
 ir_check_scalar_rows <- function(ir) {
   for (d in ir$decls) {
     if (d$type == "stoch" && (is.null(dist_spec[[d$dist]]) || dist_spec[[d$dist]]$out != "scalar")) next
@@ -158,7 +165,8 @@ ir_check_scalar_rows <- function(ir) {
   invisible(TRUE)
 }
 
-# 模型定義了一部分的未知變數：讀到沒有任何敘述定義、inits 也沒有給值的元素就停
+# An unknown variable of which the model defines only a part: stop when an element is read that no statement defines and
+# that has no value in inits
 ir_check_defined <- function(ir, inits = list()) {
   for (v in names(ir$def)) {
     x <- ir$vars[[v]]
@@ -177,7 +185,8 @@ ir_check_defined <- function(ir, inits = list()) {
   invisible(TRUE)
 }
 
-# 圖沒有改過就不再檢查：記下檢查過的那幾個欄位，下次用 identical() 比。同一份物件只比位址，不花時間
+# Do not check again when the graph has not changed: note the fields that were checked and compare them with identical()
+# next time. For the same object only the address is compared, which takes no time
 ir_graph_fields <- c("decls", "vars", "order", "gid0", "def", "reads", "edges", "row_decl", "row_stoch", "row_obs")
 
 ir_graph_checked <- function(ir) {
@@ -185,7 +194,7 @@ ir_graph_checked <- function(ir) {
   invisible(TRUE)
 }
 
-# 列層級的圖與宣告一致
+# Does the row-level graph agree with the declarations?
 ir_check_graph <- function(ir, reads = TRUE) {
   fail <- function(...) stop("jaba.graph: the IR is damaged: ", sprintf(...), call. = FALSE)
   miss <- setdiff(ir_graph_fields, names(ir))
@@ -200,7 +209,7 @@ ir_check_graph <- function(ir, reads = TRUE) {
     fail("the type of some rows does not match their statement")
   }
 
-  # 每個元素由左邊寫到它的那一列定義，只有一列
+  # Each element is defined by the row whose left-hand side writes to it, and by only one row
   n_def <- list()
   for (k in seq_along(ir$decls)) {
     d <- ir$decls[[k]]
@@ -216,7 +225,7 @@ ir_check_graph <- function(ir, reads = TRUE) {
     }
   }
 
-  # 讀取：和宣告的參考一致，元素都存在
+  # Reads: they agree with the references of the declarations, and the elements all exist
   rd <- ir$reads
   var_id <- match(rd$var, names(ir$vars))
   size <- vapply(ir$vars, \(x) prod(x$dims), numeric(1))
@@ -233,7 +242,7 @@ ir_check_graph <- function(ir, reads = TRUE) {
     }
   }
 
-  # 邊 = 定義接上讀取
+  # Edges = definitions joined to reads
   def_all <- rep(NA_integer_, off[length(off)])
   for (v in names(ir$def)) {
     o <- off[match(v, names(ir$vars))]
@@ -246,7 +255,8 @@ ir_check_graph <- function(ir, reads = TRUE) {
     fail("`edges` does not match the reads and definitions")
   }
 
-  # 計算順序：每個宣告一次；決定性宣告排在讀它的決定性宣告前面（同一個強連通分量裡的除外）
+  # Order of computation: each declaration once; a deterministic declaration comes before the deterministic declarations
+  # that read it (except within the same strongly connected component)
   if (!identical(sort(as.integer(ir$order)), seq_along(ir$decls))) fail("`order` does not list every statement once")
   kf <- ir$row_decl[ir$edges$from]
   kt <- ir$row_decl[ir$edges$to]

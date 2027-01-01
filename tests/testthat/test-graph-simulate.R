@@ -1,4 +1,4 @@
-# 用假的擬合：值直接給，不經過引擎
+# With a fake fit: the values are given directly, without an engine
 sim_fit <- function(model, data, values, ..., name = "ecm") {
   g <- jaba_graph(model, data)
   if (...length() > 0L) g <- integrate_out(g, ...)
@@ -55,7 +55,7 @@ test_that("each distribution has the right mean and SD", {
   check(jaba_model({y ~ negative_binomial(3, 2, observed = TRUE)}), 3, sqrt(3 + 9 / 2))
   check(jaba_model({y ~ lognormal(0, .5, observed = TRUE)}), exp(.125), sqrt((exp(.25) - 1) * exp(.25)))
   check(jaba_model({y ~ zero_inflated_poisson(3, .25, observed = TRUE)}), 2.25, sqrt(.75 * (3 + .25 * 9)))
-  # 分位數 p 以下的比例是 p
+  # The proportion below quantile p is p
   al <- jaba_model({y ~ asymmetric_laplace(1, 2, .8, observed = TRUE)})
   expect_error(simulate(sim_fit(al, d, list())), "is not available for asymmetric_laplace()", fixed = TRUE)
   f <- sim_fit(al, d, list(list()), name = "gibbs")
@@ -145,7 +145,7 @@ test_that("priors in simulate(graph): ordered cutpoints, fixed elements, missing
   s <- simulate(g, nsim = 300, seed = 3)
   cut <- sapply(s, \(d) attr(d, "truth")$cut)
   expect_true(all(cut[1:2, ] < cut[3:4, ] & cut[3:4, ] < cut[5:6, ]))
-  # 三個 N(0, 2) 的次序統計量
+  # The order statistics of three N(0, 2)
   expect_equal(mean(cut[5:6, ]), 2 * 0.8463, tolerance = 0.1)
   expect_identical(is.na(s[[1]]$y), is.na(y))
   expect_equal(unique(attr(s[[1]], "truth")$theta[1:200]), 9)

@@ -19,7 +19,7 @@ levels <- jaba_model({
 })
 ecm <- function(objective = "map", integral = NULL) graph_method("ecm", objective, integral)
 says <- function(e) tryCatch({ e; "" }, error = conditionMessage)
-# 引擎的替身：檢查過了就回傳模型
+# A stand-in for the engine: returns the model after the checks
 registerS3method("fit_graph", "jaba_method_ecm", function(method, g) graph_marked_model(g, method$integral), envir = asNamespace("jaba.graph"))
 registerS3method("fit_graph", "jaba_method_gibbs", function(method, g) graph_marked_model(g, method$integral), envir = asNamespace("jaba.graph"))
 
@@ -57,7 +57,7 @@ test_that("fit() stops when the graph does not say how to treat a variable, and 
   expect_match(says(fit(g, ecm())), "how to treat `r` (index rater)", fixed = TRUE)
   expect_no_match(says(fit(g, ecm())), "profile_out")
   expect_match(says(fit(g |> profile_out(r), ecm())), "`r` cannot be maximised together with its SD `sr`", fixed = TRUE)
-  # 抽樣不用說
+  # For sampling, the treatment need not be stated
   expect_no_error(fit(jaba_graph(raters, gdata()), graph_method("gibbs")))
 })
 

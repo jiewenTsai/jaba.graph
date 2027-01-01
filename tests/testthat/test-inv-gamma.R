@@ -1,4 +1,4 @@
-# inv_gamma(alpha, beta)：Stan 的參數化，密度 ∝ x^(-alpha-1) exp(-beta / x)
+# inv_gamma(alpha, beta): the parameterization of Stan, density ∝ x^(-alpha-1) exp(-beta / x)
 
 test_that("inv_gamma() lowers to dinvgamma(shape = alpha, rate = 1 / beta)", {
   m <- jaba_model({

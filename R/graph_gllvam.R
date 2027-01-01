@@ -1,7 +1,7 @@
 # Declaration-level GLLVAM 5-slot canonical view & 4-flag structural-feature bitset.
 # Operates on g$nodes and graph_size(g) in O(#decls) time.
 
-# 式子裡不平滑的函數（讀到未知數的）和馬可夫鏈，各寫成一句話
+# The functions in an expression that are not smooth (and read an unknown) and the Markov chains, one sentence for each
 gllvam_scan_expr_features <- function(expr, unknown_vars) {
   calls <- dsl_calls(expr)
   fn <- vapply(calls, \(e) if (is.name(e[[1L]])) as.character(e[[1L]]) else "", "")
@@ -11,7 +11,8 @@ gllvam_scan_expr_features <- function(expr, unknown_vars) {
     markov = said(dist_is_chain(fn)))
 }
 
-# 文字和 factor 的索引欄換成圖編好的號碼（座標的順序）。自己重編會照字母排，人和題目就對錯了
+# Character and factor index columns are replaced by the numbers that the graph has assigned (the order of the
+# coordinates). Coding them again here would sort them alphabetically, and persons and items would be mismatched
 gllvam_coded <- function(g) {
   used <- unique(unlist(lapply(g$nodes, \(x) all.vars(x$rhs))))
   words <- names(g$data)[vapply(g$data, \(v) is.character(v) || is.factor(v), NA)]
@@ -20,7 +21,8 @@ gllvam_coded <- function(g) {
   g
 }
 
-# 交給 jaba.torch 之前的關卡：敘述裡的每一部分都要有對應的地方，沒有的就停，不能略過
+# The gate before handing over to jaba.torch: every part of a statement must have a counterpart; stop if it has none,
+# never skip it
 gllvam_check_statements <- function(g, allow_3pl, disc_lats, inline_fn) {
   refuse <- function(v, what) {
     graph_stop(sprintf("jaba.torch does not take %s of `%s`.", what, v), more = "Fit the model with another method: ecm(), gibbs() or nuts().")
@@ -49,10 +51,10 @@ gllvam_check_statements <- function(g, allow_3pl, disc_lats, inline_fn) {
   }
 }
 
-# 參數的先驗 normal(m, s, lower = 0)：唯一支援的截斷
+# A parameter with the prior normal(m, s, lower = 0): the only truncation that is supported
 gllvam_above_0 <- function(x) identical(x$dist, "normal") && identical(x$lower, 0) && is.null(x$upper)
 
-# 作答要在分配的範圍裡。超出範圍的作答照樣算得出數字，而且會收斂
+# Responses must be in the range of the distribution. Responses out of range still give numbers, and the fit converges
 gllvam_check_answers <- function(y, v, dist, size = NULL) {
   y <- y[!is.na(y)]
   if (!is.numeric(y) && !is.logical(y) || length(y) == 0L) return()
@@ -74,7 +76,8 @@ gllvam_check_answers <- function(y, v, dist, size = NULL) {
     if (graded) "A column that is no item, such as an id, or a table with one row per answer? See ?jaba_data."))
 }
 
-# 結果的分配 → 連結、線性預測式 eta、其他引數。引數用語言裡唯一的名稱讀（dsl_dists），用 [[ ]]：$ 會比對名稱的開頭
+# The distribution of an outcome -> link, linear predictor eta, other arguments. Arguments are read by their only
+# name in the language (dsl_dists), with [[ ]]: $ matches the start of a name
 gllvam_extract_outcome_link <- function(node, allow_3pl = TRUE, disc_lats = character(), inline_fn = identity) {
   dist <- node$dist %||% ""
   args <- node$args %||% list()
@@ -150,8 +153,9 @@ gllvam_extract_outcome_link <- function(node, allow_3pl = TRUE, disc_lats = char
   no("has_nonlinear_latent", sprintf("outcome `%s` distribution `%s` is not certified in gllvam", node$name, dist))
 }
 
-# 引擎自己會算的非線性函數（神經網路、tanh() 等）：換成「未知的斜率 × 裡面的式子」，剩下的要是線性。
-# 這裡只問潛在變項有哪些、接到哪個索引
+# Nonlinear functions that the engine computes itself (neural networks, tanh() and so on): replaced by "unknown slope ×
+# the expression inside", and what remains must be linear.
+# Here we only ask which latent variables there are and which index they are connected to
 gllvam_open_functions <- function(e, lat_syms) {
   if (!is.call(e) || !any(all.vars(e) %in% lat_syms)) return(e)
   fn <- if (is.name(e[[1L]])) as.character(e[[1L]]) else ""
@@ -163,8 +167,10 @@ gllvam_open_functions <- function(e, lat_syms) {
   e
 }
 
-# 參數換到沒有界限的尺度用的轉換：看詞的範圍和它抽出的形狀，登記的分配也一樣。normal_above_0 是下限 0 的 normal()；
-# uniform() 的兩端是它的引數，不在紀錄的 support 裡。jaba.torch 沒有轉換的範圍在匯出時停（spec_canonical_prior_args()）
+# The transform of a parameter to a scale without bounds: from the range of the word and the shape of a draw, for
+# registered distributions too. normal_above_0 is normal() with a lower bound of 0; the two ends of uniform() are its
+# arguments and not in the support of the record. A range for which jaba.torch has no transform stops at the export
+# (spec_canonical_prior_args())
 gllvam_bijector_of <- function(dist) {
   if (dist == "normal_above_0") return("log")
   range <- dist_range(dist)
@@ -174,14 +180,16 @@ gllvam_bijector_of <- function(dist) {
   else if (identical(range, c(0, Inf))) "log" else "identity"
 }
 
-# 自由的個數：相關矩陣 K(K - 1) / 2，共變異數矩陣 K(K + 1) / 2，機率向量每列少一個（一列加起來是 1）；其他的是元素的個數
+# The number of free values: K(K - 1) / 2 for a correlation matrix, K(K + 1) / 2 for a covariance matrix, one less
+# per row for probability vectors (a row sums to 1); otherwise the number of elements
 gllvam_free_dim <- function(bij, dm) {
   k <- dm[1L]
   as.integer(if (bij == "simplex") prod(dm) - prod(dm) / dm[length(dm)]
     else if (length(dm) != 2L || !bij %in% c("corr", "cov")) prod(dm) else if (bij == "corr") k * (k - 1L) / 2L else k * (k + 1L) / 2L)
 }
 
-# 哪些變數在第一層：每人（單位最多的那一種）一個的。其他就算被積掉也是參數，先驗怎麼寫都可以，它們一律保留分布
+# Which variables are in the first layer: those with one value per person (the kind with the most units). The others are
+# parameters even if they are integrated out; their prior can be written in any way, and they always keep a distribution
 gllvam_units <- function(g, latents, dims) {
   discrete <- Filter(\(v) isTRUE(dist_is_discrete(g$nodes[[v]]$dist)), latents)
   rest <- setdiff(latents, discrete)
@@ -190,14 +198,16 @@ gllvam_units <- function(g, latents, dims) {
   size <- vapply(latents, \(v) as.integer((dims[[v]] %||% 1L)[1L]), 1L)
   most <- max(size[if (length(marked) > 0L) marked else latents])
   top <- names(size)[size == most]
-  # 人和題目剛好一樣多時，看標了 latent() 的（或第一個）用哪個索引
+  # When there are exactly as many persons as items, look at which index is used by the one marked with latent() (or by the
+  # first one)
   cols <- lapply(graph_columns(g), graph_unit_of(g))
   own <- cols[[if (length(marked) > 0L) intersect(marked, top)[1L] else top[1L]]]
   top <- Filter(\(v) length(own) == 0L || length(cols[[v]]) == 0L || any(cols[[v]] %in% own), top)
   union(discrete, top)
 }
 
-# 先驗裡只決定位置的引數。讀到其他引數的未知數（尺度、形狀、相關）放最外層：它和它管的變數一起取最高點時沒有最高點
+# The arguments of a prior that only set the location. Unknowns read by other arguments (scale, shape, correlation) go to
+# the outermost layer: maximised together with the variables they govern, they have no maximum
 gllvam_shape_args <- function(x) x$args[setdiff(names(x$args), dist_place_args(x$dist))]
 
 #' Build the compiled 5-slot GLLVAM view of a `jaba_graph`
@@ -380,13 +390,16 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
     unique(unlist(lapply(cands, \(e) intersect(all.vars(inline_all(e)), non_lat_params))))
   })))
 
-  # 能力的標準差不受這個限制：能力已經積掉。它們太多時（例如每組一個）和其他參數一起用常態
+  # The standard deviations of the abilities are not under this limit: the abilities are already integrated out. When there
+  # are too many of them (for example one per group), they use the normal together with the other parameters
   wide <- sum(vapply(hyper_vars, \(v) prod(dims[[v]] %||% 1L), 1)) > 15
   if (wide) hyper_vars <- Filter(\(v) prod(dims[[v]] %||% 1L) == 1, hyper_vars)
   shaping <- unique(unlist(lapply(nodes[non_lat_params], \(x) lapply(gllvam_shape_args(x), \(e) all.vars(inline_all(e))))))
   hyper_vars <- union(hyper_vars, intersect(shaping, non_lat_params))
 
-  # 參數分兩層：h 是最外層（超參數，或轉換過的單一個數），其他是 u。u 再分常態先驗的（gmrf）和其他的（smooth）
+  # Parameters have two layers: h is the outermost one (hyperparameters, or a single number with a transform), the
+  # others are u.
+  # u is split again into those with a normal prior (gmrf) and the others (smooth)
   layer_of <- list()
   gmrf_blocks <- character()
   smooth_blocks <- character()
@@ -453,7 +466,7 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
       } else {
         {
           p <- nd$args[["p"]] %||% nd$args[["logit"]]
-          # 只寫一個名稱時它就是那個向量，和單位一樣長也是
+          # When only a name is written, it is that vector itself, also when it is as long as the number of units
           graph_width(inline_all(p), dims, data, if (is.name(p)) -1L else as.integer((dims[[dv]] %||% 1L)[1L]))
         }
       }

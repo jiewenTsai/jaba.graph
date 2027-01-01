@@ -1,9 +1,12 @@
-# condition_out() 的原點檢查。條件化的變數（theta）沒有分布，每個值都可以自己平移，尺度是 1。
-# 題目參數一起平移、每一行都能由 theta 接住時，它們的原點沒有定住。方程式和解法見 R/graph_origin.R
+# Origin check of condition_out(). A conditioned variable (theta) has no distribution; each of its values can shift by
+# itself, and its scale is 1.
+# When the item parameters shift together and theta can absorb it in every line, their origin is not fixed. For the
+# equations and how they are solved see R/graph_origin.R
 
-# 回傳 list(loose = 跟著 v 動的節點，沒有就是定住了；line = 讀不懂的那一行)
+# Returns list(loose = the nodes that move with v, fixed if there are none; line = the line that cannot be read)
 #
-# 改圖的時候別的變數還沒說要怎麼處理，先驗有未知參數的（評分者 r ~ normal(0, sr)）當成會積掉
+# While the graph is being changed, it is not yet said how other variables will be treated; those whose prior has unknown
+# parameters (raters r ~ normal(0, sr)) are taken as if they will be integrated out
 graph_origin_free_of <- function(g, v) {
   size <- graph_size(g)
   open <- setdiff(graph_unknown(g), graph_handled(g))
@@ -17,15 +20,16 @@ graph_origin_free_of <- function(g, v) {
   list()
 }
 
-# v 的元素分成塊，同一塊用同一個平移：兩個人各有一列，除了 v 以外讀到的都相同（同一題），平移就一定相同。
-# 所以完整的資料只有一塊，不必一個人一個未知數。回傳每個元素在第幾塊
+# Split the elements of v into blocks; one block uses one shift: when two persons each have a row that reads the same
+# things except for v (the same item), their shifts must be equal.
+# So complete data have only one block, and there is no need for one unknown per person. Returns the block of each element
 origin_blocks <- function(o, v, rows) {
   ir <- o$ir
   id <- origin_row_id(o, rows, v)
   from <- seq_along(rows)
   at <- rows
   link <- list()
-  # 每一列讀到 v 的哪些元素，經過算出來的節點
+  # Which elements of v each row reads, through computed nodes
   while (length(at) > 0L) {
     up <- ir_neighbours(ir, at, "up", with_from = TRUE)
     from <- rep(from, up$n)
@@ -41,7 +45,7 @@ origin_blocks <- function(o, v, rows) {
   match(root, unique(root))
 }
 
-# 列的編號：除了 v 以外讀到的都相同的列，編號相同
+# Row ids: rows that read the same things except for v have the same id
 origin_row_id <- function(o, rows, v) {
   ir <- o$ir
   number <- \(x) match(x, unique(x))
@@ -80,7 +84,8 @@ origin_row_id <- function(o, rows, v) {
   number(out)
 }
 
-# 一個宣告的式子真的用到的參考和列編號。索引已經算好的，裡面的參考（theta[person[n]] 的 person[n]）不算
+# The references and row numbers that the expressions of a declaration really use. When an index is already computed, the
+# references inside it (the person[n] of theta[person[n]]) do not count
 origin_used <- function(o, k) {
   d <- o$ir$decls[[k]]
   code <- origin_code(o, k)
@@ -104,7 +109,7 @@ origin_used <- function(o, k) {
   list(refs = refs[at], index = index)
 }
 
-# v 的元素在式子裡是它那一塊的符號
+# In an expression, an element of v is the symbol of its block
 origin_block_of <- function(o, v, el) {
   block <- o$block[[v]][el]
   if (any(block != block[1L])) origin_split(block)
@@ -114,7 +119,8 @@ origin_block_of <- function(o, v, el) {
   origin_one(o, i)
 }
 
-# 一塊用一個符號，只在 v 前面是固定的數字、而且不是 0 時才對（condition_out() 也只收這種）
+# One symbol per block is correct only if what stands in front of v is a fixed number and not 0 (condition_out() also
+# accepts only this kind)
 origin_check_conditioned <- function(o, eqs) {
   own <- names(Filter(\(p) p$v %in% o$conditioned, o$place))
   if (isTRUE(o$touched) && !any(own %in% unlist(lapply(eqs, names)))) origin_unread("`%s` is multiplied by 0", o$conditioned[1L])

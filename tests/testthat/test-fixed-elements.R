@@ -1,4 +1,5 @@
-# fix()：固定的元素預設不在聯合密度裡，as_data = TRUE 才在。每一種情形都和手算的密度比
+# fix(): by default the fixed elements are not in the joint density, only with as_data = TRUE. Every case is compared with
+# a density computed by hand
 fx <- function(model, data) {
   tr <- dsl_translate(model, data)
   ir <- ir_compile(tr$code, c(data, tr$constants))
@@ -27,7 +28,8 @@ test_that("the fixed elements of a scalar prior are not data for its parameters;
   for (tau in c(0.4, 2)) {
     expect_equal(a$lp(tau = tau, u = u), lhn(tau, 3) + ln(u[9:12], m12[9:12], tau) + lik)
   }
-  # 自由元素列有自己的平均；固定元素是常數，不必給值，給了也不用
+  # The rows of free elements have their own means; the fixed elements are constants, need no values, and given values are
+  # not used
   expect_equal(a$lp(tau = 2, u = replace(u, 1:8, NA)), a$lp(tau = 2, u = u))
   expect_identical(ir_est_elems(a$ir, "u"), 9:12)
   expect_identical(a$ir$held, list(u = 1:8))
@@ -50,7 +52,7 @@ test_that("the fixed elements of a scalar prior are not data for its parameters;
   expect_identical(ir_est_elems(b$ir, "u"), 9:12)
   expect_identical(b$tr$held$u$data_var, "u_fixed")
   expect_match(b$tr$held$u$note, "count as data for `tau`", fixed = TRUE)
-  # 沒有 fix() 的模式沒有這一欄的內容
+  # In a model without fix() this field is empty
   expect_length(fx(jaba_model({
     u ~ normal(0, 1, dim = J)
     y ~ normal(u[g], 1, observed = TRUE)
@@ -103,9 +105,9 @@ test_that("multi_normal(): a partly fixed row has the marginal of its free eleme
   }), dm)
   prior <- lmvn(val[1, ], mu, S) + lmvn(val[3, 2:3], mu[2:3], S[2:3, 2:3]) + ln(val[4, 1], mu[1], sqrt(S[1, 1]))
   expect_equal(a$lp(u = val), prior + lik)
-  # 邊際不是條件
+  # Marginal, not conditional
   expect_false(isTRUE(all.equal(lmvn(val[3, 2:3], mu[2:3], S[2:3, 2:3]), lmvn(val[3, ], mu, S) - ln(val[3, 1], mu[1], sqrt(S[1, 1])))))
-  # 整列固定：預設不算，as_data 算；共變異矩陣由未知的 sd 組成
+  # Whole rows fixed: not counted by default, counted with as_data; the covariance matrix is built from the unknown sd
   w <- ifelse(is.na(dm$fw), 0.3, dm$fw)
   likw <- ln(y, w[cbind(dm$a, dm$b)])
   sg <- c(0.5, 1, 2)
@@ -156,7 +158,7 @@ test_that("dirichlet, wishart and lkj_corr: whole rows and matrices only", {
     }), list(count = count)))
     expect_equal(fx(m, dm)$lp(P = P), sum(apply(P[if (count) 1:3 else c(1, 3), ], 1, ld)) + ln(y, P[cbind(dm$a, dm$b)]))
   }
-  # 整個矩陣固定
+  # The whole matrix fixed
   iw <- \(as) fx(eval(substitute(jaba_model({
     W ~ inv_wishart(4, S) |> fix(S, as_data = as)
     z ~ multi_normal(c(0, 0), W, observed = TRUE)
@@ -210,7 +212,7 @@ test_that("tie() with fix(): the free values once, the fixed ones once per label
     u ~ normal(0, tau, dim = J) |> fix(fv2, as_data = TRUE) |> tie(rep(c("a", NA), c(5, 7)))
     y ~ normal(u[g], 1, observed = TRUE)
   }), dt), "holds different fixed values", fixed = TRUE)
-  # 全部固定：沒有自由參數，也沒有等值限制
+  # All fixed: no free parameters and no equality constraints
   a <- fx(jaba_model({
     tau ~ half_normal(3)
     u ~ normal(0, tau, dim = J) |> fix(m12) |> tie(tl)
@@ -278,8 +280,7 @@ test_that("a variable fixed completely is a constant; it is not an unknown of ot
   expect_length(a$tr$held$u$unknown, 0L)
   expect_match(a$tr$held$tau$note, "holds the value of `tau`", fixed = TRUE)
   expect_false("tau" %in% ir_unknown_vars(a$ir))
-  # tau 由 fix() 給值時，u 的估計法和估計 tau 時一樣；直接寫數字則不是
-  # 整個向量固定
+  # The whole vector fixed
   b <- fx(jaba_model({
     tau ~ half_normal(3)
     u ~ normal(0, tau, dim = J) |> fix(m12)
@@ -290,7 +291,7 @@ test_that("a variable fixed completely is a constant; it is not an unknown of ot
 })
 
 test_that("rows of other variables keep reading the fixed values", {
-  # w 的先驗讀到固定的 u
+  # The prior of w reads the fixed u
   a <- fx(jaba_model({
     tau ~ half_normal(3)
     u ~ normal(0, tau, dim = J) |> fix(f1)
@@ -342,12 +343,12 @@ test_that("held$unknown looks at the elements that the prior of the fixed elemen
   expect_identical(unk(e), character())
   e[[3]][[3]][[2]][[3]] <- quote(s[2])
   expect_identical(unk(e), "s")
-  # 索引向量：只看固定的元素讀到哪一個
+  # Index vector: only look at which element the fixed elements read
   h <- rep(1:2, c(8, 4))
   e[[3]] <- quote(u ~ normal(0, s[h], dim = J) |> fix(fv))
   expect_identical(unk(e, list(h = h)), character())
   expect_identical(unk(e, list(h = 3L - h)), "s")
-  # 經過決定性的量
+  # Through a deterministic quantity
   e <- quote({
     s ~ half_normal(1, dim = 2) |> fix(c(1, NA))
     k <- 2 * s[1]

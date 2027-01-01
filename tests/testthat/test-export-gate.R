@@ -1,4 +1,4 @@
-# 交給 jaba.torch 的每一部分都要有對應的地方，沒有的要停，不能略過
+# Every part handed to jaba.torch must have a place there; a part that has none must stop and not be skipped
 
 gate_data <- function() list(y = rep(c(0, 1, 1), 8), person = rep(1:6, 4), item = rep(1:4, each = 6), N = 6, J = 4, grp = c(1, 1, 2, 2))
 
@@ -61,7 +61,7 @@ test_that("a missing argument and a misspelt name are named", {
   expect_identical(stops(quote(binomial(p = 0.5))), "jaba_model: `s`: binomial() needs n; write binomial(n, p)")
   expect_identical(stops(quote(bernoulli(dim = 2))), "jaba_model: `s`: bernoulli() needs exactly one of p = or logit = or probit =")
   expect_identical(stops(quote(multi_normal(c(0, 0), sd = c(1, 1)))), "jaba_model: `s`: multi_normal() needs exactly one of cov = or prec = or sd = with corr =")
-  # 可以不寫的引數補上預設值，寫在節點上
+  # An argument that may be left out gets its default, which is written on the node
   expect_identical(jaba_graph(jaba_model({
     s ~ pc_sd(2)
     y ~ normal(0, s) |> manifest()

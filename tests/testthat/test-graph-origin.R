@@ -1,4 +1,4 @@
-# 原點和尺度有沒有定住：只從圖讀
+# Whether the origin and the scale are fixed: read only from the graph
 odata <- function(N = 40, J = 6) {
   d <- c(list(N = N, J = J), as.list(expand.grid(person = seq_len(N), item = seq_len(J))))
   d$y <- rep(0:1, length.out = N * J)
@@ -10,7 +10,7 @@ odata <- function(N = 40, J = 6) {
   d$one <- replace(rep(NA_real_, J), 1, 0)
   d
 }
-# b 有自己的平均時，b 也積掉
+# When b has its own mean, b is integrated out too
 ograph <- function(model, data = odata()) {
   g <- jaba_graph(model, data)
   if ("mb" %in% names(g$nodes)) g |> integrate_out(theta, b) else g |> integrate_out(theta)
@@ -19,7 +19,7 @@ origin <- function(model, data = odata()) graph_origin(ograph(model, data))
 ml <- function(model, data = odata()) fit(ograph(model, data), graph_method("ecm", "ml"))
 says <- function(e) tryCatch({ e; "" }, error = conditionMessage)
 registerS3method("fit_graph", "jaba_method_ecm", function(method, g) graph_marked_model(g, method$integral), envir = asNamespace("jaba.graph"))
-# 照印出來的寫法改模型
+# Change the model as the printed lines say
 repaired <- function(model, fix) {
   for (line in lapply(fix, str2lang)) {
     at <- which(vapply(as.list(model$expr)[-1L], \(s) identical(s[[2L]], line[[2L]]), NA)) + 1L
@@ -120,7 +120,7 @@ free <- list(
     theta ~ normal(0, exp(s0 + s1 * x), dim = N)
     y ~ bernoulli(logit = a[item] * (theta[person] - b[item]), observed = TRUE)
   }),
-  # m 在每一行都抵銷，還是沒有定住
+  # m cancels in every line and is still not fixed
   cancels = jaba_model({
     m ~ normal(0, 1)
     b ~ normal(0, 3, dim = J)
@@ -152,7 +152,7 @@ test_that("the message names what moves and one way to fix it", {
   expect_match(msg, "s <- 1", fixed = TRUE)
   expect_match(msg, "ecm(objective = \"map\")", fixed = TRUE)
   expect_identical(origin(free$moderated)$kind, "scale")
-  # "map" 有先驗，不檢查
+  # "map" has priors and is not checked
   expect_no_error(suppressMessages(fit(jaba_graph(free$two_pl, odata()) |> integrate_out(theta), graph_method("ecm", "map"))))
 })
 
@@ -234,7 +234,7 @@ test_that("condition_out() stops when the difficulties can move together", {
   first <- odata()$one
   expect_match(condition(groups, c(odata(), list(which_b = cbind(first, NA)))), "leaves the origin of `b` free", fixed = TRUE)
   expect_identical(condition(groups, c(odata(), list(which_b = cbind(first, first)))), "")
-  # 兩批人沒有共同的題目，一題不夠
+  # Two sets of persons have no common items; one item is not enough
   apart <- odata()
   use <- (apart$item <= 3) == (apart$person <= 20)
   for (v in c("person", "item", "y", "score")) apart[[v]] <- apart[[v]][use]

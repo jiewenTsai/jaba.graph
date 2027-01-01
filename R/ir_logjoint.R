@@ -1,14 +1,18 @@
-# 對照用的聯合對數密度：照 IR 的意思一列一列直接算，不向量化、不改寫、不快取。
-# 用來檢查引擎，所以密度表自己寫一份，不借用任何引擎的；算不出來就停，不猜。
+# Joint log density for reference: computed directly row by row as the IR means it, without vectorizing, rewriting or
+# caching.
+# It is used to check the engines, so it has its own table of densities and borrows from no engine; if something cannot be
+# computed it stops and does not guess.
 
-# 純量分配：logd(x, a) 的 a 是標準名稱的引數清單，每個都是一個數；cdf 給截斷與設限用
+# Scalar distributions: the a of logd(x, a) is the list of arguments with standard names, each one number; cdf is for
+# truncation and censoring
 ref_dists <- local({
   int <- function(x, lo = 0, hi = Inf) x == floor(x) && x >= lo && x <= hi
   lse <- function(v) {
     m <- max(v)
     if (!is.finite(m)) m else m + log(sum(exp(v - m)))
   }
-  # 類別機率的對數：cum(k) = P(y <= k) 的兩個尾巴，選離 0 遠的那邊相減
+  # Log of a category probability: from the two tails of cum(k) = P(y <= k), take the difference on the side that is
+  # farther from 0
   ordinal <- function(x, eta, cut, p) {
     K <- length(cut) + 1L
     if (!int(x, 1, K)) return(-Inf)
@@ -28,7 +32,7 @@ ref_dists <- local({
       lcdf = \(q, a, lower) stats::pexp(q, a$rate, lower.tail = lower, log.p = TRUE)),
     dgamma = list(logd = \(x, a) stats::dgamma(x, shape = a$shape, scale = a$scale, log = TRUE),
       lcdf = \(q, a, lower) stats::pgamma(q, shape = a$shape, scale = a$scale, lower.tail = lower, log.p = TRUE)),
-    # rate = 1 / beta，密度 beta^shape / Gamma(shape) x^(-shape - 1) exp(-beta / x)
+    # rate = 1 / beta, density beta^shape / Gamma(shape) x^(-shape - 1) exp(-beta / x)
     dinvgamma = list(logd = \(x, a) {
       if (x <= 0) return(-Inf)
       -a$shape * log(a$rate) - lgamma(a$shape) - (a$shape + 1) * log(x) - 1 / (a$rate * x)
@@ -44,7 +48,7 @@ ref_dists <- local({
       lcdf = \(q, a, lower) stats::plogis(q, a$location, a$scale, lower.tail = lower, log.p = TRUE)),
     dweib = list(logd = \(x, a) stats::dweibull(x, a$shape, a$scale, log = TRUE),
       lcdf = \(q, a, lower) stats::pweibull(q, a$shape, a$scale, lower.tail = lower, log.p = TRUE)),
-    # P(sigma > u) = alpha 的指數分配；精準度 tau = 1 / sigma^2 的版本
+    # The exponential distribution with P(sigma > u) = alpha; the version for the precision tau = 1 / sigma^2
     dpc_sd = list(logd = \(x, a) stats::dexp(x, -log(a$alpha) / a$u, log = TRUE),
       lcdf = \(q, a, lower) stats::pexp(q, -log(a$alpha) / a$u, lower.tail = lower, log.p = TRUE)),
     dpc_prec = list(logd = \(x, a) {
@@ -63,7 +67,7 @@ ref_dists <- local({
     dbern_probit = list(logd = \(x, a) if (!int(x, 0, 1)) -Inf else stats::pnorm(a$eta, lower.tail = x == 1, log.p = TRUE)),
     dbern_cloglog = list(logd = \(x, a) if (!int(x, 0, 1)) -Inf else if (x == 1) log(-expm1(-exp(a$eta))) else -exp(a$eta)),
     dpois_log = list(logd = \(x, a) stats::dpois(x, exp(a$log_lambda), log = TRUE)),
-    # u = tau * asinh(z) - nu，sinh(u) ~ N(0, 1)
+    # u = tau * asinh(z) - nu, sinh(u) ~ N(0, 1)
     dshash = list(logd = \(x, a) {
       z <- (x - a$mu) / a$sigma
       u <- a$tau * asinh(z) - a$nu
@@ -86,7 +90,7 @@ ref_dists <- local({
       }
     }),
     dloglik = list(logd = \(x, a) a$ll),
-    # 有向量引數的反應分配
+    # Response distributions with vector arguments
     dcat = list(vec = "prob", logd = \(x, a) {
       if (any(a$prob < 0)) stop("a probability is negative", call. = FALSE)
       if (!int(x, 1, length(a$prob))) -Inf else log(a$prob[x]) - log(sum(a$prob))
@@ -106,7 +110,7 @@ ref_dists <- local({
   )
 })
 
-# 多變量分配：x 是向量或矩陣
+# Multivariate distributions: x is a vector or a matrix
 ref_mv_dists <- local({
   logdet <- function(m, what) {
     if (!isTRUE(all.equal(m, t(m), tolerance = 1e-8))) stop(sprintf("%s is not symmetric", what), call. = FALSE)
@@ -139,7 +143,7 @@ ref_mv_dists <- local({
   )
 })
 
-# log(F(hi) - F(lo))：lcdf(q, lower) 是 log F 或 log(1 - F)。兩個都在右尾時用右尾相減
+# log(F(hi) - F(lo)): lcdf(q, lower) is log F or log(1 - F). When both are in the right tail, subtract right tails
 ref_log_mass <- function(lcdf, lo, hi) {
   if (lo >= hi) return(-Inf)
   if (lo == -Inf) return(if (hi == Inf) 0 else lcdf(hi, TRUE))
@@ -209,7 +213,7 @@ ir_logjoint <- function(ir, values, by = c("total", "row")) {
     elems[as.integer(names(sp))] <- sp
   }
 
-  # 值：觀測到的資料照資料；其他元素一律來自 values
+  # Values: observed data as in the data; all other elements come from values
   fun_env <- list2env(ir_ref_funs(), parent = asNamespace("stats"))
   env <- list2env(ir$inputs, parent = fun_env)
   det_vars <- unique(vapply(Filter(\(d) d$type == "determ", ir$decls), `[[`, character(1), "target"))
@@ -231,7 +235,7 @@ ir_logjoint <- function(ir, values, by = c("total", "row")) {
       }
       out[seen] <- raw[seen]
     }
-    # 決定性的元素由模式算
+    # Deterministic elements are computed by the model
     if (v %in% det_vars) {
       d <- ir$def[[v]]
       out[!is.na(d) & !ir$row_stoch[ifelse(is.na(d), 1L, d)]] <- NA_real_
@@ -276,7 +280,7 @@ ir_logjoint <- function(ir, values, by = c("total", "row")) {
     }
   }
 
-  # 一個隨機列的分配：引數的值，與 logd／lcdf
+  # The distribution of one stochastic row: the values of its arguments, and logd / lcdf
   dist_of <- function(g) {
     rw <- row_of(g)
     fr <- frame_of(rw)
@@ -337,7 +341,8 @@ ir_logjoint <- function(ir, values, by = c("total", "row")) {
     dist = vapply(ir$decls, `[[`, "", "dist")[kd], logdens = logdens)
 }
 
-# dinterval 的列：反應有值時檢查它在區間裡；被設限（NA）時是反應的分配落在區間裡的機率
+# A dinterval row: when the response has a value, check that it is in the interval; when it is censored (NA), the
+# probability that the distribution of the response falls in the interval
 ref_interval <- function(ir, g, rw, fr, code, ev, dist_of, elems) {
   args <- ir_dist_args(rw$d)
   cuts <- ev(args$c, fr, "the limits", g)
@@ -354,13 +359,14 @@ ref_interval <- function(ir, g, rw, fr, code, ev, dist_of, elems) {
   ref_log_mass(\(q, lower) p$sc$lcdf(q, p$args, lower), lo, hi)
 }
 
-# 式子裡讀到、但沒有值的變數（錯誤訊息用）
+# The variables that an expression reads but that have no value (for error messages)
 ir_ref_missing <- function(e, fr, ir) {
   vars <- intersect(all.vars(e), names(ir$vars))
   vars[vapply(vars, \(v) anyNA(get(v, envir = fr)), logical(1))]
 }
 
-# 函數：IR 的內建函數、使用者登記的函數，以及 mixture() 展開用的 lpdf_*、log_mix、log_mix_k（在這裡重寫）
+# Functions: the built-in functions of the IR, the functions registered by the user, and the lpdf_*, log_mix and log_mix_k
+# used when mixture() is expanded (rewritten here)
 ir_ref_funs <- function() {
   mix <- function(lw, lps) {
     v <- lw + lps

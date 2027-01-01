@@ -1,5 +1,7 @@
-# 三個引擎共同的算圖界面：fit(圖, 方法)。方法是一個物件，帶著引擎的名稱和引數。
-# 這裡只檢查圖和方法合不合，真正的計算由引擎的 fit_graph() 方法做
+# The graph interface shared by the three engines: fit(graph, method). A method is an object that carries the name of the
+# engine and the arguments.
+# Here we only check whether the graph and the method fit together; the real computation is done by the engine's
+# fit_graph() method
 
 #' @importFrom generics fit
 #' @export
@@ -41,7 +43,8 @@ fit.jaba_graph <- function(object, method, ...) {
 #' @return `graph_method()`: an object of class `jaba_method`. `fit_graph()`: a fit. `graph_marked_model()`: a model.
 #' @export
 #' @keywords internal
-# 方法沒說的能力用這一份。ecm、gibbs、nuts 三列給只寫名稱的呼叫（graph_method("ecm", "ml")）；引擎自己的方法都帶 capabilities
+# What a method can do when it does not say so itself. The rows ecm, gibbs and nuts serve calls that give only a name
+# (graph_method("ecm", "ml")); the methods of the engines all carry their own capabilities
 graph_default_capabilities <- function(name) {
   base <- list(
     mode = "point",
@@ -64,7 +67,7 @@ graph_default_capabilities <- function(name) {
 }
 
 graph_method <- function(name, objective = NULL, integral = NULL, args = list(), capabilities = NULL) {
-  # 使用者寫的那一行，停下時照抄
+  # The line that the user wrote, copied as it is when we stop
   up <- sys.parent()
   call <- if (up > 0L && identical(deparse1(sys.call(up)[[1L]]), name)) match.call(sys.function(up), sys.call(up), envir = parent.frame(2L))
   caps <- graph_default_capabilities(name)
@@ -96,7 +99,7 @@ print.jaba_method <- function(x, ...) {
   invisible(x)
 }
 
-# 圖和方法合不合。不合就停下，印出可以跑的那幾行
+# Do the graph and the method fit together? If not, stop and print the lines that can be run
 graph_check_fit <- function(g, method, name = "g") {
   treated <- graph_treated(g)
   caps <- method_caps(method)
@@ -130,7 +133,7 @@ graph_check_fit <- function(g, method, name = "g") {
   }
   if (method$name == "nuts") graph_check_nuts(g, treated)
   if (maximises || identical(caps$mode, "bayes") || identical(caps$mode, "vi")) graph_check_maximised(g, method, name)
-  # 有 cut_from() 時，方法把它拆成兩個圖，各自再檢查
+  # With cut_from() the method splits it into two graphs, and each is checked again
   if (isTRUE(caps$requires_gllvam) && !any(c("cut_from", "given") %in% treated)) {
     view <- graph_gllvam_view(g)
     graph_gllvam_validate(view, method)
@@ -141,11 +144,11 @@ graph_check_fit <- function(g, method, name = "g") {
   invisible(TRUE)
 }
 
-# 沒有資料讀到的未觀察節點是預測，不能擬合
+# An unobserved node that no data read is a prediction and cannot be fitted
 graph_check_predictions <- function(g) {
   read <- unique(unlist(lapply(g$nodes, \(x) graph_kids(g, x))))
   for (x in g$nodes) if (x$op == "~" && !x$observed && !x$name %in% names(g$data) && !x$name %in% read) {
-    # 先看是不是別的敘述打錯字，讀了一個不存在的名字
+    # First see whether another statement has a typing error and reads a name that does not exist
     known <- c(unlist(lapply(g$nodes, `[[`, "vars")), names(g$data))
     for (z in g$nodes) {
       lost <- setdiff(all.vars(z$rhs), known)
@@ -158,13 +161,14 @@ graph_check_predictions <- function(g) {
   }
 }
 
-# NUTS 要抽所有連續的變數，離散的要先加總
+# NUTS has to draw all continuous variables; discrete ones must first be summed out
 graph_check_nuts <- function(g, treated) {
   discrete <- vapply(g$nodes, \(x) isTRUE(dist_is_discrete(x$dist)), NA)
   out <- names(treated)[treated == "integrate_out"]
   summed <- out[discrete[out]]
   sum_out <- \(v) graph_code(if (length(v) > 0L) list(list(do = "integrate_out", vars = v)))
-  # |> latent() 只說它是潛在變數，nuts() 直接抽。寫了 integrate_out() 才停
+  # |> latent() only says that it is a latent variable, and nuts() draws it directly. Stop only if integrate_out() was
+  # written
   asked <- unlist(lapply(Filter(\(a) a$do == "integrate_out", g$actions), `[[`, "vars"))
   bad <- asked[!discrete[asked]]
   if (length(bad) > 0L) {
@@ -177,7 +181,7 @@ graph_check_nuts <- function(g, treated) {
   }
 }
 
-# 缺失的作答只是拿掉那幾列
+# Missing responses: only those rows are left out
 graph_note_missing <- function(g) {
   size <- graph_size(g)
   for (x in g$nodes) if (x$observed && !x$name %in% graph_unknown(g)) {
@@ -187,12 +191,14 @@ graph_note_missing <- function(g) {
   }
 }
 
-# 取最大的變數有索引欄時說一聲：每人一個值的話，係數、標準誤和 AIC 都不能用。從圖分不出來，所以一定印
+# Say so when a maximised variable has an index column: with one value per person, the coefficients, the standard errors
+# and AIC cannot be used. The graph cannot tell, so this is always printed
 graph_note_maximised <- function(g, what = NULL) {
   cols <- graph_columns(g)
   gone <- graph_with(g, c("integrate_out", "condition_out"))
   v <- Filter(\(v) length(cols[[v]]) > 0L, setdiff(graph_unknown(g), gone))
-  # 已經積掉每人的變數時，只有用同一個索引的變數才可能是一人一個。題目參數沒有問題，不用說
+  # When the variable of each person is already integrated out, only variables that use the same index can have one value
+  # per person. Item parameters are no problem and need not be mentioned
   units <- unlist(cols[gone])
   if (length(units) > 0L) v <- Filter(\(v) any(cols[[v]] %in% units), v)
   if (length(v) == 0L) return(invisible())
@@ -200,23 +206,23 @@ graph_note_maximised <- function(g, what = NULL) {
   message(sprintf("Maximised: %s. If a variable here has one value per person, the coefficients are biased, and AIC and standard errors are not valid.", each))
 }
 
-# 同一個方法換目標時怎麼寫
+# How to write the same method with another objective
 objective_code <- function(method, objective) {
   if (isTRUE(method_caps(method)$prior_argument)) return(sprintf("%s(parameters = \"point\"%s)", method$name, if (objective == "ml") ", prior = FALSE" else ""))
   sprintf("%s(objective = \"%s\")", method$name, objective)
 }
 
-# 取最大的方法：每個需要決定的變數都要處理過，而且真的有最大值
+# Methods that maximise: every variable that needs a decision must have been treated, and there must really be a maximum
 graph_check_maximised <- function(g, method, name) {
   treated <- graph_treated(g)
   removed <- names(treated)[treated %in% c("integrate_out", "condition_out")]
   profiled <- names(treated)[treated == "profile_out"]
   self <- sprintf("%s(%s)", method$name, if (identical(method$objective, "ml")) "objective = \"ml\"" else "")
   if (isTRUE(method_caps(method)$prior_argument)) self <- objective_code(method, method$objective)
-  # 從還沒取最大的圖寫起，加上要積掉的
+  # Write from the graph before anything is maximised, and add the ones to be integrated out
   first <- Filter(\(a) a$do != "profile_out", g$actions)
   with_int <- \(v) graph_code(c(first, list(list(do = "integrate_out", vars = v))))
-  # 標準差也取最大的變數沒有最大值
+  # A variable whose standard deviation is also maximised has no maximum
   scales <- lapply(stats::setNames(nm = profiled), \(v) setdiff(graph_scale_of(g, v), removed))
   for (v in profiled) if (length(scales[[v]]) > 0L) {
     graph_stop(sprintf("`%s` cannot be maximised together with its SD `%s`: there is no maximum.", v, scales[[v]][1L]),
@@ -224,12 +230,13 @@ graph_check_maximised <- function(g, method, name) {
   }
   open <- graph_undeclared(g, names(treated), removed)
   if (isTRUE(method_caps(method)$keeps_distributions)) {
-    # 這個方法替每個先驗未知的參數保留分布，只需要知道哪個變數是一人一個
+    # This method keeps a distribution for every parameter whose prior has unknowns; it only needs to know which variable
+    # has one value per person
     size <- vapply(graph_size(g), \(s) as.integer(s$dim[1L]), 1L)
     open <- open[if (any(size[removed] >= max(size[open$node], 0L))) integer() else size[open$node] == max(size[open$node], 0L), , drop = FALSE]
   }
   if (nrow(open) > 0L) {
-    # 觀察變數缺了幾個值，又被別的節點讀到
+    # An observed variable misses some values and is read by another node
     gaps <- Filter(\(v) isTRUE(g$nodes[[v]]$observed), open$node)
     if (length(gaps) > 0L) {
       graph_stop(sprintf("`%s` has missing values and another variable reads it, so the missing values are unknowns.", gaps[1L]),
@@ -247,7 +254,7 @@ graph_check_maximised <- function(g, method, name) {
     graph_stop(sprintf("The graph does not say how to treat %s.%s", what,
       if (nothing && nrow(open) > 1L) "\n  Integrate out the variable that has one value per person. Run one of these:" else ""),
       c(vapply(choose, \(v) sprintf("fit(%s, %s)", with_int(v), self), ""),
-        # 單位不同的變數（人在學校裡），ecm() 不一定能一起積掉
+        # For variables with different units (persons in schools), ecm() cannot always integrate them out together
         if (!nothing && !all(open$node %in% graph_same_unit(g, removed))) sprintf("fit(%s, gibbs())", graph_code(Filter(\(a) !a$do %in% c("integrate_out", "profile_out"), g$actions))),
         if (can_max) sprintf("fit(%s, %s)", graph_code(c(g$actions, list(list(do = "profile_out", vars = open$node)))), max_self)),
       if (nothing && length(unique(open$index)) > 1L) "If all of them are fixed group effects, write them as X %*% beta in the model.")
@@ -264,13 +271,14 @@ graph_check_maximised <- function(g, method, name) {
   }
 }
 
-# mixture() 在 IR 裡換了名稱，用使用者寫的那一行
+# mixture() has another name in the IR; use the line that the user wrote
 graph_line_name <- function(g, node) {
   if (node %in% names(g$nodes)) return(node)
   setdiff(names(g$nodes)[vapply(g$nodes, \(x) isTRUE(x$observed), NA)], names(graph_ir(g)$def))[1L]
 }
 
-# "ml" 時原點和尺度要定住，見 R/graph_origin.R。讀不懂的行只警告，照跑
+# With "ml" the origin and the scale must be fixed, see R/graph_origin.R. A line that cannot be read only gives a
+# warning, and the fit runs
 graph_check_origin <- function(g, method, name) {
   x <- graph_origin(g)
   say <- \(v) paste0("`", v, "`", collapse = " and ")
@@ -297,9 +305,10 @@ graph_check_origin <- function(g, method, name) {
     sprintf("fit(%s, %s)", name, objective_code(method, "map")))
 }
 
-# 取最大而在 "ml" 時不能取最大的變數（只看索引欄）：
-#   什麼都沒處理，而且有兩個以上不同索引欄的變數取最大；或含有所有積掉的變數共同的欄；
-#   或沒有共同的欄，而包含其中一個積掉的變數全部的欄，還有別的欄
+# The maximised variables that cannot be maximised with "ml" (only the index columns are looked at):
+#   nothing has been treated, and two or more variables with different index columns are maximised; or the variable
+#   contains the columns shared by all integrated variables;
+#   or there are no shared columns, and it contains all columns of one of the integrated variables and other columns too
 graph_ml_loses <- function(g, removed, maximised) {
   cols <- graph_columns(g)
   maximised <- Filter(\(v) length(cols[[v]]) > 0L && !dist_is_discrete(g$nodes[[v]]$dist), maximised)
@@ -313,7 +322,8 @@ graph_ml_loses <- function(g, removed, maximised) {
   Filter(\(v) if (length(unit) > 0L) all(unit %in% cols[[v]]) else any(vapply(held, \(h) all(h %in% cols[[v]]) && !all(cols[[v]] %in% h), NA)), maximised)
 }
 
-# "ml" 拿掉取最大的變數的先驗，只出現在那些先驗裡的參數就不在目標裡了
+# "ml" removes the priors of the maximised variables; parameters that appear only in those priors are then no longer in
+# the objective
 graph_check_left_out <- function(g, method, name, removed) {
   unknown <- setdiff(graph_unknown(g), removed)
   size <- graph_size(g)
@@ -329,7 +339,7 @@ graph_check_left_out <- function(g, method, name, removed) {
       sprintf("fit(%s, %s)", name, objective_code(method, "map"))))
 }
 
-# v 的先驗裡，尺度那幾個引數讀到的未知數；寫在外面的 sb * z[item] 也算
+# The unknowns read by the scale arguments in the prior of v; sb * z[item], written outside, counts too
 graph_scale_of <- function(g, v) {
   x <- g$nodes[[v]]
   inside <- unlist(lapply(x$args[names(x$args) %in% c("sigma", "sd", "cov", "prec", "s", "scale")], \(e) graph_roots(g, e)))
@@ -345,7 +355,8 @@ graph_integrals <- function(g, integral) graph_integral(integral, graph_with(g, 
 #' @export
 graph_marked_model <- function(g, integral = NULL, default = list()) {
   out <- graph_with(g, "integrate_out")
-  # 舊標記的變數保留它自己的方法；|> latent() 則交由引擎依分配自動選取（連續 quadrature / 離散 enumerate）
+  # Variables with an old marker keep their own method; for |> latent() the engine chooses by the distribution
+  # (continuous quadrature / discrete enumerate)
   marked <- names(g$nodes)[vapply(g$nodes, \(x) !is.null(x$mark) && !identical(x$mark, "latent"), NA)]
   how <- graph_integral(integral, out)
   spec <- lapply(stats::setNames(nm = out), \(v) {
@@ -355,12 +366,13 @@ graph_marked_model <- function(g, integral = NULL, default = list()) {
   })
   spec <- Filter(Negate(is.null), spec)
   model <- if (length(spec) == 0L) g$model else do.call(dsl_set_inference, c(list(g$model), spec))
-  # 引擎只積掉圖上寫的變數，其他的不能自己決定
+  # The engine integrates out only the variables written in the graph; it must not decide on others by itself
   attr(model, "integrated") <- out
   model
 }
 
-# 交叉的隨機效果（人和題目都積掉）：不支援混合交叉的方法才強制全用 laplace()
+# Crossed random effects (persons and items both integrated out): laplace() for all is forced only for methods that do
+# not support mixed crossed effects
 graph_default_crossed <- function(g, method) {
   caps <- method_caps(method)
   if (isTRUE(caps$supports_crossed_mixed) || identical(caps$mode, "mcmc")) return(method)
@@ -382,7 +394,8 @@ graph_default_crossed <- function(g, method) {
   method
 }
 
-# 積掉的連續變數裡，互相交叉的：先用宣告層索引欄檢查，避免觸發列級 IR 展開
+# The integrated continuous variables that are crossed with each other: check first with the index columns of the
+# declaration level, to avoid triggering the expansion of the row-level IR
 graph_crossed <- function(g) {
   vars <- Filter(\(v) !dist_is_discrete(g$nodes[[v]]$dist) && (is.null(g$nodes[[v]]$mark) || identical(g$nodes[[v]]$mark, "latent")), graph_with(g, "integrate_out"))
   if (length(vars) < 2L) return(character())
@@ -410,16 +423,16 @@ graph_crossed <- function(g) {
     anyDuplicated(p[, 1L]) > 0L && anyDuplicated(p[, 2L]) > 0L
   }
   hit <- vapply(vars, \(v) any(vapply(setdiff(vars, v), \(w) many(unit[[v]], unit[[w]]), NA)), NA)
-  # 有一對交叉時，全部都相連
+  # If one pair is crossed, all of them are connected
   if (any(hit)) vars else character()
 }
 
-# 積分方法寫成模型的標記
+# Write the integration method as a marker of the model
 graph_mark <- function(x) {
   Filter(Negate(is.null), switch(x$name, quadrature = list("quadrature", n_points = x$n_points), grid = list("grid", nodes = x$nodes %||% if (!is.null(x$n_points)) seq(-7, 7, length.out = x$n_points)), list(x$name)))
 }
 
-# integral = 寫一個方法時給唯一的連續變數，寫清單時照名稱
+# integral = : one method goes to the only continuous variable, a list goes by name
 graph_integral <- function(integral, vars) {
   if (is.null(integral)) return(list())
   if (inherits(integral, "jaba_integral")) {

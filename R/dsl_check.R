@@ -1,7 +1,9 @@
-# 前端的檢查：敘述是一列一列算的，所以式子裡只能有逐元素的函數，加上真的支援的列內彙總函數。
-# 看不懂或會改變意思的寫法在這裡停下來，不交給引擎猜。
+# Checks of the front end: statements are computed row by row, so an expression may hold only elementwise functions,
+# plus the reducers within a row that are really supported.
+# Notation that is not understood or would change the meaning stops here; the engine is not left to guess.
 
-# 逐元素的函數（每列一個數進、一個數出）。引擎不一定每個都有；沒有的由引擎自己報錯
+# Elementwise functions (one number in and one number out per row). Not every engine has all of them; an engine reports
+# the missing ones itself
 dsl_elementwise <- c(
   "+", "-", "*", "/", "^", "(", "%%", "%/%", "==", "!=", "<", "<=", ">", ">=", "&", "|", "!", "xor",
   "exp", "expm1", "log", "log1p", "log2", "log10", "sqrt", "abs", "sign", "floor", "ceiling", "round", "trunc", "signif",
@@ -11,12 +13,13 @@ dsl_elementwise <- c(
   "ifelse", "pmin", "pmax", "is.na", "as.numeric", "as.double", "as.integer",
   "ilogit", "expit", "logit", "iprobit", "phi", "probit", "icloglog", "cloglog", "pow", "equals", "step", "logfact",
   "loggam", "stukel", "softplus", "log_cosh", "log_mix", "log_mix_k",
-  # R 的密度、分布與分量函數
+  # The density, distribution and quantile functions of R
   as.vector(outer(c("d", "p", "q"), c("norm", "lnorm", "gamma", "beta", "exp", "t", "logis", "nbinom", "binom", "pois",
     "unif", "weibull", "chisq", "cauchy", "f", "geom"), paste0))
 )
 
-# 連結函數與 R 分布函數的引數順序（dsl_rename_funs() 用；exp() 之類只收一個引數）
+# Argument order of the link functions and the R distribution functions (for dsl_rename_funs(); exp() and the like take
+# only one argument)
 dsl_link_args <- list(
   pnorm = c("q", "mean", "sd", "lower.tail", "log.p"),
   plogis = c("q", "location", "scale", "lower.tail", "log.p"),
@@ -27,8 +30,9 @@ dsl_link_args <- list(
 dsl_one_arg <- c("exp", "expm1", "log1p", "log2", "log10", "sqrt", "abs", "sign", "floor", "ceiling", "lgamma", "digamma",
   "trigamma", "tanh", "sinh", "cosh", "sin", "cos", "tan", "icloglog", "cloglog", "logfact", "loggam", "step", "softplus", "log_cosh")
 
-# 有額外引數的連結函數改寫成標準形式：pnorm(x, m, s) → phi((x - m) / s)，lower.tail = FALSE 變號，
-# qnorm(p, m, s) → m + s * probit(p)，log(x, base) → log(x) / log(base)。引數已經改寫過
+# Rewrite link functions with extra arguments in standard form: pnorm(x, m, s) -> phi((x - m) / s), lower.tail = FALSE
+# flips the sign, qnorm(p, m, s) -> m + s * probit(p), log(x, base) -> log(x) / log(base). The arguments have already
+# been rewritten
 dsl_link_call <- function(e, fn) {
   args <- as.list(e)[-1]
   nm <- names(args) %||% rep("", length(args))
@@ -83,7 +87,8 @@ dsl_link_call <- function(e, fn) {
   if (is.null(loc)) out else call("+", par(loc), out)
 }
 
-# 只用到資料的式子的求值環境：資料，加上 IR 的函數（式子裡的 plogis 已改名成 ilogit）
+# Evaluation environment for expressions that use data only: the data plus the functions of the IR (plogis in the
+# expression has already been renamed to ilogit)
 dsl_fold_env <- function(ctx) {
   up <- parent.env(ctx$env)
   if (identical(up, baseenv())) up <- asNamespace("stats")
@@ -91,7 +96,8 @@ dsl_fold_env <- function(ctx) {
   list2env(as.list(ctx$env, all.names = TRUE), parent = funs)
 }
 
-# 使用者的函數：options(jaba.graph.custom_funs = ) 或模式所在環境裡的函數（R 內建套件的不算）
+# User functions: options(jaba.graph.custom_funs = ) or functions in the environment of the model (those of R's built-in
+# packages do not count)
 dsl_user_fun <- function(fn, ctx) {
   f <- getOption("jaba.graph.custom_funs", list())[[fn]]
   if (is.null(f) && is.environment(ctx$fun_env)) {
@@ -105,8 +111,8 @@ dsl_base_fun <- function(f) {
   environmentName(e) %in% c("base", "stats", "utils", "methods", "graphics", "grDevices", "tools", "parallel")
 }
 
-# 使用者的函數是不是逐元素：同一組數一次給向量、一次一個一個給，結果要一樣。
-# 試不出來（報錯、或給一個數時回傳的不是一個數）就放行，由引擎決定
+# Is a user function elementwise? The same numbers, given once as a vector and once one by one, must give the same
+# result. If the trial does not tell (an error, or not one number back for one number), let it pass; the engine decides
 dsl_probe_fun <- function(f, args) {
   try1 <- function(vals) {
     at <- function(j) lapply(vals, \(v) if (length(v) == 3L) v[j] else v)
@@ -131,11 +137,12 @@ dsl_probe_fun <- function(f, args) {
   try1(mk(c(0.31, 0.62, 0.47))) && try1(mk(c(1, 3, 2)))
 }
 
-# 檢查式子裡的函數，回傳改寫後的式子。
-# - 逐元素的函數與彙總函數：往裡面檢查
-# - 其他函數（cumsum、rev、sort ……）只用到資料時，照 R 的意思在整份資料上算一次，換成常數
-# - 其他函數用到模式裡的量：停下來，說明怎麼寫
-# in_red：在彙總函數裡（名稱是整個向量）；in_idx：在 [ ] 裡
+# Check the functions in an expression; returns the rewritten expression.
+# - elementwise functions and reducers: check inside them
+# - other functions (cumsum, rev, sort ...) that use data only: computed once over the whole data, with R's meaning, and
+#   replaced by a constant
+# - other functions that use quantities of the model: stop and say how to write it
+# in_red: inside a reducer (a name is the whole vector); in_idx: inside [ ]
 dsl_check_funs <- function(e, ctx, where, in_red = FALSE, in_idx = FALSE) {
   if (!is.call(e)) return(e)
   walk <- function(x, red = in_red, idx = in_idx) if (dsl_is_empty(x)) x else dsl_check_funs(x, ctx, where, red, idx)
@@ -205,8 +212,9 @@ dsl_check_funs <- function(e, ctx, where, in_red = FALSE, in_idx = FALSE) {
   paste0(dsl_reducers, "()", collapse = ", ")), call. = FALSE)
 }
 
-# 取整數與取餘數：對連續的未知數是一段一段的常數，中間是跳躍，梯度到處是 0。類別變數可以（(z - 1) %% 2）。
-# user：使用者的函數，看它的內容裡有沒有用到
+# Rounding and remainders: for a continuous unknown they are piecewise constant with jumps in between, and the gradient
+# is 0 everywhere. Allowed for categorical variables ((z - 1) %% 2).
+# user: a user function; look at whether its body uses them
 dsl_round_funs <- c("round", "signif", "floor", "ceiling", "trunc", "as.integer", "%%", "%/%")
 
 dsl_check_rounding <- function(e, ctx, where, user = NULL) {
@@ -224,8 +232,10 @@ dsl_check_rounding <- function(e, ctx, where, user = NULL) {
   paste(roots, collapse = "`, `"), roots[1], roots[1], roots[1]), call. = FALSE)
 }
 
-# fix() 的值要在先驗的範圍裡：lower、upper、uniform() 的兩端，與分配本身的範圍。範圍外的密度是 0，各引擎的處理不一樣，
-# 所以在這裡停。界限上的值可以（lognormal() 與 inv_gamma() 的 0 除外，那裡密度是 0）。界限含未知數時不檢查
+# The values of fix() must be in the range of the prior: lower, upper, both ends of uniform(), and the range of the
+# distribution itself. Outside the range the density is 0 and the engines treat that differently, so stop here. Values
+# on a bound are allowed (except 0 for lognormal() and inv_gamma(), where the density is 0). Bounds that contain
+# unknowns are not checked
 dsl_check_fix <- function(name, vals, dims, stmt, dist, ctx) {
   vals <- as.vector(vals)
   set <- which(!is.na(vals))
@@ -270,7 +280,8 @@ dsl_check_fix <- function(name, vals, dims, stmt, dist, ctx) {
 dsl_random_funs <- c("sample", "sample.int", paste0("r", c("norm", "unif", "exp", "gamma", "beta", "binom", "pois", "t", "chisq",
   "cauchy", "logis", "lnorm", "nbinom", "geom", "hyper", "weibull", "f", "multinom", "Wishart", "signrank", "wilcox")))
 
-# 只用到資料、但不是逐元素的函數：在整份資料上算一次，存成常數，回傳它的名稱（長度 1 時直接回傳數字）
+# Functions that use data only but are not elementwise: computed once over the whole data and stored as a constant;
+# returns its name (or the number itself when the length is 1)
 dsl_fold <- function(e, ctx, where, fn) {
   advice <- sprintf("compute it before the model and give the result in `data`: %s", deparse1(e))
   if (any(all.names(e) %in% dsl_random_funs)) {
@@ -297,11 +308,12 @@ dsl_fold <- function(e, ctx, where, fn) {
   as.name(nm)
 }
 
-# 式子在一列裡的形狀：len 是長度（不知道時 NA），wide 是有沒有切片或整個向量，by_row 是有沒有逐列的索引。
-# 順便檢查彙總函數（引數在一列裡算，名稱是整個向量）：
-# - sum(a[p])、sum(X %*% a) 在每一列只剩一個數，不是整個向量的和
-# - 長度不同時不循環補齊
-# n 是逐列索引的列數
+# The shape of an expression within one row: len is the length (NA if unknown), wide whether there is a slice or a whole
+# vector, by_row whether there is an index that varies by row.
+# Also checks the reducers (arguments are computed within one row, a name is the whole vector):
+# - sum(a[p]) and sum(X %*% a) have only one number left in each row, not the sum of the whole vector
+# - no recycling when the lengths differ
+# n is the number of rows of the per-row index
 dsl_shape <- function(e, ctx, where, in_red = FALSE) {
   one <- list(len = 1L, wide = FALSE, by_row = FALSE, n = 1L)
   if (is.name(e) && nzchar(as.character(e))) {
@@ -349,7 +361,7 @@ dsl_shape <- function(e, ctx, where, in_red = FALSE) {
     ss <- lapply(args, dsl_shape, ctx = ctx, where = where, in_red = in_red)
     if (length(ss) == 0L) return(one)
     if (!in_red || !fn %in% dsl_elementwise) {
-      # 不在彙總函數裡（長度由 dsl_rows() 看），或使用者的函數（長度不知道）
+      # Not inside a reducer (dsl_rows() looks at the length), or a user function (length unknown)
       return(list(len = if (in_red) NA_integer_ else 1L, wide = in_red && any(vapply(ss, `[[`, NA, "wide")),
         by_row = any(vapply(ss, `[[`, NA, "by_row")), n = max(vapply(ss, `[[`, 1L, "n"))))
     }
@@ -386,7 +398,8 @@ dsl_shape <- function(e, ctx, where, in_red = FALSE) {
   list(len = 1L, wide = FALSE, by_row = any(vapply(ss, `[[`, NA, "by_row")), n = max(vapply(ss, `[[`, 1L, "n")))
 }
 
-# 訊息裡的式子：dsl_matmul() 改寫成的 inprod(X[X_row, ], b) 還原成使用者寫的 X %*% b
+# Expressions in messages: inprod(X[X_row, ], b), as rewritten by dsl_matmul(), goes back to the X %*% b that the user
+# wrote
 dsl_show <- function(e, ctx) {
   back <- function(x) {
     if (!is.call(x)) return(x)
@@ -400,7 +413,7 @@ dsl_show <- function(e, ctx) {
   deparse1(back(e))
 }
 
-# 有沒有一個切片跟著列走（X[row, ]）
+# Is there a slice that moves with the row (X[row, ])?
 dsl_row_slice <- function(e, ctx) {
   if (!is.call(e) || dsl_is_reducer(e)) return(FALSE)
   if (identical(e[[1]], as.name("["))) {
@@ -410,7 +423,8 @@ dsl_row_slice <- function(e, ctx) {
   any(vapply(as.list(e)[-1], dsl_row_slice, NA, ctx = ctx))
 }
 
-# 一個敘述的全部式子。只用到資料的向量、矩陣引數由 dsl_constant() 整個算好，不在這裡拆
+# All expressions of one statement. Vector and matrix arguments that use data only are computed as a whole by
+# dsl_constant() and are not taken apart here
 dsl_check_stmt <- function(s, ctx) {
   where <- if (isTRUE(s$standalone_ll) && length(s$lhs_vars) > 0L) paste(s$lhs_vars, collapse = "_") else s$name
   chk <- function(e) {
@@ -442,7 +456,8 @@ dsl_check_stmt <- function(s, ctx) {
   s
 }
 
-# 只用到資料的索引在這裡求值，檢查它落在變數的維度裡。模式裡有敘述的變數（可能有缺失）不檢查缺失
+# Indices that use data only are evaluated here, to check that they fall within the dimensions of the variable.
+# Variables that have a statement in the model (they may have missing values) are not checked for missing values
 dsl_check_index <- function(e, ctx, where) {
   if (!is.call(e)) return(e)
   if (identical(e[[1]], as.name("[")) && is.name(e[[2]])) {
@@ -471,8 +486,10 @@ dsl_check_index <- function(e, ctx, where) {
   e
 }
 
-# 一列一個值的向量（或矩陣的列）卻用單位的索引去讀：curve[person] 的 curve 應該一人一個值。
-# 維度檢查抓不到，因為索引沒有超出範圍。每個索引值都重複、而且只讀到前半的時候才警告（y[prev] 這種往前一列的不算）
+# A vector with one value per row (or the rows of a matrix) but read with the index of a unit: the curve of
+# curve[person] should have one value per person.
+# The check of the dimensions cannot catch it, because the index is not out of range. Warn only when at most the first
+# half is read (y[prev], which goes back one row, does not count)
 dsl_check_unit <- function(val, size, ix, e, v, axis, ctx) {
   if (axis != 1L || !is.name(ix) || !v %in% c(ctx$data_names, ctx$determ_names) || size < 4 || length(val) != size) return(invisible())
   top <- suppressWarnings(max(as.numeric(val), na.rm = TRUE))
@@ -482,7 +499,7 @@ dsl_check_unit <- function(val, size, ix, e, v, axis, ctx) {
   v, as.integer(size), as.character(ix), deparse1(e), as.integer(top), as.character(ix), as.integer(top), v, as.character(ix)), call. = FALSE)
 }
 
-# 索引的求值環境：資料與常數；x[i, j] 逐元素取
+# Evaluation environment for indices: data and constants; x[i, j] is taken elementwise
 dsl_index_env <- function(ctx) {
   env <- dsl_fold_env(ctx)
   for (nm in names(ctx$constants)) env[[nm]] <- ctx$constants[[nm]]
@@ -490,7 +507,8 @@ dsl_index_env <- function(ctx) {
   env
 }
 
-# 一維敘述裡名稱的軸：有軸名的長度 n 向量要和左邊（與彼此）同一軸。回傳這一軸的名稱（沒有就是 NULL）
+# The axes of the names in a one-dimensional statement: vectors of length n with an axis name must be on the same axis as
+# the left-hand side (and as each other). Returns the name of this axis (NULL if there is none)
 dsl_row_axis <- function(e, ctx, n, where, axis = NULL) {
   from <- where
   walk <- function(x) {

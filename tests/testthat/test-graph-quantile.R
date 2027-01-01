@@ -1,4 +1,4 @@
-# 能力 theta 由作答 y 測量，反應時間 t 用分位數迴歸
+# The ability theta is measured by the responses y, and the response time t has a quantile regression
 qd <- c(list(N = 30, J = 4, y = rep(0:1, length.out = 120), t = seq(-1, 1, length.out = 120), x = rep(1:3, 40)), as.list(expand.grid(person = 1:30, item = 1:4)))
 q_says <- function(model, ...) {
   g <- integrate_out(jaba_graph(model, qd), ...)
@@ -30,10 +30,10 @@ test_that("an ability measured by other outcomes is stopped at quantiles other t
   expect_match(q_says(m, theta), "The slope of `theta` in `t` is biased at quantile 0.9, because `theta` is measured by other outcomes", fixed = TRUE)
   m <- with_lines(t ~ asymmetric_laplace(l[item] + r * theta[person], s, .5, observed = TRUE))
   expect_identical(q_says(m, theta), "runs")
-  # 經過 <- 讀到也算
+  # Reading it through <- also counts
   m <- with_lines(eta <- r * theta[person], t ~ asymmetric_laplace(l[item] + eta, s, .9, observed = TRUE))
   expect_match(q_says(m, theta), "measured by other outcomes", fixed = TRUE)
-  # 沒有讀到能力
+  # The ability is not read
   m <- with_lines(t ~ asymmetric_laplace(l[item] + r * x, s, .9, observed = TRUE))
   expect_identical(q_says(m, theta), "runs")
 })
@@ -45,7 +45,7 @@ test_that("a person effect with an estimated SD takes up the misfit, and gives a
   expect_match(q_says(m, theta, z), "the person effect `z` does not take up the misfit", fixed = TRUE)
   m <- with_lines(z ~ normal(0, sz, dim = N), t ~ asymmetric_laplace(l[item] + r * theta[person] + x * z[person], s, .9, observed = TRUE))
   expect_match(q_says(m, theta, z), "does not take up the misfit", fixed = TRUE)
-  # 能力寫在速度的分布裡，是同一個模型
+  # With the ability written in the distribution of the speed, it is the same model
   m <- with_lines(z ~ normal(r * theta, sz, dim = N), t ~ asymmetric_laplace(l[item] - z[person], s, .9, observed = TRUE))
   expect_match(q_says(m, theta, z), "is modelled at quantile 0.9 with the person effect `z`", fixed = TRUE)
 })
@@ -73,7 +73,7 @@ test_that("a density written by hand is said not to be checked", {
 test_that("the way out names the person effect, also when nothing was integrated out", {
   d <- list(N = 20, I = 4, person = rep(1:20, 4), item = rep(1:4, each = 20), y = rep(0:1, 40), lt = sin(1:80))
   try_ <- function(line, more = quote(sb <- 1), out = character()) {
-    # 沒有用到的變數會被當成預測，所以只留用到的
+    # Variables that are not used would be taken as predictions, so only the used ones are kept
     body <- bquote({
       theta ~ normal(0, 1, dim = N)
       sz ~ half_normal(1)
@@ -100,7 +100,7 @@ test_that("the way out names the person effect, also when nothing was integrated
     expect_error(try_(quote(be[item] + rho[item] * theta[person] - zeta[person]), out = out),
       "The slopes of `theta` in `lt` differ too much between items at quantile 0.9.*use one slope for all items")
     expect_warning(try_(quote(be[item] + r * theta[person] - zeta[person]), out = out), "with the person effect `zeta`", fixed = TRUE)
-    # 題目效果的標準差要估，也不能代替個人變數
+    # An item effect whose standard deviation is estimated cannot replace the person variable either
     expect_error(try_(quote(be[item] + r * theta[person]), quote(sb ~ half_normal(1)), out), "because `theta` is measured by other outcomes", fixed = TRUE)
   }
 })

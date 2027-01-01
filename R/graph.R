@@ -1,9 +1,13 @@
-# 圖：模型的敘述加上資料。第一層，只說模型是什麼，不說怎麼算。
+# The graph: the statements of the model plus the data. First layer: it says only what the model is, not how to compute
+# it.
 #
-# 圖裡存的是敘述（照使用者寫的式子）、資料、座標和一串動作。資料只有這一份，不展開、不轉型。
-# 每個敘述記下它讀到哪些節點、用哪些索引欄讀。每一列的東西（大小、IR）用到才算，放在 cache，可以丟掉。
-#   node：name（左邊的名稱）、lhs（左邊的式子）、op（"~" 或 "<-"）、rhs（右邊，不含 dim、observed 和算法標記）、
-#         dist、observed、mark（舊寫法的算法標記）、reads（讀到的節點，見 graph_reads()）
+# The graph stores the statements (the expressions as the user wrote them), the data, the coordinates and a sequence of
+# actions. There is only this one copy of the data, neither expanded nor converted.
+# Each statement records which nodes it reads and with which index columns. Row-level things (size, IR) are computed only
+# when needed; they are kept in cache and can be thrown away.
+#   node: name (name of the left-hand side), lhs (expression of the left-hand side), op ("~" or "<-"), rhs (right-hand
+#         side, without dim, observed and algorithm markers),
+#         dist, observed, mark (algorithm marker of the old notation), reads (the nodes it reads, see graph_reads())
 
 #' Build the graph of a model and its data
 #'
@@ -47,7 +51,8 @@ jaba_graph <- function(model, data, coords = NULL) {
   g
 }
 
-# 一個敘述。式子保留使用者寫的樣子，只拿掉 dim、observed 和算法標記（它們另外記）
+# One statement. The expression stays as the user wrote it; only dim, observed and the algorithm markers are taken out
+# (they are recorded separately)
 graph_node <- function(s) {
   parsed <- dsl_statement(s)
   lhs <- s[[2L]]
@@ -83,9 +88,11 @@ graph_node <- function(s) {
     lower = parsed$lower, upper = parsed$upper)
 }
 
-# 式子讀到的節點，每個參考一筆：var、index（每一軸一個字串，整個變數是 character(0)）、cols（索引欄，名稱是第幾軸）。
-# 索引本身是節點時（例如 z[person] 拿來當索引）不算索引欄，裡面的欄也不算，那個節點自己另有一筆。
-# 只有資料欄才算索引欄，範圍（1:K）和整軸（空的）不算
+# The nodes that an expression reads, one entry per reference: var, index (one string per axis; character(0) for the
+# whole variable), cols (index columns, whose names are the number of the axis).
+# When the index itself is a node (for example z[person] used as an index), it is not an index column, and neither are
+# the columns inside it; that node has its own entry.
+# Only data columns are index columns; ranges (1:K) and whole axes (empty) are not
 graph_reads <- function(e, nodes) {
   out <- list()
   walk <- function(e) {
@@ -119,11 +126,15 @@ graph_reads <- function(e, nodes) {
 
 graph_kids <- function(g, x) setdiff(unique(vapply(x$reads, `[[`, "", "var")), x$name)
 
-# 每個節點的形狀和觀察到幾個。只讀敘述和資料，不展開成列；讀不出來的是 NA。
-# 隨機節點：資料裡有就是資料的形狀。沒有的話是寫的 dim 加上分配一次抽出的形狀（詞的 out），和 torch.distributions 的
-# batch shape、event shape 一樣：vector 多一軸 K，matrix 是 K × K；K 是第一個向量或矩陣引數的寬度。
-# lkj_corr(eta, dim = K) 的 dim 就是 K。只抽一個向量時（dim 是 1）沒有前面那一軸，和翻譯出來的一樣。
-# 算出來的節點：它讀到的變數裡最大的那個。這只是估的，所以 K 不從算出來的節點讀（NA）
+# The shape of each node and how many of its values are observed. Reads only statements and data, without expanding
+# to rows; NA where it cannot be read.
+# Stochastic node: the shape of the data if there are data. Otherwise the written dim plus the shape of one draw (out
+# of the word), as batch shape and event shape in torch.distributions: a vector adds one axis of length K, a matrix
+# is K x K; K is the width of the first vector or matrix argument.
+# In lkj_corr(eta, dim = K) dim is K itself. With a single vector (dim is 1) the first axis is absent, as in the
+# translation.
+# Computed node: the largest of the variables that it reads. This is an estimate only, so K is never read from a computed
+# node (NA)
 graph_shapes <- function(g, data = g$data) {
   env <- list2env(data, parent = g$model$env %||% baseenv())
   of_data <- \(v) as.integer(dim(data[[v]]) %||% length(data[[v]]))
@@ -136,7 +147,7 @@ graph_shapes <- function(g, data = g$data) {
   }
   shape <- function(x) {
     if (!is.null(dims[[x$name]])) return()
-    dims[[x$name]] <<- NA_integer_  # 先佔位：繞回自己時不再算
+    dims[[x$name]] <<- NA_integer_  # a placeholder: not computed again when the path comes back to itself
     if (x$vars[1L] %in% names(data)) return(dims[[x$name]] <<- of_data(x$vars[1L]))
     for (v in graph_kids(g, x)) shape(g$nodes[[v]])
     dims[[x$name]] <<- if (x$op == "~") {
@@ -152,7 +163,7 @@ graph_shapes <- function(g, data = g$data) {
       if (length(seen) > 0L) seen[[which.max(vapply(seen, prod, 1))]] else 1L
     }
   }
-  # 用來當索引的欄要在資料或節點裡
+  # A column that is used as an index must be in the data or a node
   for (x in g$nodes) for (rd in x$reads) for (cl in rd$cols) {
     miss <- setdiff(all.vars(str2lang(cl)), c(names(data), names(g$nodes)))
     if (length(miss) > 0L) stop(sprintf("jaba_graph: `%s` (used to index `%s` in `%s`) is not in `data`", miss[1L], rd$var, x$name), call. = FALSE)
@@ -161,7 +172,8 @@ graph_shapes <- function(g, data = g$data) {
   lapply(g$nodes, \(x) list(dim = dims[[x$name]], observed = if (x$vars[1L] %in% names(data)) sum(!is.na(data[[x$vars[1L]]])) else 0L))
 }
 
-# 式子給的向量有多寬：最後一軸的長度。逐項看式子，讀不出來時是 NA（不猜）。n 是有幾個單位：式子裡每單位一個的變數算 1
+# How wide the vector of an expression is: the length of its last axis. Goes through the expression term by term; NA
+# when it cannot be read (no guess). n is the number of units: a variable with one value per unit counts as 1
 graph_width <- function(e, dims, data, n = -1L) {
   shape <- \(x) {
     v <- as.character(x)
@@ -173,7 +185,7 @@ graph_width <- function(e, dims, data, n = -1L) {
   if (!is.call(e)) return(NA_integer_)
   f <- deparse1(e[[1L]])
   if (f == "[") {
-    # 最後一個索引：空著是整列，1:K 是 K 個，其他是一個
+    # The last index: empty is the whole row, 1:K is K values, anything else is one
     whole <- identical(e[[length(e)]], quote(expr = ))
     if (whole) return(if (known(e[[2L]])) utils::tail(shape(e[[2L]]), 1L) else NA_integer_)
     k <- e[[length(e)]]
@@ -185,11 +197,12 @@ graph_width <- function(e, dims, data, n = -1L) {
   size <- vapply(args, graph_width, 1L, dims = dims, data = data, n = n)
   if (f == "c") return(sum(size))
   if (f %in% c("(", "+", "-", "*", "/", "^", "exp", "log", "softmax")) return(max(size))
-  # 只有資料的式子，例如 rep(1 / C, C)、diag(K)
+  # An expression of data only, for example rep(1 / C, C) or diag(K)
   tryCatch(utils::tail(dim(v <- eval(e, data, baseenv())) %||% length(v), 1L), error = \(e) NA_integer_)
 }
 
-# 每個節點有幾個值、幾個是觀察到的。敘述讀不出形狀時才展開成列，看 IR
+# How many values each node has and how many are observed. Expands to rows and looks at the IR only when the
+# statements do not give the shape
 graph_size <- function(g) {
   if (is.null(g$cache$size)) {
     size <- graph_shapes(g)
@@ -210,7 +223,7 @@ graph_size <- function(g) {
 }
 graph_dims <- function(g) lapply(graph_size(g), `[[`, "dim")
 
-# 現在三個引擎讀的 IR
+# The IR that the three engines read now
 graph_ir <- function(g) {
   if (is.null(g$cache$ir)) {
     graph_check_predictions(g)
@@ -225,13 +238,13 @@ graph_ir <- function(g) {
   g$cache$ir
 }
 
-# 引擎看到的資料：座標的名稱已經換成編號
+# The data as the engine sees them: the names of the coordinates have been replaced by numbers
 graph_data <- function(g) {
   graph_ir(g)
   g$cache$data
 }
 
-# 節點後面的說明：幾個值、觀察到沒有、怎麼處理
+# The note after a node: how many values, observed or not, how it is treated
 graph_tag <- function(g, x) {
   s <- graph_size(g)[[x$name]]
   n <- prod(s$dim)
@@ -240,7 +253,7 @@ graph_tag <- function(g, x) {
   sprintf("  [%s]", paste(c(shape, seen, graph_treatment(g, x$name)), collapse = ", "))
 }
 
-# 改圖的動作怎麼處理這個變數，印在樹上
+# How the actions that change the graph treat this variable, printed on the tree
 graph_treatment <- function(g, v) {
   do <- graph_treated(g)[v]
   if (is.na(do)) return()
@@ -261,11 +274,12 @@ print.jaba_graph <- function(x, operations = FALSE, width = getOption("width"), 
   invisible(x)
 }
 
-# 每個觀察到的變數一棵樹，照模型的順序。同一個節點只展開一次。沒有連到資料的節點自己一棵
+# One tree per observed variable, in the order of the model. The same node is expanded only once. A node not connected to
+# data is a tree of its own
 graph_tree <- function(g, operations = FALSE, width = 80L) {
   out <- character()
   seen <- character()
-  # head：這一行前面的線，pre：下面各行前面的線
+  # head: the lines drawn before this row; pre: the lines drawn before the rows below it
   line <- function(head, pre, text, more, tag = "") {
     room <- max(20L, width - nchar(head))
     parts <- if (nchar(text) <= room) text else strwrap(text, room, exdent = 2L)
@@ -303,7 +317,7 @@ graph_tree <- function(g, operations = FALSE, width = 80L) {
     v <- if (is.name(e)) as.character(e) else if (ref) as.character(e[[2L]]) else ""
     if (is.name(e) && v %in% names(g$nodes)) return(node(v, head, pre, label))
     if (ref) {
-      # 讀一個節點的某些元素：先印怎麼讀，再印那個節點和索引裡的節點
+      # Reading some elements of a node: first print how it is read, then that node and the nodes in the index
       kids <- unique(vapply(graph_reads(e, names(g$nodes)), `[[`, "", "var"))
       line(paste0(head, label), pre, deparse1(e), length(kids) > 0L)
       return(branch(stats::setNames(as.list(kids), rep("", length(kids))), pre, \(k, nm, h, p) node(k, h, p)))

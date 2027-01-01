@@ -1,4 +1,4 @@
-# 圖的鄰居存成兩個整數向量，沒改過的圖不重複檢查
+# The neighbours in the graph are stored as two integer vectors, and a graph that was not changed is not checked again
 
 graph_case <- function() {
   code <- quote({

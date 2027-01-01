@@ -1,4 +1,4 @@
-# 切點式子是不是遞增；ifelse() 沒走到的分支
+# Whether cutpoint expressions are increasing; the branches that ifelse() does not take
 
 cut_data <- list(y = c(1L, 2L, 3L, 2L), person = c(1L, 1L, 2L, 2L), item = c(1L, 2L, 1L, 2L), N = 2L, J = 2L,
   w = c(1, 2), ww = c(-1, 2), dc = rbind(c(0, 1), c(1, 2)), db = rbind(c(0, 1), c(2, 1)), g = c(0, 1, 1, 0), zz = 1)
@@ -118,7 +118,7 @@ test_that("one number per row with one set of cutpoints, and a first cutpoint pl
     y ~ ordered_logistic(x, b + p * x, observed = TRUE)
   })
   expect_equal(dens(shifted, d, list(p = .4, b = b)), hand(d$y, d$x, outer(.4 * d$x, b, "+")) + prior, tolerance = 1e-10)
-  # 每列的數可能是負的：還是要停
+  # The number of each row can be negative: it must still stop
   expect_error(dsl_translate(jaba_model({
     p ~ normal(0, 1)
     b ~ normal(0, 5, dim = 2) |> ordered()
@@ -132,7 +132,7 @@ test_that("one number per row with one set of cutpoints, and a first cutpoint pl
   })
   expect_equal(dens(gaps, d, list(c1 = -1, gap = c(.7, 1.1))), hand(d$y, d$x, matrix(c(-1, -.3, .8), 12, 3, byrow = TRUE)) +
     stats::dnorm(-1, 0, 5, log = TRUE) - 1.8, tolerance = 1e-10)
-  # 有一步沒有任何一項變大，或間距可能是負的
+  # In one step no term gets larger, or the gaps can be negative
   expect_error(dsl_translate(jaba_model({
     c1 ~ normal(0, 5)
     gap ~ exponential(1, dim = 2)

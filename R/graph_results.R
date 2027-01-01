@@ -1,5 +1,6 @@
-# fit() 的結果記得自己的圖和方法。讀結果的函數先查這張圖能不能給這種結果，能就交給引擎，不能就停下，
-# 印出可以跑的那幾行。規則只看圖和索引欄，不看數字
+# The result of fit() remembers its graph and method. Functions that read results first check whether this graph can give
+# this kind of result; if it can, they hand over to the engine, and if not they stop
+# and print the lines that can be run. The rules look only at the graph and the index columns, not at the numbers
 
 graph_fit_result <- function(fit, g, method) {
   if (is.null(fit)) return(fit)
@@ -63,7 +64,8 @@ graph_name_elements <- function(g, names) {
   data.frame(at = at, name = out[at])
 }
 
-# 方法寫成使用者會打的程式。換一項時其他引數照抄
+# Write the method as the code that a user would type. When one item is changed, the other arguments are copied as they
+# are
 method_code <- function(method, ..., name = method$name) {
   call <- if (name == method$name) method$call
   args <- as.list(call)[-1L]
@@ -71,7 +73,7 @@ method_code <- function(method, ..., name = method$name) {
   args[names(new)] <- new
   args <- Filter(Negate(is.null), args)
   if (identical(args$objective, "map") && is.null(new$objective)) args$objective <- NULL
-  # variational() 不寫 objective，寫要不要先驗
+  # variational() does not write objective; it writes whether there is a prior
   if (name == method$name && isTRUE(method_caps(method)$prior_argument)) {
     args$prior <- if (identical(args$objective, "ml")) FALSE
     args$objective <- NULL
@@ -79,7 +81,8 @@ method_code <- function(method, ..., name = method$name) {
   sprintf("%s(%s)", name, paste(names(args), vapply(args, deparse1, ""), sep = " = ", collapse = ", "))
 }
 
-# 重新擬合的寫法，每一行都先查過圖和方法合不合。從原本的動作拿掉 drop，補上忘了積掉的
+# How to write the refit; for every line it has been checked that the graph and the method fit together. Takes drop out
+# of the original actions and adds what was forgotten to be integrated out
 refit_lines <- function(g, method, objective = "ml", drop = c("profile_out", "cut_from"), name = "ecm") {
   new <- if (identical(method_caps(method)$mode, "point")) method$name else name
   base <- Filter(\(a) !a$do %in% drop, g$actions)
@@ -112,7 +115,7 @@ result_stop <- function(why, runs, wrap = "%s", more = character()) {
   graph_stop(why, sprintf(wrap, runs), more)
 }
 
-# 取最大的變數裡，讓 AIC 和標準誤不能用的（規格的第 1 到 3 條）
+# Among the maximised variables, those that make AIC and standard errors unusable (rules 1 to 3 of the specification)
 graph_overfit <- function(g) {
   treated <- graph_treated(g)
   removed <- names(treated)[treated %in% c("integrate_out", "condition_out")]
@@ -145,7 +148,7 @@ check_overfit <- function(f, what) {
   v <- bad$vars[1L]
   if (bad$rule == "discrete") result_stop(sprintf("%s is not valid here: `%s` is discrete and was maximised.", what, v), runs, wrap)
   if (bad$rule == "same") {
-    # 概似：改成 b 也取最大，兩個都是題目參數
+    # Likelihood: change it so that b is maximised too; both are item parameters
     if (likelihood) {
       h <- g
       h$actions <- lapply(h$actions, \(a) utils::modifyList(a, list(vars = setdiff(a$vars, bad$partner))))
@@ -164,7 +167,7 @@ check_overfit <- function(f, what) {
   result_stop(sprintf("%s is not valid here: `%s` has one value for each %s and was maximised.", what, v, paste(bad$cols[[1L]], collapse = " and ")), runs, wrap)
 }
 
-# 有分位數迴歸的觀察變數
+# Is there an observed variable with quantile regression?
 quantile_outcome <- function(g) {
   hit <- Filter(\(x) isTRUE(x$observed) && identical(x$dist, "asymmetric_laplace"), g$nodes)
   length(hit) > 0L
@@ -208,7 +211,8 @@ logLik.jaba_graph_fit <- function(object, ...) {
 #' @export
 nobs.jaba_graph_fit <- function(object, ...) graph_nobs(graph_of(object))$n
 
-# 有資料的獨立單位有幾個，和那是哪一欄。優先走宣告層計數，避免為 nobs() 急切展開列級 IR
+# How many independent units have data, and which column that is. Counting at the declaration level is preferred, to avoid
+# eagerly expanding the row-level IR for nobs()
 graph_nobs <- function(g) {
   has_censor <- any(vapply(g$nodes, \(x) !is.null(x$censor), logical(1)))
   out <- graph_with(g, c("integrate_out", "condition_out"))
@@ -235,7 +239,7 @@ graph_nobs <- function(g) {
   ir <- graph_ir(g)
   dist <- vapply(ir$decls, `[[`, "", "dist")[ir$row_decl]
   row <- which(ir$row_obs & ir$row_stoch)
-  # 設限的那一行只是 y 的另一種寫法，y 觀察到時不另外算
+  # The censoring line is only another way to write y; it is not counted separately when y is observed
   cens <- row[dist[row] %in% "dinterval"]
   if (length(cens) > 0L) {
     seen <- vapply(cens, \(k) any(ir$row_obs[setdiff(ir_neighbours(ir, k, "up"), k)]), NA)
@@ -260,7 +264,7 @@ graph_nobs <- function(g) {
   if (max(each) > 1) list(n = as.integer(max(each)), what = name(which.max(each))) else rows
 }
 
-# 好幾個模型用同一個 n 才能比：沒有積掉變數的那個會數成列數
+# Several models can be compared only with the same n: the one without integrated variables would count the rows
 common_nobs <- function(fits) {
   n <- lapply(fits, \(f) graph_nobs(graph_of(f)))
   n[[which.min(vapply(n, `[[`, 1L, "n"))]]
@@ -279,7 +283,7 @@ graph_fits <- function(fits, what) {
   fits
 }
 
-# 一個模型給一個數字，好幾個給一張表
+# One model gives one number, several give a table
 information_table <- function(fits, k, name, call) {
   ll <- lapply(fits, stats::logLik)
   df <- vapply(ll, \(l) as.numeric(attr(l, "df")), 1)
@@ -361,7 +365,7 @@ coef.jaba_graph_fit <- function(object, ...) {
   if (is.null(names(out))) out else out[not_integrated(object, names(out))]
 }
 
-# laplace() 的眾數不是參數
+# The modes of laplace() are not parameters
 not_integrated <- function(f, names) {
   if (is.null(names)) return(TRUE)
   !sub("\\[.*$", "", sub("^(alr|chol)\\((.*)\\)$", "\\2", names)) %in% graph_with(graph_of(f), "integrate_out")
@@ -381,7 +385,8 @@ confint.jaba_graph_fit <- function(object, parm, level = 0.95, ...) {
   out[not_integrated(object, rownames(out)), , drop = FALSE]
 }
 
-# 用 <- 寫的量：抽樣時逐次算，取分位數。最大值時是 delta 法，導數用中央差分
+# Quantities written with <-: for sampling, compute them draw by draw and take quantiles. For a maximum use the delta
+# method, with derivatives from central differences
 derived_limits <- function(f, v, level) {
   g <- graph_of(f)
   lost <- intersect(graph_all_roots(g, v), graph_with(g, "integrate_out"))
@@ -389,7 +394,7 @@ derived_limits <- function(f, v, level) {
   ir <- graph_ir(g)
   plan <- sim_plan(ir)
   given <- setdiff(graph_unknown(g), graph_with(g, "integrate_out"))
-  # 只重算 <- 的那幾行
+  # Recompute only the <- lines
   drawn <- unlist(lapply(Filter(\(x) x$op == "~", g$nodes), `[[`, "vars"), use.names = FALSE)
   compute <- function(at) {
     values <- ir$values
@@ -424,14 +429,14 @@ derived_limits <- function(f, v, level) {
   out
 }
 
-# 沒收斂時不在最大值，標準誤和對數概似都沒有意義
+# Without convergence it is not at the maximum, and neither the standard errors nor the log-likelihood mean anything
 check_converged <- function(f, what) {
   ok <- f$converged %||% if (!is.null(f$convergence)) f$convergence == 0
   if (!isFALSE(ok)) return(invisible())
   m <- method_of(f)
   rounds <- f$iterations
   code <- graph_code(graph_of(f)$actions)
-  # 還沒到上限就停：多跑幾輪沒有用
+  # Stopped before reaching the limit: more rounds do not help
   if (m$name == "ecm" && length(rounds) == 1L && rounds < (m$args$max_iter %||% Inf) - 1) {
     classes <- Filter(\(v) dist_is_discrete(graph_of(f)$nodes[[v]]$dist), graph_with(graph_of(f), "integrate_out"))
     graph_stop(sprintf("%s needs a converged fit; this one stopped after %d rounds, and more rounds do not help.", what, as.integer(rounds)),
@@ -471,7 +476,7 @@ need_ecm <- function(f, what) {
   graph_stop(sprintf("%s is not available after %s() yet.", what, method_of(f)$name), sprintf("fit(%s, ecm(objective = \"ml\"))", graph_code(graph_of(f)$actions)))
 }
 
-# 兩個擬合的目標和資料要相同，才能比 AIC 或做概似比檢定
+# Two fits must have the same objective and the same data before their AIC can be compared or a likelihood ratio test done
 check_comparison <- function(f0, f1, what) {
   g <- list(graph_of(f0), graph_of(f1))
   m <- list(method_of(f0), method_of(f1))
@@ -487,7 +492,7 @@ check_comparison <- function(f0, f1, what) {
   if (!identical(y[[1L]][order(names(y[[1L]]))], y[[2L]][order(names(y[[2L]]))])) {
     graph_stop("The two fits use different data, or the same rows in a different order.", more = "Fit both models to the same rows in the same order.")
   }
-  # 同名的索引欄要把同樣的列分在一起。只換編號沒關係
+  # Index columns with the same name must group the same rows together. If only the numbering differs, that is fine
   cols <- lapply(g, \(h) unique(unlist(graph_columns(h))))
   for (v in intersect(cols[[1L]], cols[[2L]])) {
     x <- lapply(g, \(h) as.vector(get_dat(h)[[v]]))

@@ -1,4 +1,5 @@
-# 改圖的動作：模型不變，決定每個未知數怎麼處理。圖記的是一串動作，順序照使用者寫的
+# Actions that change the graph: the model stays the same, and they decide how each unknown is treated. The graph records
+# a sequence of actions, in the order in which the user wrote them
 
 #' Decide how each unknown is treated
 #'
@@ -63,7 +64,7 @@ given <- function(g, fit, ...) {
       stop(sprintf("given(): `%s` has %s elements in the fit and %s in this model", v, paste(a, collapse = " x "), paste(b, collapse = " x ")), call. = FALSE)
     }
   }
-  # 題名對不上時，第 3 題可能是另一題
+  # If the item names do not match, item 3 may be another item
   for (k in intersect(names(first$coords), names(g$coords))) {
     if (!identical(as.character(first$coords[[k]]), as.character(g$coords[[k]]))) {
       stop(sprintf("given(): the names of `%s` are not the same, or not in the same order, in the fit and in this model", k), call. = FALSE)
@@ -104,7 +105,7 @@ graph_act <- function(g, do, vars, from = NULL, fit = NULL) {
     if (!v %in% unknown) stop(sprintf("%s(): `%s` is %s, not an unknown of the model", do, v,
       if (g$nodes[[v]]$op == "<-") "computed from others" else "observed"), call. = FALSE)
     done <- graph_treated(g)[v]
-    # 積掉之前可以先 cut，其他不能重複
+    # A cut is allowed before integrating out; nothing else can be repeated
     if (!is.na(done)) stop(sprintf("%s(): `%s` is already %s", do, v, graph_verbs[[done]]), call. = FALSE)
   }
   if (do == "cut_from" && !isTRUE(g$nodes[[from]]$observed)) stop(sprintf("cut_from(): `%s` is not an observed variable of the model", from), call. = FALSE)
@@ -130,14 +131,15 @@ graph_act <- function(g, do, vars, from = NULL, fit = NULL) {
   g
 }
 
-# 大小、盤和分組不受動作影響，留著。IR 要重新翻譯
+# Sizes, plates and groups are not affected by actions and are kept. The IR must be translated again
 graph_fresh <- function(g) {
   keep <- intersect(c("size", "plates", "factors", "data", grep("^groups ", names(g$cache), value = TRUE)), names(g$cache))
   g$cache <- list2env(mget(keep, envir = g$cache), parent = emptyenv())
   g
 }
 
-# 每個處理過的變數用了哪個動作。模型文字裡的舊標記（|> quadrature()）等於 integrate_out()
+# Which action was used for each treated variable. An old marker in the model text (|> quadrature()) equals
+# integrate_out()
 graph_treated <- function(g) {
   marked <- names(g$nodes)[vapply(g$nodes, \(x) !is.null(x$mark), NA)]
   out <- stats::setNames(rep("integrate_out", length(marked)), marked)
@@ -153,9 +155,9 @@ graph_with <- function(g, do) {
   names(t)[t %in% do]
 }
 
-# 動作寫成使用者會打的程式
+# Write the actions as the code that a user would type
 graph_code <- function(actions, start = "g") {
-  # 相鄰的同一種動作寫在一起
+  # Adjacent actions of the same kind are written together
   actions <- Reduce(\(out, a) {
     n <- length(out)
     if (n > 0L && out[[n]]$do == a$do && a$do %in% c("integrate_out", "profile_out")) out[[n]]$vars <- c(out[[n]]$vars, a$vars) else out[[n + 1L]] <- a
@@ -164,7 +166,7 @@ graph_code <- function(actions, start = "g") {
   paste(c(start, vapply(actions, \(a) sprintf("%s(%s)", a$do, paste(if (a$do == "given") c(a$from, a$vars) else c(a$vars, a$from), collapse = ", ")), "")), collapse = " |> ")
 }
 
-# 停下的訊息：原因，然後是可以跑的那幾行
+# Message when we stop: the reason, then the lines that can be run
 graph_stop <- function(why, run = character(), more = character()) {
   stop(paste(c(why, if (length(run) > 0L) paste("Run:", run), more), collapse = "\n  "), call. = FALSE)
 }

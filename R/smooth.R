@@ -1,9 +1,12 @@
-# 平滑曲線（P-spline）的基底 -----------------------------------------------------------------
+# The basis of a smooth curve (P-spline) -----------------------------------------------------------------
 #
-# 曲線 = 一條直線 + 彎曲的部分。P-spline 的先驗是相鄰係數的二階差分 D beta ~ N(0, sd^2)，
-# 等於 beta = 直線 + P u，P = D'(DD')^-1，u ~ N(0, sd^2) 彼此獨立。所以只要把兩份資料放進模型：
-# line（標準化的 x）與 wiggle（B P 去掉平均與直線之後的欄），權重是一般的常態向量，引擎不需要新的先驗。
-# wiggle 再轉到主軸並縮放：權重仍然獨立，標準差就是曲線離直線的典型距離。
+# Curve = a straight line + the bends. The prior of a P-spline is on the second differences of neighbouring coefficients,
+# D beta ~ N(0, sd^2), which equals beta = straight line + P u, P = D'(DD')^-1, with u ~ N(0, sd^2) independent of each
+# other. So it is enough to put two pieces of data into the model:
+# line (the standardized x) and wiggle (the columns of B P after removing the mean and the straight line). The weights are
+# an ordinary normal vector, and the engines need no new prior.
+# wiggle is then rotated to its principal axes and scaled: the weights are still independent, and the standard deviation
+# is the typical distance of the curve from the straight line.
 
 #' A smooth curve for a covariate
 #'
@@ -162,7 +165,7 @@ smooth_basis <- function(x, k = 20, range = NULL, by = NULL) {
   if (!is.numeric(k) || length(k) != 1 || !is.finite(k) || k != round(k) || k < 5) fail("`k` must be one whole number, 5 or more")
   seen <- base::range(x)
   if (is.null(range)) range <- seen
-  # 照抄印出來的範圍（四捨五入過）也可以
+  # Copying the printed range (which is rounded) also works
   slack <- 1e-6 * diff(seen)
   if (!is.numeric(range) || length(range) != 2 || !all(is.finite(range)) || min(range) > seen[1] + slack || max(range) < seen[2] - slack) {
     fail("`range` must be two numbers that contain all of `x` (%s to %s)", smooth_number(seen[1], seen), smooth_number(seen[2], seen))
@@ -175,7 +178,7 @@ smooth_basis <- function(x, k = 20, range = NULL, by = NULL) {
     }
   }
   lim <- sort(as.numeric(range))
-  # 結點和 mgcv 的 bs = "ps" 相同：範圍兩邊各放寬 0.1%，等距
+  # The knots are the same as for bs = "ps" in mgcv: the range is widened by 0.1% on both sides, equally spaced
   wide <- lim + c(-1, 1) * diff(lim) * 0.001
   b <- list(k = as.integer(k), range = lim, knots = wide[1] + diff(wide) / (k - 3) * (-3:k), centre = mean(x), scale = stats::sd(x))
   D <- diff(diag(k), differences = 2)
@@ -183,8 +186,10 @@ smooth_basis <- function(x, k = 20, range = NULL, by = NULL) {
   L <- cbind(1, (x - b$centre) / b$scale)
   Z <- splines::splineDesign(b$knots, x, 4) %*% b$P
   b$A <- qr.coef(qr(L), Z)
-  # 主軸與尺度：每列平方和的平均是 1。每一欄的正負號照絕對值最大的元素。
-  # 一定留 k - 2 欄（x 的個數比較少時也是）：資料裡是 0 的欄，在觀測值之間與範圍的邊上不是 0
+  # Principal axes and scale: the mean of the row sums of squares is 1. The sign of each column follows the element with the
+  # largest absolute value.
+  # Always keep k - 2 columns (also when there are fewer values of x): a column that is 0 in the data is not 0 between the
+  # observed values and at the edges of the range
   s <- svd(Z - L %*% b$A, nu = 0, nv = ncol(Z))
   V <- s$v
   V <- sweep(V, 2, sign(V[cbind(max.col(t(abs(V)), "first"), seq_len(ncol(V)))]), "*")
@@ -195,12 +200,13 @@ smooth_basis <- function(x, k = 20, range = NULL, by = NULL) {
   structure(c(out, b, list(n = length(x))), class = "smooth_basis")
 }
 
-# 印出範圍裡的數字：位數夠多，照抄回來的誤差不到範圍的百萬分之一
+# Print the numbers of the range: with enough digits that the error of copying them back is less than one millionth of the
+# range
 smooth_number <- function(v, lim) {
   format(v, digits = min(15, max(7, 7 + ceiling(log10(max(abs(lim)) / diff(lim))))))
 }
 
-# 在 x 上的 line 與 wiggle。分組時每組佔 k - 2 欄，別組的欄是 0
+# line and wiggle at x. With groups, each group takes k - 2 columns, and the columns of other groups are 0
 smooth_columns <- function(b, x, by = NULL) {
   L <- cbind(1, (x - b$centre) / b$scale)
   W <- (splines::splineDesign(b$knots, x, 4) %*% b$P - L %*% b$A) %*% b$R
@@ -224,7 +230,7 @@ predict.smooth_basis <- function(object, newx, by = NULL, ...) {
   slack <- 1e-6 * diff(lim)
   out <- newx[newx < lim[1] - slack | newx > lim[2] + slack]
   if (length(out) > 0) {
-    # 建議的範圍往外取整，照抄就能用
+    # The suggested range is rounded outward, so it can be copied as it is
     need <- base::range(lim, newx)
     unit <- 10^(floor(log10(diff(need))) - 2)
     need <- signif(c(floor(need[1] / unit + 1e-9), ceiling(need[2] / unit - 1e-9)) * unit, 10)
@@ -290,7 +296,7 @@ smooth_curve.default <- function(fit, basis, slope = "slope", w = "w", at = NULL
   nm <- if (is_draws) colnames(fit) else names(fit$estimate)
   if (is.null(nm)) fail("the %s need the names of the parameters", if (is_draws) "draws need column names:" else "estimates")
   if (!is_draws && !identical(dim(fit$vcov), rep(length(nm), 2))) fail("`vcov` must have one row and one column per estimate")
-  # 參數 v 的位置：v，或 v[1]、v[2]、...
+  # The positions of parameter v: v, or v[1], v[2], ...
   find <- function(v) {
     if (v %in% nm) return(match(v, nm))
     n <- sum(startsWith(nm, paste0(v, "[")))
@@ -310,7 +316,7 @@ smooth_curve.default <- function(fit, basis, slope = "slope", w = "w", at = NULL
   x <- rep(at, G)
   by <- rep(seq_len(G), each = length(at))
   p <- stats::predict(basis, x, by = if (is.null(basis$G)) NULL else by)
-  # 每個點是斜率與權重的線性組合
+  # Each point is a linear combination of the slope and the weights
   S <- if (length(j_slope) == 1) matrix(p$line) else p$line * outer(by, seq_len(G), "==")
   A <- cbind(S, p$wiggle)
   j <- c(j_slope, j_w)

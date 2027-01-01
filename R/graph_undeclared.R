@@ -1,11 +1,15 @@
-# 哪些未知數還沒說要怎麼處理（積掉、取最大、取條件）。只看結構和索引欄的名稱，不比個數、不代值。
-# 規則（2026-12-27 定）：符合任何一項就列出來
-#   1. 離散，或一個接一個的鏈，或有好幾個元素而且先驗的平均或標準差未知。寫在外面的 sr * r[rater] 也算
-#   2. 什麼都還沒處理，而它用索引欄讀，例如 theta[person]、b[item]。X %*% beta 和 beta[1] 不算
-#   3. 和已經積掉的變數屬於同一個人：含有所有積掉的變數共同的索引欄
-# 現在只列清單。fit() 要用它來停下（階段 5）
+# Which unknowns have no stated treatment yet (integrate out, maximise, condition). Looks only at the structure and the
+# names of the index columns; does not compare counts and does not plug in values.
+# Rules (set on 2026-12-27): listed when any of them holds
+#   1. It is discrete, or a chain in which each follows the previous one, or it has several elements and a prior with an
+#      unknown mean or standard deviation. sr * r[rater], written outside, counts too
+#   2. Nothing has been treated yet and it is read with an index column, for example theta[person], b[item].
+#      X %*% beta and beta[1] do not count
+#   3. It belongs to the same person as the variables already integrated out: it contains the index columns shared by all
+#      integrated variables
+# This only makes the list; fit() stops with it for methods that do not sample (graph_check_maximised())
 
-# handled：已經處理的節點。預設是圖上寫的
+# handled: the nodes already treated. By default those written in the graph
 graph_undeclared <- function(g, handled = graph_handled(g), integrated = intersect(handled, setdiff(handled, graph_with(g, "profile_out")))) {
   size <- graph_size(g)
   open <- setdiff(graph_unknown(g), handled)
@@ -32,14 +36,15 @@ graph_undeclared <- function(g, handled = graph_handled(g), integrated = interse
 
 graph_handled <- function(g) graph_with(g, c("integrate_out", "profile_out", "condition_out"))
 
-# 還不知道的隨機節點：沒有全部觀察到。作答缺了幾個值、又沒有別的節點讀它時，那幾列只是拿掉，不算未知
+# Random nodes still unknown: not completely observed. When some values of a response are missing and no other node reads
+# it, those rows are only left out and do not count as unknown
 graph_unknown <- function(g) {
   size <- graph_size(g)
   read <- unlist(lapply(g$nodes, \(x) vapply(x$reads, `[[`, "", "var")), use.names = FALSE)
   names(g$nodes)[vapply(g$nodes, \(x) x$op == "~" && size[[x$name]]$observed < prod(size[[x$name]]$dim) && (!x$observed || x$name %in% read), NA)]
 }
 
-# 式子讀到的隨機節點，經過算出來的節點也算
+# The random nodes that an expression reads; also counted when read through computed nodes
 graph_roots <- function(g, e) {
   out <- character()
   seen <- character()
@@ -53,8 +58,10 @@ graph_roots <- function(g, e) {
   out
 }
 
-# 每個節點用哪些索引欄讀。沒有索引、整個被別的節點讀時（rr <- sr * r，或 u 在 theta 的先驗裡），跟著那個節點的欄走。
-# 只對應到那個節點的一軸時（theta 每人一個，alpha 每人每個屬性一個），只拿那一軸的欄
+# Which index columns each node is read with. When another node reads all of it without an index (rr <- sr * r, or u in
+# the prior of theta), it follows the columns of that node.
+# When it matches only one axis of that node (theta one per person, alpha one per person and attribute), it takes only the
+# columns of that axis
 graph_columns <- function(g) {
   dims <- graph_dims(g)
   add <- function(old, new) {
@@ -79,7 +86,8 @@ graph_columns <- function(g) {
   }
 }
 
-# 讀同一個變數同一軸的欄是同一種單位（theta[person] 和 theta[p2]）。回傳一個函數，把欄名換成那一組的第一個
+# Columns that read the same axis of the same variable are the same kind of unit (theta[person] and theta[p2]). Returns a
+# function that replaces a column name by the first one of its set
 graph_unit_of <- function(g) {
   sets <- list()
   for (v in names(g$nodes)) for (x in g$nodes) {
@@ -97,7 +105,7 @@ graph_unit_of <- function(g) {
   function(cols) unname(unique(ifelse(cols %in% names(first), first[cols], cols)))
 }
 
-# 和 vars 屬於同一個單位的變數
+# The variables that belong to the same unit as vars
 graph_same_unit <- function(g, vars) {
   cols <- lapply(graph_columns(g), graph_unit_of(g))
   held <- Filter(length, cols[vars])
@@ -108,8 +116,10 @@ graph_same_unit <- function(g, vars) {
 
 graph_same_size <- function(g, a, b) identical(prod(graph_size(g)[[a]]$dim), prod(graph_size(g)[[b]]$dim))
 
-# 被未知的尺度乘的節點，寫在先驗外面也算：某一項是 v 乘上別的未知數，而別的未知數的索引欄都在 v 的裡面、比 v 少。
-# 那一項不含已經處理的節點，乘數也沒有在別的地方乘已經處理的節點（a * (theta - b) 的 a 是 theta 的單位）
+# Nodes multiplied by an unknown scale; written outside the prior counts too: some term is v times another unknown, and
+# the index columns of that other unknown are all among those of v and fewer than those of v.
+# That term contains no node already treated, and the multiplier does not multiply a treated node anywhere else (the a of
+# a * (theta - b) is the unit of theta)
 graph_outer_scale <- function(g, cols, handled) {
   unknown <- graph_unknown(g)
   terms <- unlist(lapply(g$nodes, \(x) graph_products(graph_unfold(g, x$rhs))), recursive = FALSE, use.names = FALSE)
@@ -133,11 +143,12 @@ graph_outer_scale <- function(g, cols, handled) {
   }
   pairs <- unique(Filter(\(p) !any(p %in% with_handled), pairs))
   v <- vapply(pairs, `[`, "", 1L)
-  # by：每個變數的尺度是哪一個
+  # by: which one is the scale of each variable
   structure(unique(v), by = split(vapply(pairs, `[`, "", 2L), factor(v, unique(v))))
 }
 
-# 算出來的節點換成它的式子。帶索引讀的（rr[rater]）保留裡面節點的索引欄：把那個索引加到沒有索引的參考上
+# Replace a computed node by its expression. When it is read with an index (rr[rater]), keep the index columns of the
+# nodes inside: add that index to the references without an index
 graph_unfold <- function(g, e, depth = 0L) {
   if (missing(e) || is.null(e) || depth > 20L) return(e)
   ref <- is.call(e) && identical(e[[1L]], as.name("[")) && is.name(e[[2L]])
@@ -163,7 +174,8 @@ graph_index <- function(g, e, index, of) {
   e
 }
 
-# 式子裡每一個乘積項的因子：加減展開，乘法分配進去，函數裡面另外算
+# The factors of every product term in an expression: sums and differences are expanded, products are distributed, and the
+# inside of a function is handled separately
 graph_products <- function(e) {
   out <- list()
   expand <- function(e) {

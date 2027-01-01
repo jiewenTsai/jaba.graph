@@ -1,11 +1,12 @@
-# ir_logjoint()：逐列的對照密度。對照值用 R 的 d*/p* 函數或手寫公式
+# ir_logjoint(): the row-by-row reference density. The reference values use the d*/p* functions of R or formulas written
+# by hand
 build <- function(m, d, ...) {
   tr <- dsl_translate(m, d, ...)
   ir_compile(tr$code, c(utils::modifyList(d, tr$data), tr$constants))
 }
 
 test_that("every scalar distribution of the language has the density of its definition", {
-  # 名稱 = list(引數, 一個 x, 對數密度)
+  # list(the distribution, one x, its log density)
   sq <- function(z) z^2
   cases <- list(
     list(quote(normal(0.3, 2)), 1.1, dnorm(1.1, 0.3, 2, log = TRUE)),
@@ -53,7 +54,7 @@ test_that("every scalar distribution of the language has the density of its defi
     }), list(D = code)))
     expect_equal(ir_logjoint(build(m, list(y = cs[[2]])), list()), cs[[3]], tolerance = 1e-7, info = deparse1(cs[[1]]))
   }
-  # 語言裡的每個分配都在表上
+  # Every distribution of the language is in the table
   seen <- unique(vapply(cases, \(cs) as.character(cs[[1]][[1]]), ""))
   expect_setequal(setdiff(names(dsl_dists), seen), c("ordered_logistic", "ordered_probit", "partial_credit", "categorical",
     "lkj_corr", "dirichlet", "multi_normal", "wishart", "inv_wishart", "loglik", "ar1", "random_walk", "markov"))
@@ -158,7 +159,7 @@ test_that("ir_logjoint() stops for what it cannot evaluate", {
     y ~ t_mine(1, observed = TRUE)
   }), list(y = 1))
   expect_equal(ir_logjoint(ir2, list()), dnorm(1, 1, 2, log = TRUE))
-  # 缺失的反應不計，但有別的敘述讀它時要給值
+  # Missing responses do not count, but they need values when another statement reads them
   ir3 <- build(m, list(x = 1:3, y = c(1, NA, 3)))
   expect_equal(ir_logjoint(ir3, v), dnorm(1, log = TRUE) + log(2) + dnorm(0.5, log = TRUE) + sum(dnorm(c(1, 3), c(1, 3), 0.5, log = TRUE)))
 })

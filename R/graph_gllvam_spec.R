@@ -60,7 +60,8 @@ spec_scan_indexing <- function(exprs, data_names) {
   )
 }
 
-# 節點的 ordered(axis = ) 和 fix(values) 換成數字。寫了什麼在節點上（graph_node()），值從資料算
+# Turns ordered(axis = ) and fix(values) of a node into numbers. What was written is on the node (graph_node()); the
+# values are computed from the data
 spec_parse_wrappers <- function(nd, dm, data) {
   ordered_axis <- if (!is.null(nd$ordered)) {
     if (!is.null(nd$ordered$axis)) {
@@ -87,19 +88,22 @@ spec_parse_wrappers <- function(nd, dm, data) {
   list(ordered_axis = ordered_axis, fix_vals = fix_vals)
 }
 
-# 語言的詞裡 jaba.torch 有密度的（pyjaba 的 PRIOR_REGISTRY）；normal_above_0 是下限 0 的 normal()。
-# 登記的分配（register_distribution()）不在這裡：它照自己的名稱送出去，Python 有沒有它的密度（@register_prior）由 Python 說
+# The words of the language for which jaba.torch has a density (PRIOR_REGISTRY of pyjaba); normal_above_0 is normal()
+# with a lower bound of 0. A registered distribution (register_distribution()) is not in this list: it is sent under
+# its own name, and Python says whether it has the density (@register_prior)
 spec_torch_priors <- c("normal", "normal_above_0", "lognormal", "half_normal", "student_t", "gamma", "inv_gamma", "pc_sd",
   "pc_prec", "exponential", "beta", "uniform", "dirichlet", "lkj_corr", "random_walk", "ar1", "weibull", "logistic", "multi_normal",
   "flat", "half_flat", "inv_wishart")
 
-# 先驗的引數照語言裡的順序（詞的 args，登記的也是）寫出去。節點上的引數是齊的：dsl_match() 檢查過，預設值也補了
+# Writes the arguments of a prior in the order of the language (args of the word, or as registered). The arguments on
+# the node are complete: dsl_match() has checked them and filled in the defaults
 spec_canonical_prior_args <- function(dist, args, inline_fn) {
   word <- sub("_above_0$", "", dist)
   if (!dist %in% c(spec_torch_priors, sub("^d_", "", ls(registered)))) {
     graph_stop(sprintf("jaba.torch does not have %s() as the prior of a parameter.", dist), more = "Fit the model with another method: ecm(), gibbs() or nuts().")
   }
-  # 轉換照紀錄的範圍（gllvam_bijector_of()）。jaba.torch 有三種：全部的數、正數、0 到 1；整數和其他範圍沒有
+  # The transform follows the range in the record (gllvam_bijector_of()). jaba.torch has three: all numbers, positive
+  # numbers, 0 to 1; it has none for whole numbers and other ranges
   w <- dist_of_word(word)
   if (w$discrete || !any(vapply(list(c(-Inf, Inf), c(0, Inf), c(0, 1)), identical, NA, w$support))) {
     graph_stop(sprintf("jaba.torch has no transform for the prior %s(), which %s.", dist,
@@ -109,7 +113,7 @@ spec_canonical_prior_args <- function(dist, args, inline_fn) {
   if (dist == "multi_normal" && !is.null(args$prec)) {
     stop("jaba.torch does not take `prec =` in the prior of a parameter; use `cov =`, or `sd =` with `corr =`.", call. = FALSE)
   }
-  # multi_normal()：mu，再來是 cov，或 sd 和 corr
+  # multi_normal(): mu, then cov, or sd and corr
   order <- intersect(dsl_dist_table()[[word]]$args, names(args))
   lapply(unname(args[order]), \(e) spec_ast_to_json(inline_fn(e)))
 }
@@ -215,7 +219,7 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
   index_cols <- unique(c(primary_plate, unlist(lapply(outcomes_spec, `[[`, "plate")), idx_scan$index_cols))
   index_cols <- intersect(index_cols, names(g$data))
 
-  # 資料欄：索引欄是整數，其他是 double（本來是整數的照舊），形狀不變
+  # Data columns: an index column is integer, the others are double (integers stay as they are); the shape does not change
   as_num <- function(val, nm, what) {
     dv <- as.double(val)
     if (any(is.infinite(dv))) stop(sprintf("graph_gllvam_spec: %s `%s` contains Inf/-Inf", what, nm), call. = FALSE)

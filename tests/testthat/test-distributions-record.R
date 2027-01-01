@@ -1,8 +1,9 @@
-# 一個分配一筆紀錄（R/distributions.R）。每一張以前手寫的名單在這裡和從紀錄讀出來的比，不一樣的地方寫明
+# One record for each distribution (R/distributions.R). Every list that used to be written by hand is compared here
+# with what is read from the records, and the differences are stated
 words <- c(names(dsl_dists), "half_t", "half_t_var")
 densities <- c(names(dist_spec), "d_half_t", "d_half_t_var")
 pick <- function(x, is) x[vapply(x, \(d) isTRUE(is(d)), NA)]
-# 新的名單和舊的差在哪裡
+# Where the new list differs from the old one
 differs <- function(new, old, more = character(), less = character()) {
   expect_setequal(setdiff(new, old), more)
   expect_setequal(setdiff(old, new), less)
@@ -15,7 +16,7 @@ test_that("a misspelt field of a record stops, and no field name is the beginnin
   for (d in names(dist_spec)) expect_identical(names(dist_spec[[d]]), fields, label = d)
   begins <- outer(fields, fields, \(a, b) a != b & startsWith(b, a))
   expect_false(any(begins))
-  # 登記的多三欄。log 是 logd 的開頭，但每一筆都有 log，所以 $log 讀到的是 log
+  # Registered ones have three more fields. log is the start of logd, but every record has log, so $log reads log
   own <- names(ir_dist("d_half_t"))
   expect_setequal(setdiff(own, fields), c("logd", "center", "symmetric"))
   expect_true(all(fields %in% own))
@@ -38,7 +39,7 @@ test_that("densities that one word can turn into have the same facts", {
 })
 
 test_that("location and scale say x = location + scale * z, checked against the reference density", {
-  # 兩組引數：位置和尺度不同，形狀相同。標準化以後的密度要相等
+  # Two sets of arguments: different location and scale, same shape. After standardizing the densities must be equal
   at <- list(
     dnorm = list(list(mean = 1, sd = 2), list(mean = -.5, sd = .7)), dlnorm = list(list(meanlog = 1, sdlog = 2), list(meanlog = -.5, sdlog = .7)),
     dlogis = list(list(location = 1, scale = 2), list(location = -.5, scale = .7)),
@@ -99,12 +100,12 @@ test_that("words with whole numbers: the list dsl_discrete", {
 
 test_that("positive words: the list of dist_is_positive(), and the one in dsl_cut_sign()", {
   old <- c("lognormal", "exponential", "gamma", "inv_gamma", "weibull", "half_normal", "half_flat", "pc_sd", "pc_prec")
-  # half_t 和 half_t_var 以前從登記的範圍讀，答案一樣
+  # half_t and half_t_var used to be read from the registered range; the answers are the same
   differs(words[dist_is_positive(words)], c(old, "half_t", "half_t_var"))
   cut_sign <- c("half_normal", "half_flat", "lognormal", "exponential", "gamma", "inv_gamma", "beta", "beta_proportion", "weibull", "pc_sd", "pc_prec")
-  # 以前漏掉的：half_t()、half_t_var() 和 dirichlet() 的元素也是正的
+  # Missed before: half_t(), half_t_var() and the elements of dirichlet() are positive too
   differs(pick(words, \(w) dist_range(w)[1L] >= 0), cut_sign, more = c("half_t", "half_t_var", "dirichlet"))
-  # 整數的不算：bernoulli() 的 0 有機率
+  # Whole numbers do not count: 0 has a probability under bernoulli()
   expect_identical(dist_range("bernoulli"), c(-Inf, Inf))
   expect_identical(dist_range("beta_proportion"), c(0, 1))
   expect_identical(dist_range("half_normal"), c(0, Inf))
@@ -131,17 +132,19 @@ test_that("the transform of a parameter for jaba.torch: the list in gllvam_bijec
   }
   all <- c(words, "normal_above_0")
   changed <- pick(all, \(w) old(w) != gllvam_bijector_of(w))
-  # 這三個以前是 identity。那時 jaba.torch 不收它們當參數的先驗，所以匯出的內容沒有變。half_t_var() 現在收了，用 log
+  # These three used to be identity. jaba.torch did not take them as the prior of a parameter then, so the export did
+  # not change.
+  # It takes half_t_var() now, with log
   expect_setequal(changed, c("beta_proportion", "half_t_var", "wishart"))
   expect_identical(vapply(changed[order(changed)], gllvam_bijector_of, ""), c(beta_proportion = "logit", half_t_var = "log", wishart = "cov"))
 })
 
 test_that("arguments that only set the place: the list in gllvam_shape_args()", {
   old <- c("normal", "lognormal", "student_t", "logistic", "multi_normal")
-  # 這三個的 mu 也只決定位置。jaba.torch 不收它們當參數的先驗
+  # mu of these three also sets only the location. jaba.torch does not take them as the prior of a parameter
   differs(pick(words, \(w) length(dist_place_args(w)) > 0L), old, more = c("double_exponential", "asymmetric_laplace", "shash"))
   for (w in c(old, "shash")) expect_identical(dist_place_args(w), "mu", label = w)
-  # uniform() 的 lower 也決定尺度
+  # lower of uniform() also sets the scale
   expect_identical(dist_place_args("uniform"), character())
   expect_identical(names(gllvam_shape_args(list(dist = "student_t", args = list(nu = 4, mu = quote(m), sigma = 1)))), c("nu", "sigma"))
   expect_identical(names(gllvam_shape_args(list(args = list(a = 1)))), "a")
@@ -149,18 +152,18 @@ test_that("arguments that only set the place: the list in gllvam_shape_args()", 
 
 test_that("symmetric words and words with one prior per element: inv_centred and inv_elementwise", {
   centred <- c("normal", "student_t", "logistic", "double_exponential", "cauchy")
-  # cauchy 和 half_cauchy 不是語言裡的分配
+  # cauchy and half_cauchy are not distributions of the language
   differs(pick(words, \(w) dist_of_word(w)$symmetric), centred, less = "cauchy")
   for (w in setdiff(centred, "cauchy")) expect_identical(all.vars(dist_of_word(w)$location), "mu", label = w)
   expect_false(dist_of_word("asymmetric_laplace")$symmetric)
   elementwise <- c(centred, "lognormal", "half_normal", "half_t", "half_cauchy", "exponential", "gamma", "inv_gamma", "beta", "beta_proportion",
     "uniform", "weibull", "pc_sd", "pc_prec", "flat", "half_flat", "asymmetric_laplace", "shash")
-  # half_t_var 以前漏掉。loglik 只寫觀察到的列，不會是未知數的先驗
+  # half_t_var was missed before. loglik is written for observed rows only, so it is never the prior of an unknown
   differs(pick(words, dist_by_element), elementwise, more = c("half_t_var", "loglik"), less = c("cauchy", "half_cauchy"))
 })
 
 test_that("a registered distribution has a sign symmetry only when it says that it is symmetric", {
-  # 以前 cauchy 這個名稱就算對稱，中心是 3 也算
+  # The name cauchy used to count as symmetric, even with its centre at 3
   register_distribution("cauchy", c("location", "scale"), log_prob = \(x, location, scale) dcauchy(x, location, scale, log = TRUE))
   register_distribution("t_record_cauchy", c("location", "scale"), log_prob = \(x, location, scale) dcauchy(x, location, scale, log = TRUE),
     location = "location", scale = "scale", symmetric = TRUE)
@@ -206,7 +209,7 @@ test_that("supports of the densities: ir_positive_dists and the lists in ir_dist
     if (dist %in% c("dcat", "dcatlogit")) return(c(1, Inf))
     registered[[dist]]$support %||% c(-Inf, Inf)
   }
-  # 序位的四個和 dcat 一樣是類別 1..K，以前是 (-Inf, Inf)
+  # The four ordinal ones have the categories 1..K, as dcat; it used to be (-Inf, Inf)
   ordinal <- c("dordlogit", "dordprobit", "dpcm", "dtppcm")
   expect_setequal(pick(densities, \(d) !identical(old(d), ir_dist_support(d))), ordinal)
   for (d in ordinal) expect_identical(ir_dist_support(d), c(1, Inf), label = d)
@@ -221,7 +224,7 @@ test_that("supports of the densities: ir_positive_dists and the lists in ir_dist
 
 test_that("densities whose values can be listed: ir_discrete_dists", {
   differs(pick(densities, ir_dist_listed), c("dcat", "dcatlogit", "dbern"), more = c("dordlogit", "dordprobit", "dpcm", "dtppcm"))
-  # 只有值是 1..K 的有 classes；dbern 的值是範圍裡的 0 和 1
+  # Only those with the values 1..K have classes; the values of dbern are 0 and 1 from its range
   expect_setequal(pick(densities, \(d) !is.null(ir_dist(d)$classes)), c("dcat", "dcatlogit", "dordlogit", "dordprobit", "dpcm", "dtppcm"))
   expect_false(ir_dist_listed("dpois"))
 })
@@ -242,7 +245,7 @@ test_that("an ordinal class variable with three classes gets the answer of a cat
   for (z in c(quote(ordered_logistic(0, c(-1, 1), dim = N)), quote(ordered_probit(0, c(-1, 1), dim = N)), quote(partial_credit(0, c(-1, 1), dim = N)))) {
     expect_identical(origin(z), categorical, label = deparse1(z))
   }
-  # 數不完的整數還是不讀
+  # Whole numbers without an end are still not read
   expect_identical(origin(quote(poisson(2, dim = N)))$status, "not read")
 })
 
@@ -250,7 +253,7 @@ test_that("vector arguments and densities of a whole row: ir_vector_args and the
   old <- list(dcat = "prob", dcatlogit = "z", dordlogit = "cut", dordprobit = "cut", dpcm = "cut", dtppcm = c("cut", "disc"), dinterval = "c")
   whole <- c("dmnorm", "ddirch", "dwish", "dinvwish")
   expect_setequal(pick(names(dist_spec), \(d) dist_spec[[d]]$out != "scalar"), whole)
-  # 一列是向量或矩陣的四個以前沒有寫，檢查也不看它們
+  # The four whose row is a vector or a matrix were not in the old list, and the check does not look at them
   expect_setequal(pick(names(dist_spec), \(d) !identical(old[[d]], dist_spec[[d]]$vec)), whole)
 })
 
@@ -278,11 +281,11 @@ test_that("register_distribution() checks what it is told about place, scale and
   expect_false(dist_of_word("t_record_x")$symmetric)
 })
 
-# 對外掛開放：照 logistic() 登記一個，答案要和內建的一樣
+# Open to plugins: one registered like logistic() must give the answers of the built-in one
 test_that("a registered copy of logistic() gets the answers of the built-in one", {
   register_distribution("t_record_logis", c("mu", "s"), log_prob = \(x, mu, s) stats::dlogis(x, mu, s, log = TRUE),
     random = \(n, mu, s) stats::rlogis(n, mu, s), location = "mu", scale = "s", symmetric = TRUE, mean = \(mu, s) mu)
-  # 只登記密度和抽樣的，什麼都沒有說
+  # One registered with only the density and the draws states nothing
   register_distribution("t_record_bare", c("mu", "s"), log_prob = \(x, mu, s) stats::dlogis(x, mu, s, log = TRUE),
     random = \(n, mu, s) stats::rlogis(n, mu, s))
   d <- c(list(N = 12, J = 4), as.list(expand.grid(person = 1:12, item = 1:4)))
@@ -297,18 +300,18 @@ test_that("a registered copy of logistic() gets the answers of the built-in one"
     }))), d)
   }
   g <- lapply(c(built_in = "logistic", copy = "t_record_logis", bare = "t_record_bare"), graph)
-  # 位置和尺度：積掉的 theta，和觀察到的那一行
+  # Location and scale: theta, which is integrated out, and the observed line
   origin <- lapply(g, \(x) graph_origin(integrate_out(x, theta)))
   expect_identical(origin$built_in$status, "not fixed")
   expect_identical(origin$copy, origin$built_in)
   expect_identical(origin$bare$status, "not read")
-  # 對稱：l 和 theta 一起變號
+  # Symmetry: l and theta change sign together
   expect_identical(types(g$built_in), "sign")
   expect_identical(graph_symmetries(g$copy), graph_symmetries(g$built_in))
   expect_identical(types(g$bare), character())
-  # 同一個種子抽到同樣的資料
+  # The same seed draws the same data
   expect_identical(simulate(g$copy, seed = 5), simulate(g$built_in, seed = 5))
-  # 預測要平均
+  # Prediction needs the mean
   at <- lapply(1:3, \(i) attr(simulate(g$built_in, seed = i)[[1L]], "truth"))
   fit <- \(x) structure(list(values = at), jaba_graph = x, jaba_method = graph_method("gibbs"), class = c("jaba_graph_fit", "record_fit"))
   registerS3method("fit_worlds", "record_fit", \(f) list(n = length(f$values), values = \(s) f$values[[s]], weight = NULL), envir = asNamespace("jaba.graph"))

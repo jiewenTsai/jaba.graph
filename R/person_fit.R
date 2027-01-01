@@ -1,4 +1,5 @@
-# 個人適配：這個人的作答和模型模擬出來的作答比，看有多不像。每個人、每個觀察到的變數各一個 p 值
+# Person fit: compare the responses of this person with responses simulated from the model, to see how unlike they are.
+# One p value for each person and each observed variable
 
 #' Which persons answer unlike the model
 #'
@@ -61,7 +62,7 @@ person_fit.jaba_graph_fit <- function(object, by = NULL, draws = 1000, seed = NU
   units <- who$units
   N <- length(units)
   message(sprintf("Persons: %s (%d)", by, N))
-  # 每個人在每次抽樣用哪一組值
+  # Which set of values each person uses in each draw
   if (is.null(worlds$weight)) {
     R <- min(draws, worlds$n)
     use <- unique(round(seq(1, worlds$n, length.out = R)))
@@ -92,7 +93,7 @@ person_fit.jaba_graph_fit <- function(object, by = NULL, draws = 1000, seed = NU
   if (all(is.na(out$p)) && length(unique(out$note)) >= 1L && !any(out$note %in% c("no answers", "nothing left to test"))) {
     graph_stop(sprintf("person_fit() is not available for `%s`: %s.", names(who$rows)[1L], out$note[1L]), more = "No method gives this for this model.")
   }
-  # 編號換回資料裡的標籤
+  # Turn the numbers back into the labels in the data
   raw <- g$data[[by]]
   if (is.factor(raw) || is.character(raw)) {
     label <- as.character(raw)[match(out$unit, as.vector(graph_data(g)[[by]]))]
@@ -103,7 +104,7 @@ person_fit.jaba_graph_fit <- function(object, by = NULL, draws = 1000, seed = NU
   structure(out, class = c("jaba_person_fit", "data.frame"))
 }
 
-# 哪一欄是人：積掉的變數共同的索引欄，或使用者寫的 by
+# Which column is the person: the index column shared by the integrated variables, or the by that the user wrote
 graph_unit <- function(g, by, what) {
   cols <- graph_columns(g)
   index <- unique(unlist(cols))
@@ -123,8 +124,9 @@ graph_unit <- function(g, by, what) {
   graph_stop(sprintf("%s() cannot tell which index is the person: %s.", what, why), sprintf("%s(f, by = \"%s\")", what, index))
 }
 
-# 每個觀察變數：有作答的元素和它們屬於誰。屬於誰從圖讀：這一筆往上讀到的潛在變數是第幾個人的，
-# 所以每個觀察變數可以有自己的索引欄。沒有讀到潛在變數的列才看 by 那一欄
+# For each observed variable: the elements with a response, and whom they belong to. That is read from the graph: which
+# person the latent variable read upward from this entry belongs to,
+# so each observed variable can have its own index column. Only rows that read no latent variable use the column by
 fit_rows <- function(g, ir, by, own) {
   data <- graph_data(g)
   seen <- unlist(lapply(Filter(\(x) isTRUE(x$observed), g$nodes), `[[`, "vars"), use.names = FALSE)
@@ -145,7 +147,7 @@ fit_rows <- function(g, ir, by, own) {
   list(rows = rows, units = sort(unique(c(person, unlist(lapply(rows, `[[`, "unit"))))))
 }
 
-# 每個人用權重的第幾列
+# Which row of the weights each person uses
 fit_weight_rows <- function(ir, who, worlds, units) {
   first <- who$rows[[1L]]
   at <- rep(NA_integer_, length(units))
@@ -154,12 +156,12 @@ fit_weight_rows <- function(ir, who, worlds, units) {
     i <- match(who$rows[[y]]$unit, units)
     at[i[!is.na(row)]] <- row[!is.na(row)]
   }
-  # 沒有讀到潛在變數的人，權重不影響結果
+  # For persons whose rows read no latent variable, the weights do not affect the result
   at[is.na(at)] <- 1L
   at
 }
 
-# 每個方向：自己的潛在變數的一格，所有人同時加 1
+# Each direction: one cell of the own latent variable, with + 1 for all persons at the same time
 fit_directions <- function(g, ir, own, by) {
   unlist(lapply(own, \(v) {
     d <- ir$vars[[v]]$dims
@@ -171,7 +173,7 @@ fit_directions <- function(g, ir, own, by) {
   }), recursive = FALSE)
 }
 
-# 一個觀察變數的表
+# The table of one observed variable
 fit_outcome <- function(ir, plan, worlds, given, y, seen, units, dirs, use, pick, R, funs_env) {
   N <- length(units)
   q <- length(dirs)
@@ -185,25 +187,25 @@ fit_outcome <- function(ir, plan, worlds, given, y, seen, units, dirs, use, pick
     now <- worlds$values(s)
     for (v in given) values[[v]][] <- as.numeric(now[[v]])
     parts <- lapply(dirs, \(cells) slope_rows(ir, plan, values, given, cells, y, funs_env))
-    # 這一組值上，每一筆作答的量
+    # The quantities of each response at this set of values
     line <- lapply(seq_along(parts[[1L]]), \(b) fit_lines(parts[[1L]][[b]], lapply(parts, `[[`, b), place, seen$y))
     who <- code[unlist(lapply(line, `[[`, "row"))]
     each <- \(what) unlist(lapply(line, `[[`, what))
-    # 沒有作答的人是 0
+    # Persons without responses get 0
     here <- sort(unique(who))
     sums <- \(x) replace(numeric(N), here, rowsum(x, who, reorder = TRUE)[, 1L])
     wide <- \(what) do.call(rbind, lapply(line, `[[`, what))
     V <- sums(each("var"))
     B <- vapply(seq_len(q), \(j) sums(wide("cov")[, j]), numeric(N)) |> matrix(N)
     I <- array(vapply(seq_len(q * q), \(j) sums(wide("info")[, j]), numeric(N)), c(N, q, q))
-    # 拿掉能力高低的那一部分：B' I^-
+    # Remove the part that is due to the level of the ability: B' I^-
     H <- fit_project(B, I)
     left <- V - rowSums(H * B)
     ok <- n > 0L & left >= 1e-6 * V & V > 0
     empty[ok] <- FALSE
     stat <- \(w, S) (sums(w) - rowSums(H * (vapply(seq_len(q), \(j) sums(S[, j]), numeric(N)) |> matrix(N)))) / sqrt(pmax(left, .Machine$double.xmin))
     obs <- stat(each("w"), wide("s"))
-    # 這一組值被每個人抽到幾次
+    # How many times each person has drawn this set of values
     times <- if (is.null(pick)) rep(1L, N) else rowSums(pick == s)
     total <- total + ifelse(ok, obs * times, 0)
     for (r in seq_len(max(times))) {
@@ -220,7 +222,7 @@ fit_outcome <- function(ir, plan, worlds, given, y, seen, units, dirs, use, pick
     note = ifelse(n == 0L, "no answers", ifelse(empty, "nothing left to test", "")))
 }
 
-# 廣義反矩陣：小於最大特徵值 1e-8 倍的方向拿掉
+# Generalized inverse: directions smaller than 1e-8 times the largest eigenvalue are removed
 fit_project <- function(B, I) {
   q <- ncol(B)
   if (q == 1L) return(ifelse(I[, 1L, 1L] > 0, B / I[, 1L, 1L], 0) |> matrix(nrow(B)))
@@ -233,7 +235,8 @@ fit_project <- function(B, I) {
   }, numeric(q)))
 }
 
-# 一個宣告的每一筆作答：w - E(w)、s - E(s)、Var(w)、Cov(w, s)、Var(s)，和抽一組新作答的函數
+# For each response of one declaration: w - E(w), s - E(s), Var(w), Cov(w, s), Var(s), and a function that draws a new set
+# of responses
 fit_lines <- function(b, all, place, y) {
   row <- place[b$elems]
   keep <- which(!is.na(row))

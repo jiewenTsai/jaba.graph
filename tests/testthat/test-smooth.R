@@ -1,4 +1,4 @@
-# 平滑曲線的基底與曲線（R/smooth.R）
+# The basis of a smooth curve, and the curve (R/smooth.R)
 
 test_that("the columns are centred, have no linear trend, and have the scale of the curve", {
   set.seed(1)
@@ -12,14 +12,15 @@ test_that("the columns are centred, have no linear trend, and have the scale of 
   expect_equal(c(mean(b$line), sd(b$line)), c(0, 1))
   p <- predict(b, x)
   expect_lt(max(abs(p$wiggle - b$wiggle), abs(p$line - b$line)), 1e-10)
-  # 單位不影響
+  # The unit has no effect
   b2 <- smooth_basis(1000 + 365 * x)
   expect_lt(max(abs(b2$wiggle - b$wiggle), abs(b2$line - b$line)), 1e-8)
   expect_output(print(b), "smooth basis: 300 values from 6[.0-9]* to 1[78][.0-9]*, 1 line \\+ 18 wiggle columns")
 })
 
 test_that("the prior of the columns is the P-spline prior: independent second differences", {
-  # beta = P u + 直線，所以 D beta = u。換基底之後 wiggle w = B P (R w) 減直線，D P R w = R w，R'R 是單位矩陣的倍數
+  # beta = P u + straight line, so D beta = u. After the change of basis, wiggle w = B P (R w) minus a straight line,
+  # D P R w = R w, and R'R is a multiple of the identity matrix
   b <- smooth_basis(seq(0, 1, length.out = 50), k = 9)
   D <- diff(diag(9), differences = 2)
   expect_equal(D %*% b$P, diag(7), ignore_attr = TRUE)
@@ -103,7 +104,7 @@ test_that("a new x outside the range stops, and `range` makes room for it", {
   w <- smooth_basis(6:18, range = c(20, 5))
   expect_equal(w$range, c(5, 20))
   expect_equal(dim(predict(w, c(5, 20))$wiggle), c(2, 18))
-  # 資料外的先驗標準差比資料內大
+  # The prior standard deviation outside the data is larger than inside the data
   sd_at <- \(x) sqrt(rowSums(predict(w, x)$wiggle^2))
   expect_gt(sd_at(20), sd_at(12))
 })
@@ -128,7 +129,7 @@ test_that("smooth_curve() from draws and from an estimate with its covariance", 
   expect_equal(f$se, s$se)
   expect_equal(f$upper - f$curve, qnorm(0.95) * f$se)
   expect_equal(nrow(smooth_curve(M, b)), 101)
-  # 曲線在資料上的平均是 0
+  # The mean of the curve over the data is 0
   expect_equal(mean(smooth_curve(M, b, at = 6:18)$curve), 0)
 })
 
@@ -141,7 +142,7 @@ test_that("smooth_curve() with groups gives every group at every x", {
   expect_equal(s$by, c(1, 1, 2, 2))
   p <- predict(b, 9, by = 2)
   expect_equal(s$curve[4], mean(M[, "sl[2]"] * p$line + M[, 3:8] %*% drop(p$wiggle)))
-  # 所有組共用一個斜率
+  # All groups share one slope
   M1 <- M[, -2]
   colnames(M1)[1] <- "sl"
   expect_equal(smooth_curve(M1, b, slope = "sl", w = "v", at = 9)$curve[1], mean(M[, 1] * p$line + M[, 3:5] %*% p$wiggle[4:6]))
@@ -167,7 +168,7 @@ test_that("the printed range can be copied, and other input says what to do", {
   shown <- as.numeric(regmatches(out <- capture.output(print(b)), gregexpr("[0-9]+[.][0-9]+", out))[[1]])
   expect_equal(dim(predict(b, shown)$wiggle), c(2, 18))
   expect_equal(smooth_basis(x, range = shown)$range, range(x), tolerance = 1e-6)
-  # 大數字也一樣（位數不夠的話，誤差會比範圍還大）
+  # The same for large numbers (with too few digits the error would be larger than the range)
   big <- smooth_basis(1.7e9 + x)
   shown <- as.numeric(regmatches(out <- capture.output(print(big)), gregexpr("[0-9]{6,}[.]?[0-9]*", out))[[1]])
   expect_equal(nrow(predict(big, shown)$wiggle), 2)
@@ -199,7 +200,7 @@ test_that("a vector with one value per row, read by an index of the units, gives
   expect_silent(dsl_translate(code, dat(age)))
   expect_warning(dsl_translate(code, dat(age[person])),
     "`curve` has 100 values, one per row of `person`, but `curve[person]` reads only the first 20. Give one value per `person` (20 values)", fixed = TRUE)
-  # 前一列的值是合理的寫法
+  # The value of the previous row is a reasonable form
   lag <- jaba_model({
     r ~ normal(0, 1)
     mu <- r * x

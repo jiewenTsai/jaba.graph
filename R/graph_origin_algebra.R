@@ -1,13 +1,15 @@
-# 原點檢查用的代數（見 R/graph_origin.R）。未知數只當符號，從不代值。
+# The algebra of the origin check (see R/graph_origin.R). Unknowns are symbols only and never get a value.
 #
-# 值有三種：
-#   資料：沒有名稱的數字向量，長度 1 或這一組的列數
-#   多項式：具名的數字向量，名稱是單項式「編號^次方 編號^次方」，常數項的名稱是 "1"
-#   好幾個值（範圍、矩陣）：清單，矩陣帶 dim
-# o 是一次檢查的環境。符號表：
-#   name；type："par" 參數的元素、"z" 標準化的潛在變數、"dat" 每列不同的資料、"fun" 函數；
-#   z：含不含 z；vary：含不含每列不同的資料；value：dat 的值；grad：對每個參數的導數；
-#   poly：fun 是一個和時的展開式（這樣才能通分）；arg：list(f, p)，fun 是 f(p)
+# There are three kinds of value:
+#   data: a numeric vector without names, of length 1 or the number of rows of the group
+#   polynomial: a named numeric vector; a name is a monomial "id^power id^power", and the constant term is named "1"
+#   several values (a range, a matrix): a list; a matrix has dim
+# o is the environment of one check. Symbol table:
+#   name; type: "par" an element of a parameter, "z" a standardized latent variable, "dat" data that differ between rows,
+#     "fun" a function;
+#   z: whether it contains z; vary: whether it contains data that differ between rows; value: the values of dat;
+#   grad: the derivative for each parameter;
+#   poly: the expansion when fun is a sum (needed for a common denominator); arg: list(f, p), fun is f(p)
 
 origin_new <- function() {
   o <- new.env(parent = emptyenv())
@@ -20,10 +22,10 @@ origin_new <- function() {
   o
 }
 
-# 讀不懂：停下這一行，不猜
+# Cannot be read: stop this line, no guessing
 origin_unread <- function(...) stop(structure(class = c("origin_unread", "error", "condition"), list(message = sprintf(...), call = NULL)))
 
-# 這一組的列要再分開：key 相同的列放一起
+# The rows of this group must be split further: rows with the same key go together
 origin_split <- function(key) stop(structure(class = c("origin_split", "condition"), list(message = "split", call = NULL, key = key)))
 
 origin_symbol <- function(o, name, type, z = FALSE, vary = FALSE, value = NULL, grad = NULL, poly = NULL, arg = NULL) {
@@ -42,7 +44,7 @@ origin_symbol <- function(o, name, type, z = FALSE, vary = FALSE, value = NULL, 
   i
 }
 
-# ---- 單項式 ----
+# ---- Monomials ----
 
 origin_parts <- function(o, key) {
   if (key == "1") return(list(i = integer(), e = numeric()))
@@ -82,7 +84,7 @@ origin_key_times <- function(o, a, b) {
   out
 }
 
-# 每一項裡符號 i 的次方
+# The power of symbol i in each term
 origin_power_of <- function(o, keys, i) vapply(keys, \(k) {
   q <- origin_parts(o, k)
   at <- match(i, q$i)
@@ -91,16 +93,16 @@ origin_power_of <- function(o, keys, i) vapply(keys, \(k) {
 
 origin_ids <- function(o, keys) unique(unlist(lapply(unique(keys), \(k) origin_parts(o, k)$i)))
 
-# ---- 多項式 ----
+# ---- Polynomials ----
 
 origin_is_data <- function(x) is.numeric(x) && is.null(names(x))
 origin_one <- function(o, i, e = 1) stats::setNames(1, origin_key(o, i, e))
 origin_const <- function(x) if (x == 0) numeric() else c("1" = x)
 
-# 只剩常數項時變回資料
+# Turn back into data when only the constant term is left
 origin_plain <- function(p) if (length(p) == 0L) 0 else if (length(p) == 1L && identical(names(p), "1")) unname(p) else p
 
-# 資料變成多項式。每列不同時是一個 dat 符號，內容相同的用同一個
+# Turn data into a polynomial. When it differs by row it is a dat symbol, and equal content uses the same one
 origin_poly <- function(o, x) {
   if (!origin_is_data(x)) return(x)
   if (length(x) == 0L || anyNA(x) || any(!is.finite(x))) origin_unread("a value is missing or not finite")
@@ -142,7 +144,8 @@ origin_product <- function(o, a, b) {
   out
 }
 
-# 對每個參數元素的導數：清單，名稱是參數的編號，值是多項式
+# The derivative with respect to each parameter element: a list, named by the id of the parameter, whose values are
+# polynomials
 origin_grad <- function(o, p) {
   out <- list()
   for (j in seq_along(p)) {
@@ -168,7 +171,7 @@ origin_symbol_grad <- function(o, i) {
 
 origin_scale_grad <- function(o, g, p) Filter(length, lapply(g, \(x) origin_product(o, x, p)))
 
-# ---- 函數。函數的符號用內容取名，同樣的式子是同一個符號 ----
+# ---- Functions. The symbol of a function is named by its content, so equal expressions are the same symbol ----
 
 origin_text <- function(p) {
   p <- p[order(names(p))]
@@ -180,14 +183,14 @@ origin_fun <- function(o, f, p, grad, poly = NULL) {
   origin_symbol(o, sprintf("%s(%s)", f, origin_text(p)), "fun", z = any(o$z[ids]), vary = any(o$vary[ids]), grad = grad, poly = poly, arg = list(f = f, p = p))
 }
 
-# 提出共同的係數和單項式：p = c * key * rest
+# Take out the common coefficient and monomial: p = c * key * rest
 origin_pull <- function(o, p, skip = character()) {
   q <- lapply(names(p), \(k) origin_parts(o, k))
   i <- unlist(lapply(q, `[[`, "i"))
   e <- unlist(lapply(q, `[[`, "e"))
   ids <- unique(i)
   at <- match(i, ids)
-  # 有些項沒有的符號，最低的次方是 0 或負的
+  # For a symbol that some terms do not have, the lowest power is 0 or negative
   low <- vapply(split(e, factor(at, seq_along(ids))), min, 1, USE.NAMES = FALSE)
   some <- tabulate(at, length(ids)) < length(p)
   low[some] <- pmin(low[some], 0)
@@ -232,7 +235,8 @@ origin_exp <- function(o, p) {
   out
 }
 
-# 一項的 exp()、一個符號的 log()，各自是一個函數，導數才不會讀到迴圈後面的值
+# exp() of one term and log() of one symbol are functions of their own, so that the derivative does not read a later
+# value of the loop
 origin_exp_one <- function(o, p) origin_fun(o, "exp", p, \(i) origin_scale_grad(o, origin_grad(o, p), origin_one(o, i)))
 
 origin_log_one <- function(o, h) {
@@ -258,12 +262,12 @@ origin_log <- function(o, p) {
   out
 }
 
-# 一個引數的平滑函數。導數是另一個符號，對判斷沒有影響
+# Smooth function of one argument. Its derivative is another symbol, which does not affect the decision
 origin_smooth <- function(o, f, p) {
   origin_one(o, origin_fun(o, f, p, \(i) origin_scale_grad(o, origin_grad(o, p), origin_one(o, origin_fun(o, paste0("d", f), p, NULL)))))
 }
 
-# 分配函數：f(-p) 寫成 1 - f(p)，同一個值只有一種寫法
+# Distribution functions: f(-p) is written as 1 - f(p), so that the same value has only one notation
 origin_cdf <- function(o, f, p) {
   first <- p[order(names(p))][[1L]]
   if (first < 0) return(origin_sum(c("1" = 1), origin_cdf(o, f, -p), -1))
@@ -271,7 +275,7 @@ origin_cdf <- function(o, f, p) {
   origin_one(o, origin_fun(o, f, p, \(i) origin_scale_grad(o, origin_grad(o, p), origin_sum(origin_one(o, i), origin_one(o, i, 2), -1))))
 }
 
-# 式子裡能用的函數：data 對資料，poly 對多項式
+# Functions allowed in expressions: data for data, poly for polynomials
 origin_functions <- list(
   exp = list(data = exp, poly = origin_exp),
   log = list(data = log, poly = origin_log),
@@ -304,9 +308,9 @@ origin_inverse_cdf <- function(o, f, p) {
   origin_sum(origin_log(o, p), if (origin_is_data(rest)) origin_const(log(rest)) else origin_log(o, rest), -1)
 }
 
-# ---- 方程式。一條方程式是清單：參數的編號 -> 係數（多項式），加起來要是 0 ----
+# ---- Equations. An equation is a list: id of the parameter -> coefficient (polynomial); the sum must be 0 ----
 
-# 通分：負的次方乘掉，和的次方展開
+# Clear denominators: multiply away negative powers, expand powers of sums
 origin_clear <- function(o, g) {
   for (round in 1:12) {
     ids <- origin_ids(o, unlist(lapply(g, names)))
@@ -333,7 +337,8 @@ origin_clear <- function(o, g) {
   origin_unread("the fractions in this line are too deep")
 }
 
-# 把每一項拆成兩部分：pick 選到的符號和其他。回傳清單，名稱是選到的部分，值是方程式
+# Split every term into two parts: the symbols chosen by pick, and the others. Returns a list named by the chosen part,
+# whose values are equations
 origin_separate <- function(o, g, pick) {
   out <- list()
   for (v in names(g)) {
@@ -349,7 +354,7 @@ origin_separate <- function(o, g, pick) {
   Filter(length, lapply(out, \(r) Filter(length, r)))
 }
 
-# 每一項都有的因式約掉。資料不約，因為有些列是 0
+# Cancel the factors that every term has. Data are not cancelled, because they are 0 in some rows
 origin_tidy <- function(o, g) {
   g <- Filter(length, g)
   if (length(g) == 0L) return(g)
@@ -365,7 +370,8 @@ origin_tidy <- function(o, g) {
   origin_common_sum(o, g)
 }
 
-# 每一項都有同一個和（例如 1 - g[1]）時也約掉，不約的話消去時項數會一直長
+# Also cancel when every term has the same sum (for example 1 - g[1]); otherwise the number of terms keeps growing during
+# the elimination
 origin_common_sum <- function(o, g) {
   n <- lengths(g)
   if (min(n) == 1L || min(n) > 40L) return(g)
@@ -380,7 +386,7 @@ origin_common_sum <- function(o, g) {
   out
 }
 
-# 多項式的長除法，除不盡回傳 NULL
+# Long division of polynomials; returns NULL if it does not divide exactly
 origin_divide <- function(o, p, by) {
   first <- origin_first(o, by)
   q <- origin_parts(o, names(first))
@@ -395,7 +401,7 @@ origin_divide <- function(o, p, by) {
   NULL
 }
 
-# 照字典順序的第一項
+# The first term in lexicographic order
 origin_first <- function(o, p) {
   for (i in sort(origin_ids(o, names(p)))) {
     e <- origin_power_of(o, names(p), i)
@@ -405,8 +411,10 @@ origin_first <- function(o, p) {
   p
 }
 
-# 一個不能變的量 p：每一列、z 的每一種次方，各自要保持不變。回傳方程式的清單，係數只剩參數的符號。
-# 同一組的列只差在資料的值，所以把資料的欄當成矩陣，取它的列空間，不逐列算
+# A quantity p that must not change: for every row and every power of z it must stay the same separately. Returns a list
+# of equations whose coefficients contain only parameter symbols.
+# Rows of one group differ only in the data values, so take the data columns as a matrix and use its row space, instead
+# of computing row by row
 origin_equations <- function(o, p) {
   if (origin_is_data(p)) return(list())
   by_z <- origin_separate(o, origin_clear(o, origin_grad(o, p)), \(i) o$z[i])
@@ -414,7 +422,8 @@ origin_equations <- function(o, p) {
     g <- origin_tidy(o, g)
     ids <- origin_ids(o, unlist(lapply(g, names)))
     mixed <- ids[o$type[ids] == "fun" & o$vary[ids]]
-    # 函數裡有每列不同的資料而且約不掉：先記下來，origin_line() 照資料的值分開算
+    # A function contains data that differ by row and cannot be cancelled: note it first; origin_line() computes separately
+    # by the data values
     if (length(mixed) > 0L) {
       o$mixed <- union(o$mixed, mixed)
       o$bound <- c(o$bound, unname(origin_separate(o, g, \(i) o$type[i] == "dat" | o$vary[i])))
@@ -447,7 +456,7 @@ origin_equations <- function(o, p) {
   }), recursive = FALSE)
 }
 
-# 這些符號用到的資料，值相同的列是同一組
+# The data used by these symbols; rows with equal values are one group
 origin_value_key <- function(o, ids) {
   dat <- integer()
   walk <- function(ids) for (i in ids) if (o$type[i] == "dat") dat <<- c(dat, i) else if (o$vary[i]) walk(origin_ids(o, names(o$arg[[i]]$p)))
@@ -456,13 +465,15 @@ origin_value_key <- function(o, ids) {
   match(key, unique(key))
 }
 
-# ---- 解：一條一條消去。o$pivot 的名稱是消去的參數，值是 list(order, lead, rest)：lead * d[col] + sum(rest * d) = 0 ----
+# ---- Solve: eliminate one by one ----
+# The names of o$pivot are the eliminated parameters, the values are list(order, lead, rest):
+# lead * d[col] + sum(rest * d) = 0
 
 origin_reduce <- function(o, g) {
   repeat {
     hit <- intersect(names(g), names(o$pivot))
     if (length(hit) == 0L) return(g)
-    # 已經完全定住的直接拿掉
+    # Those already completely fixed are simply removed
     known <- vapply(o$pivot[hit], \(x) length(x$rest) == 0L, NA)
     if (any(known)) {
       g[hit[known]] <- NULL
@@ -486,7 +497,8 @@ origin_push <- function(o, g) {
   o$seen <- union(o$seen, names(g))
   g <- origin_reduce(o, g)
   if (length(g) == 0L) return(invisible())
-  # 先消去係數最簡單的。一樣簡單時消去最新的，不然每一題會接在前一題後面，愈接愈長
+  # Eliminate the one with the simplest coefficient first. Among equally simple ones eliminate the newest; otherwise each
+  # item is attached behind the previous item, and the chain gets longer and longer
   constant <- vapply(g, \(p) identical(names(p), "1"), NA)
   at <- order(!constant, lengths(g), -as.integer(names(g)))[1L]
   col <- names(g)[at]
@@ -500,7 +512,7 @@ origin_push <- function(o, g) {
   o$pivot[[col]] <- list(order = length(o$pivot) + 1L, lead = lead, rest = rest)
 }
 
-# 參數 free 動一點，其他參數跟著怎麼動
+# When the parameter free moves a little, how the other parameters move with it
 origin_direction <- function(o, free) {
   d <- stats::setNames(list(c("1" = 1)), free)
   for (col in rev(names(o$pivot))) {
@@ -516,7 +528,7 @@ origin_direction <- function(o, free) {
   origin_tidy(o, origin_clear(o, d))
 }
 
-# 多項式 p 照方向 d 動多少
+# How much the polynomial p moves along the direction d
 origin_move <- function(o, p, d) {
   if (origin_is_data(p)) return(numeric())
   g <- origin_grad(o, p)

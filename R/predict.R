@@ -1,7 +1,10 @@
-# 預測：把擬合寫成幾組「所有變數的值」加上權重，在每一組下順著圖算平均，再加權。
-# ecm() 的一組是一個積分節點，權重每個人不同；抽樣的一組是一次抽樣，權重相同
+# Prediction: write the fit as several sets of "values of all variables" with weights, compute the means along the graph
+# under each set, and then take the weighted mean.
+# For ecm() a set is one integration node, and the weights differ by person; for sampling a set is one draw, and the
+# weights are equal
 
-# 截斷在 (lo, hi) 裡的平均。用尾端比較小的那一邊算，界限離平均很遠時也準
+# The mean when truncated to (lo, hi). Computed on the side with the smaller tail, so it is also accurate when the bounds
+# are far from the mean
 mean_log_diff <- function(a, b) a + log1p(-exp(pmin(b - a, 0)))
 mean_z_logp <- function(a, b) ifelse(a > 0, mean_log_diff(stats::pnorm(a, lower.tail = FALSE, log.p = TRUE), stats::pnorm(b, lower.tail = FALSE, log.p = TRUE)),
   mean_log_diff(stats::pnorm(b, log.p = TRUE), stats::pnorm(a, log.p = TRUE)))
@@ -23,7 +26,7 @@ mean_inside <- list(
 sim_means <- function(dist, v) {
   inside <- mean_inside[[dist]] %||% \(...) stop(sprintf("predict() is not available for `%s`: the mean of its truncated distribution is not known.", v), call. = FALSE)
   r <- ir_dist(dist)
-  # 類別 1 到 K：平均是類別號碼的平均
+  # Categories 1 to K: the mean is the mean of the category numbers
   if (!is.null(r$prob)) return(list(run = \(n, a) sum(seq_along(p <- r$prob(a)) * p), whole = FALSE))
   if (is.null(r$mean)) {
     stop(sprintf("predict() is not available for `%s`: the mean of its distribution is not known.%s", v,
@@ -87,7 +90,7 @@ predict.jaba_graph_fit <- function(object, newdata = NULL, type = "response", me
   plan <- sim_plan(ir)
   given <- intersect(graph_unknown(graph_of(object)), names(g$nodes))
   out <- if (type == "response") unlist(lapply(Filter(\(x) isTRUE(x$observed), g$nodes), `[[`, "vars"), use.names = FALSE) else type
-  # 抽樣時先積掉的變數：引擎直接記下每個人的平均和標準差
+  # Variables integrated out before sampling: the engine directly records the mean and standard deviation of each person
   scores <- if (type %in% given) fit_scores(object, type)
   if (!is.null(scores)) {
     if (!is.data.frame(scores) && is.list(scores) && all(c("mean", "sd") %in% names(scores))) {
@@ -100,7 +103,7 @@ predict.jaba_graph_fit <- function(object, newdata = NULL, type = "response", me
     graph_stop(sprintf("predict() needs draws of `%s`, and it was integrated out before the draws.", lost[1L]), graph_without(object, lost, "predict(%s)"))
   }
   seen <- unlist(lapply(Filter(\(x) isTRUE(x$observed), g$nodes), `[[`, "vars"), use.names = FALSE)
-  # 值直接從擬合來，不用順著圖算
+  # The values come directly from the fit, without computing along the graph
   direct <- type %in% given
   table <- if (type == "response") sim_means else \(dist, v) list(run = \(n, a) rep(NA_real_, n), whole = FALSE)
   at <- \(s) {
@@ -129,7 +132,7 @@ predict.jaba_graph_fit <- function(object, newdata = NULL, type = "response", me
   data.frame(mean = as.vector(m), sd = if (moves) as.vector(sd) else NA_real_, row.names = predict_names(ir, type, length(m)))
 }
 
-# 類別變數的平均沒有意義，給每一類的機率
+# The mean of a categorical variable has no meaning; give the probability of each class
 predict_classes <- function(g, v, worlds) {
   first <- worlds$values(1L)[[v]]
   weight <- predict_weight(graph_ir(g), v, worlds)
@@ -149,19 +152,20 @@ predict_names <- function(ir, v, n) {
   sprintf("%s[%s]", v, if (length(d) > 1L) apply(arrayInd(seq_len(n), d), 1L, paste, collapse = ", ") else seq_len(n))
 }
 
-# 每個值用哪一個人的權重。抽樣時大家相同。ecm() 時從圖讀：每一列往上讀到的積掉的元素屬於哪一個人。
-# worlds$unit：每個積掉的變數，每個元素是權重的第幾列
+# Which person's weights each value uses. For sampling they are the same for everybody. For ecm() this is read from the
+# graph: going upward from each row, to which person the integrated elements that it reads belong.
+# worlds$unit: for each integrated variable, which row of the weights each element uses
 predict_weight <- function(ir, v, worlds) {
   if (is.null(worlds$weight)) return(rep(1 / worlds$n, worlds$n))
   at <- fit_who(ir, v, worlds)
   out <- worlds$weight[at, , drop = FALSE]
-  # 和積掉的變數無關：每一組都相同
+  # Not related to integrated variables: the same in every set
   out[is.na(at), ] <- 0
   out[is.na(at), 1L] <- 1
   out
 }
 
-# 變數 v 的每個元素屬於權重的第幾列。和積掉的變數無關時是 NA
+# Which row of the weights each element of variable v belongs to. NA when it is not related to integrated variables
 fit_who <- function(ir, v, worlds) {
   who <- rep(NA_integer_, ir_n_rows(ir))
   for (u in names(worlds$unit)) who[ir$def[[u]]] <- worlds$unit[[u]]
@@ -176,20 +180,20 @@ fit_who <- function(ir, v, worlds) {
   }
   both <- !is.na(who[link$from]) & who[link$from] != who[link$to]
   if (any(both)) {
-    # 只在意 v 自己和它上游的列
+    # Only v itself and the rows upstream of it matter
     up <- c(own, ir_ancestors(ir, own))
     if (any(link$to[both] %in% up)) stop(sprintf("a value of `%s` reads several persons or groups at once, and this result needs one for each row", v), call. = FALSE)
   }
   who[own]
 }
 
-# 節點 v 的第幾軸用索引欄 col 讀。沒有直接用它讀時是 integer(0)
+# Which axis of node v is read with the index column col. integer(0) when it is never read directly with it
 graph_axis <- function(g, v, col) {
   hit <- unlist(lapply(g$nodes, \(x) lapply(Filter(\(r) r$var == v, x$reads), \(r) as.integer(names(r$cols)[r$cols == col]))), use.names = FALSE)
   unique(hit)
 }
 
-# 換上新的列。大小（N、J）和人、題的編號照原來的
+# Put in the new rows. The sizes (N, J) and the numbers of persons and items stay as before
 predict_graph <- function(g, newdata) {
   if (!is.list(newdata) || is.null(names(newdata))) stop("predict(): `newdata` must be a data frame or a list with names", call. = FALSE)
   seen <- unlist(lapply(Filter(\(x) isTRUE(x$observed), g$nodes), `[[`, "vars"), use.names = FALSE)
@@ -198,7 +202,8 @@ predict_graph <- function(g, newdata) {
     stop("predict(): `newdata` needs a model in which all observed variables have the same rows", call. = FALSE)
   }
   reads <- unique(unlist(lapply(g$nodes, \(x) c(all.vars(x$rhs), all.vars(x$lhs)))))
-  # 每列一個值的欄直接讀（x）。用索引讀的（x[person]）是每人或每題一個值，照擬合時的
+  # Columns with one value per row are read directly (x). Those read with an index (x[person]) have one value per person or
+  # per item and stay as in the fit
   cols <- unlist(lapply(g$nodes, \(x) lapply(c(x$lhs, x$rhs), graph_reads, names(g$data))), recursive = FALSE)
   cols <- unlist(cols, recursive = FALSE)
   bare <- unique(unlist(lapply(cols, \(r) if (length(r$index) == 0L) r$var)))
@@ -207,7 +212,7 @@ predict_graph <- function(g, newdata) {
     !isTRUE(all.equal(as.vector(newdata[[r$var]]), as.vector(g$data[[r$var]])))) {
     stop(sprintf("predict(): the model reads `%s` with the index %s, so it has the values of the fit. Leave it out of `newdata`", r$var, r$cols[1L]), call. = FALSE)
   }
-  # 被別的節點讀到的觀察變數，要用新的值
+  # Observed variables that other nodes read need new values
   read <- intersect(seen, unlist(lapply(g$nodes, \(x) vapply(x$reads, `[[`, "", "var"))))
   for (v in read) if (is.null(newdata[[v]]) || anyNA(newdata[[v]])) {
     stop(sprintf("predict(): `newdata` needs the values of `%s`, because another variable of the model reads it", v), call. = FALSE)
@@ -232,14 +237,14 @@ predict_graph <- function(g, newdata) {
     }
     data[[v]] <- predict_coded(newdata[[v]], g$data[[v]], v)
   }
-  # 作答不會用到，只是要有合法的值才能建圖
+  # The responses are not used; they only need legal values so that the graph can be built
   for (y in setdiff(seen, read)) data[[y]] <- rep_len(g$data[[y]][!is.na(g$data[[y]])], m)
   out <- jaba_graph(g$model, data, g$coords)
   out$actions <- g$actions
   out
 }
 
-# 新的欄照原來的編碼。factor 和文字用標籤對，不用它自己的編號
+# The new columns keep the original coding. Factors and character columns are matched by label, not by their own numbers
 predict_coded <- function(new, old, v) {
   if (is.character(old)) return(as.character(new))
   text <- is.factor(new) || is.character(new)
@@ -250,7 +255,7 @@ predict_coded <- function(new, old, v) {
   out
 }
 
-# 同一個擬合，但不先積掉 v
+# The same fit, but without integrating v out first
 graph_without <- function(f, v, wrap) {
   a <- lapply(graph_of(f)$actions, \(a) utils::modifyList(a, list(vars = setdiff(a$vars, v))))
   sprintf(wrap, sprintf("fit(%s, %s)", graph_code(Filter(\(a) length(a$vars) > 0L, a)), method_code(method_of(f))))

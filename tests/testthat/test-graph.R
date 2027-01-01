@@ -1,4 +1,4 @@
-# 圖的兩種樹、表格，和還沒說要怎麼處理的未知數
+# The two trees of a graph, its table, and the unknowns whose treatment is not declared yet
 
 full <- function(N = 20, J = 6, ...) {
   g <- expand.grid(person = seq_len(N), item = seq_len(J))
@@ -78,7 +78,7 @@ test_that("missing answers are counted, mistakes stop", {
   expect_error(jaba_graph(m, list(1)), "names")
 })
 
-# 哪些未知數要列出來：只看結構和索引欄的名稱
+# Which unknowns to list: only look at the structure and the names of the index columns
 listed <- function(model, data, done = character()) graph_undeclared(jaba_graph(model, data), done)$node
 
 test_that("nothing declared yet: every variable that is read by an index column", {
@@ -118,7 +118,7 @@ test_that("an unknown scale counts, inside or outside the prior", {
     y ~ bernoulli(logit = a[item] * (theta[person] - sr * r[rater]) - b[item], observed = TRUE)
   })
   for (m in list(inside, outside, with_slope)) expect_equal(listed(m, d, "theta"), "r")
-  # 一個參數的 1PL：a 是 theta 的單位，不是 b 的尺度
+  # The 1PL with one parameter: a is the unit of theta, not the scale of b
   one <- jaba_model({
     a ~ lognormal(0, .5)
     b ~ normal(0, 2, dim = J)
@@ -147,7 +147,7 @@ test_that("variables of the same person, and discrete ones", {
   })
   expect_equal(listed(mix, d, "theta"), "z")
   expect_equal(listed(mix, d, "z"), "theta")
-  # 上一層的變數整個被每人的先驗讀，也屬於那個人
+  # A variable one level up that is read as a whole by the prior of each person also belongs to that person
   higher <- jaba_model({
     cut ~ normal(0, 1, dim = K)
     g ~ normal(0, 1, dim = N)

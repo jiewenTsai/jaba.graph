@@ -62,7 +62,8 @@ test_that("the outline draws without the IR and does not carry it", {
   tr <- dsl_translate(m, dat)
   ir <- ir_compile(tr$code, dat)
   gp <- ir_outline(ir, rules = tr$rules)
-  # 計畫只帶畫圖用的小表：jaba 把 IR 瘦身以後，計畫不能讓整份 IR 留在記憶體裡
+  # The plan carries only the small table for drawing: after jaba has slimmed the IR, the plan must not keep the whole IR in
+  # memory
   expect_null(gp$ir)
   expect_identical(gp$decl_order, ir$order)
   expect_identical(gp$var_dims$theta, ir$vars$theta$dims)
@@ -71,18 +72,18 @@ test_that("the outline draws without the IR and does not carry it", {
   expect_s3_class(gd, "jaba_graph_data")
   expect_setequal(gd$nodes$id, c("theta", "b", "eta", "y"))
   expect_identical(gd$nodes$role[match(c("theta", "b", "eta", "y"), gd$nodes$id)], c("quadrature", "laplace", "determ", "obs"))
-  # theta 與 b 只在 y 的宣告裡碰面（經過 eta）：道德圖有這一條，DAG 沒有
+  # theta and b meet only in the declaration of y (through eta): the moral graph has this edge, the DAG does not
   moral <- gd$edges[gd$edges$kind == "moral", ]
   expect_identical(nrow(moral), 1L)
   expect_setequal(c(moral$from, moral$to), c("theta", "b"))
   expect_false(any(ir_graph_data(gp, view = "dag")$edges$kind == "moral"))
-  # 不畫決定性節點時，邊穿過 eta
+  # When deterministic nodes are not drawn, the edges pass through eta
   gd0 <- ir_graph_data(gp, view = "dag", show_determ = FALSE)
   expect_false("eta" %in% gd0$nodes$id)
   expect_setequal(gd0$edges$from[gd0$edges$to == "y"], c("theta", "b"))
-  # 直接給 IR 也可以
+  # Giving the IR directly also works
   expect_identical(ir_graph_data(ir, view = "dag")$nodes$id, ir_graph_data(gp, view = "dag")$nodes$id)
-  # 沒有說怎麼處理的未知數是外層參數
+  # Unknowns whose treatment is not declared are outer parameters
   plain <- ir_graph_data(ir)$nodes
   expect_identical(plain$role[match(c("theta", "b"), plain$id)], c("outer", "outer"))
 })

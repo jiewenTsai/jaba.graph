@@ -1,4 +1,4 @@
-# 獨立單位的個數、交叉的隨機效果、只有資料的切點
+# The number of independent units, crossed random effects, cutpoints that are only data
 
 crossed <- function(two = TRUE) {
   d <- c(list(N = 30, J = 6, y = rep_len(c(0, 1, 1), 180)), as.list(expand.grid(person = 1:30, item = 1:6)))
@@ -44,7 +44,7 @@ test_that("cutpoints that are only data must increase in every row that is used"
   }), c(list(N = 4, M = M, y = rep_len(1:4, 12)), as.list(expand.grid(person = 1:4, item = 1:3)))))
   up <- rbind(c(-1, 0, 1), c(-2, 0, 1), c(-1, 1, 1.5))
   expect_no_error(cuts(up))
-  # 沒有題目用到的那一列不管
+  # The row that no item uses does not matter
   expect_no_error(cuts(rbind(up, c(1, -1, 0))))
   up[3, ] <- c(1, -1, 1.5)
   expect_error(cuts(up), "the cutpoints of `y` must increase, but in row 9 they are 1.0, -1.0, 1.5", fixed = TRUE)

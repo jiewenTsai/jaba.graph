@@ -325,6 +325,6 @@ test_that("the matrix distributions take their arguments by name, so a precision
   expect_error(ir_compile(quote({x[1:2] ~ dmnorm(mean = m[1:2], P[1:2, 1:2])}), d), "takes its arguments by name", fixed = TRUE)
   expect_error(ir_compile(quote({x[1:2] ~ dmnorm(mean = m[1:2], prec = P[1:2, 1:2])}), d), "no parameter `prec`", fixed = TRUE)
   expect_error(ir_compile(quote({W[1:2, 1:2] ~ dwish(P[1:2, 1:2], 4)}), d), "takes its arguments by name, df =, scale =", fixed = TRUE)
-  expect_s3_class(ir_compile(quote({x[1:2] ~ dmnorm(mean = m[1:2], cov = P[1:2, 1:2])}), d), "jaba_ir")
+  expect_identical(ir_compile(quote({x[1:2] ~ dmnorm(mean = m[1:2], cov = P[1:2, 1:2])}), d)$decls[[1L]]$dist, "dmnorm")
   expect_error(ir_compile(quote({logit(p) <- m[1]}), d), "the left side must be a variable, without a function", fixed = TRUE)
 })

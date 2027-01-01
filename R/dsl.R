@@ -701,7 +701,14 @@ dsl_match <- function(rhs, of) {
     stop(sprintf("jaba_model: `%s`: %s() needs %s; write %s(%s)", of, dist, paste(need, collapse = " and "), dist,
       paste(setdiff(spec$args, unlist(alt[-1L])), collapse = ", ")), call. = FALSE)
   }
-  if (length(alt) > 0L && !any(vapply(alt, setequal, NA, intersect(unlist(alt), nm)))) {
+  written <- intersect(unlist(alt), nm)
+  if (length(alt) > 0L && !any(vapply(alt, setequal, NA, written))) {
+    # Only a part of one set is written: say what is missing from it
+    part <- Filter(\(a) length(written) > 0L && all(written %in% a), alt)
+    if (length(part) == 1L) {
+      stop(sprintf("jaba_model: `%s`: %s() with %s = needs %s = too", of, dist, written[1L], setdiff(part[[1L]], written)[1L]),
+        call. = FALSE)
+    }
     stop(sprintf("jaba_model: `%s`: %s() needs exactly one of %s", of, dist,
       paste(vapply(alt, \(a) paste0(a, " =", collapse = " with "), ""), collapse = " or ")), call. = FALSE)
   }

@@ -60,7 +60,9 @@ test_that("a missing argument and a misspelt name are named", {
   expect_identical(stops(quote(random_walk(0.5, dim = 3))), "jaba_model: `s`: random_walk() needs init_sigma; write random_walk(sigma, init_sigma)")
   expect_identical(stops(quote(binomial(p = 0.5))), "jaba_model: `s`: binomial() needs n; write binomial(n, p)")
   expect_identical(stops(quote(bernoulli(dim = 2))), "jaba_model: `s`: bernoulli() needs exactly one of p = or logit = or probit =")
-  expect_identical(stops(quote(multi_normal(c(0, 0), sd = c(1, 1)))), "jaba_model: `s`: multi_normal() needs exactly one of cov = or prec = or sd = with corr =")
+  expect_identical(stops(quote(multi_normal(c(0, 0), sd = c(1, 1)))), "jaba_model: `s`: multi_normal() with sd = needs corr = too")
+  expect_identical(stops(quote(multi_normal(c(0, 0), corr = R))), "jaba_model: `s`: multi_normal() with corr = needs sd = too")
+  expect_identical(stops(quote(multi_normal(c(0, 0)))), "jaba_model: `s`: multi_normal() needs exactly one of cov = or prec = or sd = with corr =")
   # An argument that may be left out gets its default, which is written on the node
   expect_identical(jaba_graph(jaba_model({
     s ~ pc_sd(2)

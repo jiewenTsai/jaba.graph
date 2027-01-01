@@ -40,7 +40,8 @@
   `alpha = 1` without a word, and the other methods stopped with messages such as "subscript out of bounds". **Fit again a model
   that left out an argument.** These may be left out:
   `alpha` of `pc_sd()` and `pc_prec()` (0.01), `eta` of `lkj_corr()` (1), `skew` (0) and `tail` (1) of `shash()`, `scale` of
-  `ordered_logistic()` and `ordered_probit()`, `disc` of `partial_credit()`.
+  `ordered_logistic()` and `ordered_probit()`, `disc` of `partial_credit()`. `multi_normal(mu, corr = R)` without `sd` stops too:
+  `variational()` took every `sd` as 1, `logLik()` and the other methods stopped. Write `cov = R`, which gives the same estimates.
 - `variational()` has no `curvature`, `louis_gamma`, `fisher_draws` and `sparse_curvature` any more: the curvature is the exact one. With
   a network (`nn_monotone()`, `nn_mlp()`) a fit could end on a saddle and say that it converged; it now goes on to a mode. **Fit these
   models again.**

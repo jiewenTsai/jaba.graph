@@ -245,7 +245,7 @@ test_that("Knife 2: multi_normal(mu, sd = s, corr = R) connects lkj_corr() and c
     s ~ half_normal(2, dim = K)
     Y ~ multi_normal(mu0, sd = s, observed = TRUE)
   })
-  expect_error(dsl_translate(m_bad_mn, dat), "`Y`: multi_normal() needs exactly one of cov = or prec = or sd = with corr =", fixed = TRUE)
+  expect_error(dsl_translate(m_bad_mn, dat), "`Y`: multi_normal() with sd = needs corr = too", fixed = TRUE)
 })
 
 # ==============================================================================

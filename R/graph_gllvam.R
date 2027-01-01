@@ -74,14 +74,10 @@ gllvam_check_answers <- function(y, v, dist, size = NULL) {
     if (graded) "A column that is no item, such as an id, or a table with one row per answer? See ?jaba_data."))
 }
 
-# 少寫的引數：停下來說是哪一個，不拿別的引數來當它
-gllvam_no_arg <- function(node, a) graph_stop(sprintf("%s() for `%s` needs the argument `%s`.", node$dist, node$name, a))
-
 # 結果的分配 → 連結、線性預測式 eta、其他引數。引數用語言裡唯一的名稱讀（dsl_dists），用 [[ ]]：$ 會比對名稱的開頭
 gllvam_extract_outcome_link <- function(node, allow_3pl = TRUE, disc_lats = character(), inline_fn = identity) {
   dist <- node$dist %||% ""
   args <- node$args %||% list()
-  arg <- \(a) args[[a]] %||% gllvam_no_arg(node, a)
   hit <- \(link, eta, extra = list(), d = dist) list(ok = TRUE, dist = d, link = link, eta = eta, extra = extra)
   no <- \(flag, why) list(ok = FALSE, flag = flag, why = why)
   if (dist %in% c("asymmetric_laplace", "double_exponential")) {
@@ -93,7 +89,7 @@ gllvam_extract_outcome_link <- function(node, allow_3pl = TRUE, disc_lats = char
   if (dist == "bernoulli") {
     if (!is.null(args[["logit"]])) return(hit("logit", args[["logit"]]))
     if (!is.null(args[["probit"]])) return(hit("probit", args[["probit"]]))
-    p_expr <- arg("p")
+    p_expr <- args[["p"]]
     if (is.call(p_expr) && is.name(p_expr[[1L]])) {
       fn <- as.character(p_expr[[1L]])
       if (fn %in% c("plogis", "ilogit")) return(hit("logit", p_expr[[2L]]))
@@ -139,16 +135,16 @@ gllvam_extract_outcome_link <- function(node, allow_3pl = TRUE, disc_lats = char
     exp_of <- is.call(mu) && identical(mu[[1L]], as.name("exp"))
     return(hit(if (exp_of) "log" else "identity", if (exp_of) mu[[2L]] else mu, extra))
   }
-  if (dist %in% c("ordered_logistic", "ordered_probit")) return(hit(dist, arg("eta"), list(cut = arg("cutpoints"))))
+  if (dist %in% c("ordered_logistic", "ordered_probit")) return(hit(dist, args[["eta"]], list(cut = args[["cutpoints"]])))
   if (dist == "partial_credit") {
-    return(hit("partial_credit", arg("eta"), c(list(cut = arg("steps")), if (!is.null(args[["disc"]])) list(disc = args[["disc"]]))))
+    return(hit("partial_credit", args[["eta"]], c(list(cut = args[["steps"]]), if (!is.null(args[["disc"]])) list(disc = args[["disc"]]))))
   }
-  if (dist == "categorical") return(hit(if (is.null(args[["logit"]])) "prob" else "logit", args[["logit"]] %||% arg("p")))
+  if (dist == "categorical") return(hit(if (is.null(args[["logit"]])) "prob" else "logit", args[["logit"]] %||% args[["p"]]))
   if (dist == "binomial") {
-    if (!is.null(args[["logit"]])) return(hit("logit", args[["logit"]], list(size = arg("n"))))
+    if (!is.null(args[["logit"]])) return(hit("logit", args[["logit"]], list(size = args[["n"]])))
     p_expr <- args[["p"]]
     if (is.call(p_expr) && is.name(p_expr[[1L]]) && as.character(p_expr[[1L]]) %in% c("plogis", "ilogit")) {
-      return(hit("logit", p_expr[[2L]], list(size = arg("n"))))
+      return(hit("logit", p_expr[[2L]], list(size = args[["n"]])))
     }
   }
   no("has_nonlinear_latent", sprintf("outcome `%s` distribution `%s` is not certified in gllvam", node$name, dist))
@@ -242,7 +238,7 @@ gllvam_resolve_shapes <- function(nodes, dims, data) {
       d_k <- as.integer(prod(dm))
       shapes[[nm]] <- c(d_k, d_k)
     } else if (dist == "inv_wishart") {
-      s_arg <- nd$args[["Sigma"]] %||% gllvam_no_arg(nd, "Sigma")
+      s_arg <- nd$args[["Sigma"]]
       d_k <- tryCatch({
         sv <- eval(s_arg, envir = data)
         if (is.matrix(sv)) nrow(sv) else as.integer(sqrt(length(sv)))

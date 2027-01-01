@@ -87,163 +87,22 @@ spec_parse_wrappers <- function(nd, dm, data) {
   list(ordered_axis = ordered_axis, fix_vals = fix_vals)
 }
 
-# Canonicalize named/positional prior arguments using exact 2-pass R-style matching
-spec_canonical_prior_args <- function(dist, raw_args, inline_fn) {
-  raw_args <- raw_args %||% list()
-  nms <- names(raw_args)
-  if (!is.null(nms)) {
-    drop_keys <- if (identical(dist, "uniform")) c("dim", "observed") else c("dim", "observed", "lower", "upper")
-    keep <- which(!(nms %in% drop_keys))
-    raw_args <- raw_args[keep]
-    nms <- nms[keep]
-  } else {
-    nms <- rep("", length(raw_args))
-  }
+# jaba.torch 有的先驗（pyjaba 的 PRIOR_REGISTRY）；normal_above_0 是下限 0 的 normal()
+spec_torch_priors <- c("normal", "normal_above_0", "lognormal", "half_normal", "half_t", "student_t", "gamma", "inv_gamma", "pc_sd",
+  "pc_prec", "exponential", "beta", "uniform", "dirichlet", "lkj_corr", "random_walk", "ar1", "weibull", "logistic", "multi_normal",
+  "flat", "half_flat", "inv_wishart")
 
-  # An argument that no slot knows stops here: the default in its place would be another prior without a word
-  match_slots <- function(slots, other = character()) {
-    n_slots <- length(slots)
-    out <- vector("list", n_slots)
-    matched <- logical(n_slots)
-    used <- logical(length(raw_args))
-
-    # Pass 1: match by explicit argument name
-    for (s in seq_len(n_slots)) {
-      for (k in slots[[s]]$keys) {
-        w <- which(!used & nms == k)
-        if (length(w) > 0L) {
-          out[[s]] <- raw_args[[w[1L]]]
-          matched[s] <- TRUE
-          used[w[1L]] <- TRUE
-          break
-        }
-      }
-    }
-    # Pass 2: assign remaining unnamed positional args in order to unmatched slots
-    rem_pos <- which(!used & !nzchar(nms))
-    p_idx <- 1L
-    for (s in seq_len(n_slots)) {
-      if (!matched[s]) {
-        if (p_idx <= length(rem_pos)) {
-          out[[s]] <- raw_args[[rem_pos[p_idx]]]
-          used[rem_pos[p_idx]] <- TRUE
-          p_idx <- p_idx + 1L
-          matched[s] <- TRUE
-        } else {
-          out[[s]] <- slots[[s]]$default
-        }
-      }
-    }
-    left <- setdiff(nms[!used], other)
-    if (length(left) > 0L) stop(sprintf("graph_gllvam_spec: %s() has an argument `%s` that the export does not know", dist, left[1L]), call. = FALSE)
-    out
-  }
-
-  out_exprs <- switch(
-    dist,
-    normal = ,
-    normal_above_0 = match_slots(list(
-      list(keys = c("mean", "mu"), default = quote(0)),
-      list(keys = c("sd", "sigma"), default = quote(1))
-    )),
-    lognormal = match_slots(list(
-      list(keys = c("meanlog", "mean", "mu"), default = quote(0)),
-      list(keys = c("sdlog", "sd", "sigma"), default = quote(1))
-    )),
-    half_normal = match_slots(list(
-      list(keys = c("sd", "sigma"), default = quote(1))
-    )),
-    half_t = match_slots(list(
-      list(keys = c("df", "nu"), default = quote(3)),
-      list(keys = c("sd", "sigma", "scale"), default = quote(1))
-    )),
-    gamma = {
-      res <- match_slots(list(
-        list(keys = c("shape", "alpha"), default = quote(2)),
-        list(keys = c("rate", "beta"), default = NULL)
-      ), other = "scale")
-      sh <- res[[1L]]
-      rt <- res[[2L]]
-      if (is.null(rt)) {
-        w_sc <- which(nms == "scale")
-        rt <- if (length(w_sc) > 0L) call("/", quote(1), raw_args[[w_sc[1L]]]) else quote(2)
-      }
-      list(sh, rt)
-    },
-    inv_gamma = match_slots(list(
-      list(keys = c("alpha", "shape"), default = quote(2)),
-      list(keys = c("beta", "scale"), default = quote(1))
-    )),
-    pc_sd = match_slots(list(
-      list(keys = c("u"), default = quote(1)),
-      list(keys = c("alpha"), default = quote(0.01))
-    )),
-    pc_prec = match_slots(list(
-      list(keys = c("u"), default = quote(1)),
-      list(keys = c("alpha"), default = quote(0.01))
-    )),
-    exponential = match_slots(list(
-      list(keys = c("lam", "rate", "lambda"), default = quote(1))
-    )),
-    beta = match_slots(list(
-      list(keys = c("shape1", "alpha", "a"), default = quote(2)),
-      list(keys = c("shape2", "beta", "b"), default = quote(2))
-    )),
-    uniform = match_slots(list(
-      list(keys = c("min", "lower", "a"), default = quote(0)),
-      list(keys = c("max", "upper", "b"), default = quote(1))
-    )),
-    dirichlet = match_slots(list(
-      list(keys = c("alpha", "concentration"), default = quote(1))
-    )),
-    lkj_corr = match_slots(list(
-      list(keys = c("eta", "shape"), default = quote(1))
-    )),
-    lkj = match_slots(list(
-      list(keys = c("eta", "shape"), default = quote(1))
-    )),
-    lkj_corr_cholesky = match_slots(list(
-      list(keys = c("eta", "shape"), default = quote(1))
-    )),
-    random_walk = match_slots(list(
-      list(keys = "sigma", default = NULL),
-      list(keys = "init_sigma", default = NULL)
-    )),
-    ar1 = match_slots(list(
-      list(keys = "rho", default = NULL),
-      list(keys = "sigma", default = NULL)
-    )),
-    weibull = match_slots(list(
-      list(keys = "shape", default = NULL),
-      list(keys = "scale", default = NULL)
-    )),
-    logistic = match_slots(list(
-      list(keys = "mu", default = NULL),
-      list(keys = "s", default = NULL)
-    )),
-    multi_normal = {
-      if (!is.null(raw_args$prec)) stop("jaba.torch does not take `prec =` in the prior of a parameter; use `cov =`, or `sd =` with `corr =`.", call. = FALSE)
-      if (is.null(raw_args$cov)) raw_args[c("mu", "sd", "corr")] else raw_args[c("mu", "cov")]
-    },
-    flat = ,
-    half_flat = list(),
-    inv_wishart = match_slots(list(
-      list(keys = c("df", "nu"), default = quote(3)),
-      list(keys = c("Sigma", "S", "scale", "Psi"), default = quote(1))
-    )),
-    student_t = match_slots(list(
-      list(keys = c("df", "nu"), default = quote(3)),
-      list(keys = c("mean", "mu", "loc"), default = quote(0)),
-      list(keys = c("sd", "sigma", "scale"), default = quote(1))
-    )),
-    t = match_slots(list(
-      list(keys = c("df", "nu"), default = quote(3)),
-      list(keys = c("mean", "mu", "loc"), default = quote(0)),
-      list(keys = c("sd", "sigma", "scale"), default = quote(1))
-    )),
+# 先驗的引數照語言裡的順序（dsl_dists 的 args）寫出去。節點上的引數是齊的：dsl_match() 檢查過，預設值也補了
+spec_canonical_prior_args <- function(dist, args, inline_fn) {
+  if (!dist %in% spec_torch_priors) {
     graph_stop(sprintf("jaba.torch does not have %s() as the prior of a parameter.", dist), more = "Fit the model with another method: ecm(), gibbs() or nuts().")
-  )
-  lapply(unname(out_exprs), \(e) spec_ast_to_json(inline_fn(e)))
+  }
+  if (dist == "multi_normal" && !is.null(args$prec)) {
+    stop("jaba.torch does not take `prec =` in the prior of a parameter; use `cov =`, or `sd =` with `corr =`.", call. = FALSE)
+  }
+  # multi_normal()：mu，再來是 cov，或 sd 和 corr
+  order <- intersect(dsl_dist_table()[[sub("_above_0$", "", dist)]]$args, names(args))
+  lapply(unname(args[order]), \(e) spec_ast_to_json(inline_fn(e)))
 }
 
 #' Export a certified GLLVAM `jaba_graph` to JSON Schema v1.0 + binary Fortran-order data
@@ -411,7 +270,7 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
            call. = FALSE)
     }
     ncol_k <- if (length(dm) >= 2L) dm[2L] else 1L
-    mu_raw <- nd$args[["mu"]] %||% gllvam_no_arg(nd, "mu")
+    mu_raw <- nd$args[["mu"]]
     if (identical(nd$dist, "multi_normal")) {
       if (!is.null(nd$args[["prec"]])) {
         stop(sprintf("graph_gllvam_spec: multi_normal(prec = ...) on Layer 1 latent `%s` is not supported by GLLVAM spec export (use `cov =` or `sd =` + `corr =`)", lv),

@@ -28,24 +28,26 @@ test_that("ordered() on 2D defaults to axis = 2 and accepts positional axis", {
   expect_identical(as.integer(k_pos$ordered_axis), 2L)
 })
 
-test_that("spec_canonical_prior_args handles mixed named/positional args and inv_gamma/pc_sd/uniform", {
-  id_fn <- function(e) e
-
-  # Mixed named + positional: student_t(df = 3, 0, 2) -> (3, 0, 2), NOT (3, 2, 1)
-  res_t <- jaba.graph:::spec_canonical_prior_args("student_t", list(df = 3, 0, 2), id_fn)
-  expect_equal(vapply(res_t, `[[`, numeric(1), "val"), c(3, 0, 2))
-
-  # Reversed named inv_gamma(scale = 2, shape = 5) -> (alpha=5, beta=2)
-  res_ig <- jaba.graph:::spec_canonical_prior_args("inv_gamma", list(scale = 2, shape = 5), id_fn)
-  expect_equal(vapply(res_ig, `[[`, numeric(1), "val"), c(5, 2))
-
-  # pc_sd(alpha = 0.05, u = 2) -> (u=2, alpha=0.05)
-  res_pc <- jaba.graph:::spec_canonical_prior_args("pc_sd", list(alpha = 0.05, u = 2), id_fn)
-  expect_equal(vapply(res_pc, `[[`, numeric(1), "val"), c(2, 0.05))
-
-  # uniform(lower = -2, upper = 3) preserves lower/upper
-  res_u <- jaba.graph:::spec_canonical_prior_args("uniform", list(lower = -2, upper = 3), id_fn)
-  expect_equal(vapply(res_u, `[[`, numeric(1), "val"), c(-2, 3))
+test_that("the arguments of a prior reach the spec in the order of the language, however they are written", {
+  N <- 10L
+  J <- 4L
+  d <- expand.grid(person = seq_len(N), item = seq_len(J))
+  m <- jaba_model({
+    mu ~ student_t(nu = 3, 0, 2)
+    s ~ inv_gamma(beta = 2, alpha = 5)
+    tau ~ pc_sd(alpha = 0.05, u = 2)
+    a ~ uniform(upper = 3, lower = 0.5, dim = J)
+    b ~ normal(0, tau, dim = J)
+    theta ~ normal(0, s, dim = N) |> latent()
+    y ~ bernoulli(logit = mu + a[item] * theta[person] - b[item]) |> manifest()
+  })
+  sp <- graph_gllvam_spec(jaba_graph(m, list(person = d$person, item = d$item, y = rep(0:1, 20), N = N, J = J)))$spec
+  blocks <- c(sp$layer2_u, sp$layer3_h)
+  vals <- \(v) vapply(Filter(\(b) identical(b$var, v), blocks)[[1L]]$arg_asts, `[[`, numeric(1), "val")
+  expect_equal(vals("mu"), c(3, 0, 2))
+  expect_equal(vals("s"), c(5, 2))
+  expect_equal(vals("tau"), c(2, 0.05))
+  expect_equal(vals("a"), c(0.5, 3))
 })
 
 test_that("graph_gllvam_spec errors explicitly instead of silently dropping unsupported features", {

@@ -30,7 +30,7 @@ test_that("a registered distribution can be a prior or a likelihood", {
   expect_equal(ir_logjoint(ir, list(mu = 0.4)), g(0.4, 0, 1) + sum(g(c(1, 3), 0.4, 2)))
   expect_error(dsl_translate(jaba_model({
     y ~ t_gumbel(1) |> manifest()
-  }), list(y = 1)), "needs the argument beta")
+  }), list(y = 1)), "t_gumbel() needs beta; write t_gumbel(mu, beta)", fixed = TRUE)
 })
 
 test_that("a registration is checked", {

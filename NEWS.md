@@ -4,8 +4,12 @@
   No method could fit a model with `|> cut()`; each one sent you to another.
 - `dsl_translate()` no longer returns `sr_adaptive`, `sr_grid`, `vi`, `fix`, `map` and `cut`. The method of each latent variable is in
   `rules`, the fixed values in `held`.
-- `variational()` stops when an outcome or a latent variable lacks an argument, such as `ordered_logistic(eta, scale = s)` without
-  `cutpoints` or `binomial(p = plogis(eta))` without `n`. It took another argument in its place.
+- A distribution that lacks an argument stops in `jaba_graph()` and says what to write, for every method and for registered
+  distributions too: `pc_sd() needs u; write pc_sd(u, alpha)`. Before, `variational()` fitted `pc_sd()` with `u = 1` and `dirichlet(dim = 2)` with
+  `alpha = 1` without a word, and the other methods stopped with messages such as "subscript out of bounds". **Fit again a model
+  that left out an argument.** These may be left out:
+  `alpha` of `pc_sd()` and `pc_prec()` (0.01), `eta` of `lkj_corr()` (1), `skew` (0) and `tail` (1) of `shash()`, `scale` of
+  `ordered_logistic()` and `ordered_probit()`, `disc` of `partial_credit()`.
 - `variational()` has no `curvature`, `louis_gamma`, `fisher_draws` and `sparse_curvature` any more: the curvature is the exact one. With
   a network (`nn_monotone()`, `nn_mlp()`) a fit could end on a saddle and say that it converged; it now goes on to a mode. **Fit these
   models again.**

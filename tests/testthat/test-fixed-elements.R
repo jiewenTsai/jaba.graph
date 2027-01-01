@@ -183,7 +183,7 @@ test_that("dirichlet, wishart and lkj_corr: whole rows and matrices only", {
   stops(quote(W ~ wishart(4, S) |> fix(-S)), "symmetric positive definite")
   stops(quote(R ~ lkj_corr(1, dim = 2) |> fix(diag(2), as_data = TRUE)), "not available for lkj_corr()")
   stops(quote(x ~ ar1(0.5, 1, dim = 3) |> fix(c(0, NA, NA))), "every element is the parent of the next one")
-  stops(quote(x ~ random_walk(1, dim = 3) |> fix(c(0, NA, NA))), "every element is the parent of the next one")
+  stops(quote(x ~ random_walk(1, 1, dim = 3) |> fix(c(0, NA, NA))), "every element is the parent of the next one")
 })
 
 test_that("tie() with fix(): the free values once, the fixed ones once per label under as_data = TRUE", {

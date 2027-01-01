@@ -50,6 +50,22 @@ test_that("a missing argument and a misspelt name are named", {
     theta ~ normal(sigma = 2, dim = N) |> latent()
     y ~ bernoulli(logit = theta[person]) |> manifest()
   }), gate_data()), "normal() needs mu", fixed = TRUE)
+  stops <- \(prior) tryCatch(jaba_graph(eval(bquote(jaba_model({
+    s ~ .(prior)
+    y ~ normal(0, 1) |> manifest()
+  }))), gate_data()), error = conditionMessage)
+  expect_identical(stops(quote(pc_sd(alpha = 0.1))), "jaba_model: pc_sd() needs u; write pc_sd(u, alpha)")
+  expect_identical(stops(quote(dirichlet(dim = 2))), "jaba_model: dirichlet() needs alpha; write dirichlet(alpha)")
+  expect_identical(stops(quote(inv_wishart(5))), "jaba_model: inv_wishart() needs Sigma; write inv_wishart(nu, Sigma)")
+  expect_identical(stops(quote(random_walk(0.5, dim = 3))), "jaba_model: random_walk() needs init_sigma; write random_walk(sigma, init_sigma)")
+  expect_identical(stops(quote(binomial(p = 0.5))), "jaba_model: binomial() needs n; write binomial(n, p)")
+  expect_identical(stops(quote(bernoulli(dim = 2))), "jaba_model: bernoulli() needs exactly one of p = or logit = or probit =")
+  expect_identical(stops(quote(multi_normal(c(0, 0), sd = c(1, 1)))), "jaba_model: multi_normal() needs exactly one of cov = or prec = or sd = with corr =")
+  # 可以不寫的引數補上預設值，寫在節點上
+  expect_identical(jaba_graph(jaba_model({
+    s ~ pc_sd(2)
+    y ~ normal(0, s) |> manifest()
+  }), gate_data())$nodes$s$args, list(u = 2, alpha = 0.01))
   g <- jaba_graph(jaba_model({
     bb ~ normal(0, 2, dim = J)
     theta ~ normal(0, 1, dim = N) |> latent()

@@ -313,7 +313,7 @@ test_that("fix() takes TRUE or FALSE for as_data and one set of values", {
   expect_error(tr(quote(normal(0, 1, dim = J) |> fix(1:3))), "needs 12 values")
 })
 
-test_that("print(), the graph and ir_validate() show or check the fixed elements", {
+test_that("print() and ir_validate() show or check the fixed elements", {
   m <- jaba_model({
     tau ~ half_normal(3) |> fix(1)
     u ~ normal(0, tau, dim = J) |> fix(fv, as_data = TRUE)
@@ -321,16 +321,6 @@ test_that("print(), the graph and ir_validate() show or check the fixed elements
   })
   out <- paste(utils::capture.output(print(m)), collapse = "\n")
   expect_match(out, "held by fix(): `tau` (not data for the parameters of its prior); `u` (data for", fixed = TRUE)
-  a <- fx(m, d)
-  nd <- ir_graph_data(a$ir)$nodes
-  expect_identical(nd$n_fixed[match(c("tau", "u", "y"), nd$id)], c(1L, 8L, 0L))
-  expect_match(nd$label[nd$id == "u"], "8 of 12 fixed", fixed = TRUE)
-  expect_match(nd$label[nd$id == "tau"], "fixed", fixed = TRUE)
-  expect_identical(nd$dist[match(c("tau", "u"), nd$id)], c("", "dnorm"))
-  expect_false(any(grepl("NA", nd$label)))
-  expect_identical(nd$role[nd$id == "u_fixed"], "obs")
-  expect_match(ir_mermaid(a$ir), "8 of 12 fixed", fixed = TRUE)
-  expect_match(ir_dot(a$ir), "8 of 12 fixed", fixed = TRUE)
 })
 
 test_that("held$unknown looks at the elements that the prior of the fixed elements reads", {

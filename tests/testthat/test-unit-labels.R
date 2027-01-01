@@ -72,17 +72,18 @@ test_that("the labels are the connected blocks of the latent elements", {
   expect_identical(k(code(quote(th[1]))), 3L)
 })
 
-test_that("long expressions do not stop the outline", {
+test_that("a model with long or deep expressions can be drawn", {
   d <- c(stats::setNames(lapply(1:400, \(k) rnorm(3)), paste0("covariate_number_", 1:400)), list(y = rnorm(3)))
   long <- str2lang(paste0("b * (", paste(names(d)[1:400], collapse = " + "), ")"))
   m <- eval(substitute(jaba_model({
     b ~ normal(0, 1)
     y ~ normal(L, 1, observed = TRUE)
   }), list(L = long)))
-  expect_s3_class(ir_outline(compiled(m, d)), "jaba_outline")
+  expect_setequal(ir_graph_data(jaba_graph(m, d))$nodes$id, c("b", "y"))
   st <- c("b ~ normal(0, 1)", "e0 <- b * x", sprintf("e%d <- sin(e%d) * e%d", 1:16, 0:15, 0:15), "y ~ normal(e16, 1, observed = TRUE)")
-  deep <- eval(parse(text = paste0("jaba_model({", paste(st, collapse = "\n"), "})")))
-  expect_s3_class(ir_outline(compiled(deep, list(x = 1:3 / 3, y = rnorm(3)))), "jaba_outline")
+  deep <- jaba_graph(eval(parse(text = paste0("jaba_model({", paste(st, collapse = "\n"), "})"))), list(x = 1:3 / 3, y = rnorm(3)))
+  gd <- ir_graph_data(deep, show_determ = FALSE)
+  expect_identical(c(gd$edges$from, gd$edges$to), c("b", "y"))
 })
 
 test_that("all engines get one set of names: the order of the model, and labels of the data", {

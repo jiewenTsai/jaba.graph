@@ -1,5 +1,13 @@
 # jaba.graph (development version)
 
+- There is one picture of a model: that of `plot(g)`. `ir_graph_data()`, `ir_mermaid()`, `ir_dot()` and `ir_plot()` take a graph of
+  `jaba_graph()` and give this picture as tables, as text, or drawn. The older picture of a compiled model left: `ir_outline()`, the argument
+  `view` ("plan", "moral"), `ir_plot(engine = "igraph")` and `plot()` of the result of `ir_compile()`. In `ir_mermaid()` of a graph the text of the
+  observed variables was dark on dark; it is white.
+- `ir_compile()` reads the statements that the model language writes, and no longer the other matrix forms of BUGS and nimble
+  (`dmnorm(mean, prec)`, `dwish(R, df)`, `cholesky =`) or a link function on the left side (`logit(p) <- `). `dmnorm()`, `dwish()` and `dinvwish()`
+  take their arguments by name and stop otherwise, so a precision is not read as a covariance. Models in `jaba_model()` do not change.
+  What left is in jaba.legacy.
 - The shape of a variable is worked out in one place: its `dim` as written plus the shape of one draw of its distribution, as batch
   shape and event shape in `torch.distributions`. One draw is a vector of length K for `multi_normal()` and `dirichlet()` and a K x K
   matrix for `lkj_corr()`, `wishart()` and `inv_wishart()`. `print()` and `as.data.frame()` of a graph showed too few values for these

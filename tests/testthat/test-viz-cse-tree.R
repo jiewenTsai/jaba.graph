@@ -23,90 +23,33 @@ test_that("variational() pipe and dsl_set_inference work identically to vi()", {
   expect_identical(dsl_translate(m_over, dat)$rules, tr_vi$rules)
 })
 
-test_that("ir_mermaid, ir_dot, and ir_plot render all views cleanly", {
+test_that("ir_mermaid() and ir_dot() write the picture of plot(), with readable text on every colour", {
   dat <- list(y = c(0L, 1L, 1L, 0L, 1L, 0L), person = c(1L, 1L, 2L, 2L, 3L, 3L), item = c(1L, 2L, 1L, 2L, 1L, 2L))
-  m <- jaba_model({
-    theta ~ normal(0, 1, dim = 3) |> quadrature(n_points = 7)
-    b ~ normal(0, 2, dim = 2) |> laplace()
+  g <- jaba_graph(jaba_model({
+    theta ~ normal(0, 1, dim = 3) |> latent()
+    b ~ normal(0, 2, dim = 2)
     eta <- theta[person] - b[item]
-    y ~ bernoulli(logit = eta, observed = TRUE)
-  })
-  tr <- dsl_translate(m, dat)
-  ir <- ir_compile(tr$code, dat)
-  gp <- ir_outline(ir, rules = tr$rules)
-
-  mm <- ir_mermaid(gp, view = "moral")
-  expect_true(grepl("^flowchart TD", mm))
-  expect_true(grepl("n_theta", mm) && grepl("n_b", mm) && grepl("n_y", mm))
-
-  dt <- ir_dot(gp, view = "plan", rankdir = "LR")
-  expect_true(grepl("digraph jaba_ir", dt))
-  expect_true(grepl("rankdir=LR", dt))
-
-  tf <- tempfile(fileext = ".png")
-  on.exit(unlink(tf), add = TRUE)
-  grDevices::png(tf, width = 640, height = 480)
-  on.exit(grDevices::dev.off(), add = TRUE)
-  res <- plot(gp, view = "moral")
-  expect_true(is.list(res) && nrow(res$nodes) >= 4L)
-})
-
-test_that("the outline draws without the IR and does not carry it", {
-  dat <- list(y = c(0L, 1L, 1L, 0L, 1L, 0L), person = c(1L, 1L, 2L, 2L, 3L, 3L), item = c(1L, 2L, 1L, 2L, 1L, 2L))
-  m <- jaba_model({
-    theta ~ normal(0, 1, dim = 3) |> quadrature(n_points = 7)
-    b ~ normal(0, 2, dim = 2) |> laplace()
-    eta <- theta[person] - b[item]
-    y ~ bernoulli(logit = eta, observed = TRUE)
-  })
-  tr <- dsl_translate(m, dat)
-  ir <- ir_compile(tr$code, dat)
-  gp <- ir_outline(ir, rules = tr$rules)
-  # The plan carries only the small table for drawing: after jaba has slimmed the IR, the plan must not keep the whole IR in
-  # memory
-  expect_null(gp$ir)
-  expect_identical(gp$decl_order, ir$order)
-  expect_identical(gp$var_dims$theta, ir$vars$theta$dims)
-
-  gd <- ir_graph_data(gp, view = "moral")
-  expect_s3_class(gd, "jaba_graph_data")
-  expect_setequal(gd$nodes$id, c("theta", "b", "eta", "y"))
-  expect_identical(gd$nodes$role[match(c("theta", "b", "eta", "y"), gd$nodes$id)], c("quadrature", "laplace", "determ", "obs"))
-  # theta and b meet only in the declaration of y (through eta): the moral graph has this edge, the DAG does not
-  moral <- gd$edges[gd$edges$kind == "moral", ]
-  expect_identical(nrow(moral), 1L)
-  expect_setequal(c(moral$from, moral$to), c("theta", "b"))
-  expect_false(any(ir_graph_data(gp, view = "dag")$edges$kind == "moral"))
-  # When deterministic nodes are not drawn, the edges pass through eta
-  gd0 <- ir_graph_data(gp, view = "dag", show_determ = FALSE)
-  expect_false("eta" %in% gd0$nodes$id)
-  expect_setequal(gd0$edges$from[gd0$edges$to == "y"], c("theta", "b"))
-  # Giving the IR directly also works
-  expect_identical(ir_graph_data(ir, view = "dag")$nodes$id, ir_graph_data(gp, view = "dag")$nodes$id)
-  # Unknowns whose treatment is not declared are outer parameters
-  plain <- ir_graph_data(ir)$nodes
-  expect_identical(plain$role[match(c("theta", "b"), plain$id)], c("outer", "outer"))
-})
-
-test_that("graph data from another package is drawn as given: own roles, colours and edge labels", {
-  gd <- structure(list(
-    nodes = data.frame(id = c("f 1", "v"), label = c("y ~\nbern", "a [5]\nsum out"), role = c("factor", "sum out"),
-      shape = c("box", "ellipse"), fill = c("#E2E8F0", "#FEFCBF"), border = c("#1A202C", "#B7791F")),
-    edges = data.frame(from = c("f 1", "f 1"), to = c("v", "v"), kind = c("changed", "dropped"), label = c("normal, changed", "")),
-    view = "messages", title = "messages"), class = "jaba_graph_data")
-  expect_identical(ir_graph_data(gd), gd)
-  mm <- ir_mermaid(gd)
-  expect_match(mm, "n_f_1 ==>|normal, changed| n_v", fixed = TRUE)
-  expect_match(mm, "n_f_1 -.-> n_v", fixed = TRUE)
-  expect_match(mm, "classDef sum_out fill:#FEFCBF,stroke:#B7791F", fixed = TRUE)
-  dt <- ir_dot(gd)
-  expect_match(dt, "label=\"normal, changed\", penwidth=2", fixed = TRUE)
-  expect_match(dt, "fillcolor=\"#FEFCBF\", color=\"#B7791F\"", fixed = TRUE)
-  tf <- tempfile(fileext = ".png")
-  grDevices::png(tf, width = 640, height = 480)
-  res <- tryCatch(ir_plot(gd), finally = grDevices::dev.off())
-  unlink(tf)
-  expect_identical(res$title, "messages")
+    y ~ bernoulli(logit = eta) |> manifest()
+  }), dat)
+  mm <- ir_mermaid(g)
+  expect_match(mm, "^flowchart TD")
+  expect_match(mm, "n_theta([\"theta<br/>normal(0, 1)<br/>3 values", fixed = TRUE)
+  expect_match(mm, "n_eta --> n_y", fixed = TRUE)
+  expect_match(mm, "classDef observed fill:#1F2937,stroke:#1F2937,color:#FFFFFF", fixed = TRUE)
+  expect_match(mm, "classDef computed .*stroke-dasharray")
+  expect_match(ir_mermaid(g, show_determ = FALSE), "n_theta --> n_y", fixed = TRUE)
+  dt <- ir_dot(g, rankdir = "LR")
+  expect_match(dt, "rankdir=LR", fixed = TRUE)
+  expect_match(dt, "n_theta [label=\"theta\", xlabel=\"normal(0, 1)\\l3 values", fixed = TRUE)
+  # The tables can be changed and drawn again
+  gd <- ir_graph_data(g)
+  gd$nodes$fill[gd$nodes$id == "b"] <- "#FEFCBF"
+  expect_match(ir_dot(gd), "fillcolor=\"#FEFCBF\"", fixed = TRUE)
+  expect_error(ir_graph_data(ir_compile(quote({b ~ dnorm(0, 1)}))), "graph of jaba_graph()", fixed = TRUE)
+  # A graph with one node has no edges
+  one <- jaba_graph(jaba_model({b ~ normal(0, 1)}), list())
+  expect_identical(nrow(ir_graph_data(one)$edges), 0L)
+  expect_no_match(ir_mermaid(one), "-->", fixed = TRUE)
 })
 
 test_that("plot() draws a graph with the statements and the treatments that print() shows", {

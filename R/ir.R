@@ -13,14 +13,11 @@
 # The whole model: decls, vars (table of variables: dims, data, defined), order (the order in which the declarations are
 #   computed), the graph at the level of rows (gid0, def, reads, edges, see ir_assemble())
 #
-# Multivariate distributions (dmnorm, dwish, dinvwish) take matrices as arguments (see ir_standardize_mv()).
+# Multivariate distributions (dmnorm, dwish, dinvwish) take matrices as arguments, always by name (see standardize_dist()).
 
 # base R has %||% from 4.4 on. A copy is kept here for use inside the package; it is not exported (an export would mask
 # the operator of the same name in base)
 `%||%` <- function(x, y) if (is.null(x)) y else x
-
-# Link function on the left-hand side -> inverse function (its name in vec_fun)
-ir_link_inverse <- c(logit = "ilogit", log = "exp", probit = "iprobit", cloglog = "icloglog")
 
 #' Compile declaration-level metadata without row expansion
 #'
@@ -42,7 +39,7 @@ ir_compile_decls <- function(code, data = list(), inits = list()) {
       data = data, inits = inits, model = g$model, coords = g$coords), class = "jaba_decl_ir"))
   }
   if (is.call(code) && identical(code[[1]], as.name("model"))) code <- code[[2]]
-  flat <- ir_standardize_mv(ir_flatten(code))
+  flat <- ir_flatten(code)
   targets <- unique(vapply(flat, \(item) ir_lhs_var(item$stmt), character(1)))
   structure(list(
     kind = "code",
@@ -378,72 +375,6 @@ ir_flatten <- function(code, loops = list()) {
   list(list(stmt = code, loops = loops))
 }
 
-# ---- Standard form of multivariate distributions ----
-# The matrix itself is the argument; no Cholesky factor is made:
-#   dmnorm(mean, prec), dmnorm(mean, cov = ), dmnorm(mean, cholesky = U, prec_param = )
-#     -> dmnorm(mean = , cov = ); cov = inverse(Q) when prec gives Q, t(U) %*% U for cholesky (and its inverse when
-#     prec_param = 1)
-#   dwish(R, df), dwish(S = , df) -> dwish(df = , scale = ); R is the inverse of the scale, so scale = inverse(R)
-#   dinvwish(S, df), dinvwish(R = , df) -> dinvwish(df = , scale = ); scale = inverse(R) when R is given
-# The densities are in R/ir_logjoint.R
-ir_mv_forms <- list(
-  dmnorm = list(pos = c("mean", "prec"), mat = c(prec = "inverse", cov = "as_is"), param = "prec_param",
-    keep = "mean", out = "cov"),
-  dwish = list(pos = c("R", "df"), mat = c(R = "inverse", S = "as_is"), param = "scale_param",
-    keep = "df", out = "scale"),
-  dinvwish = list(pos = c("S", "df"), mat = c(S = "as_is", R = "inverse"), param = "scale_param",
-    keep = "df", out = "scale")
-)
-
-ir_standardize_mv <- function(flat) {
-  lapply(flat, \(item) {
-    st <- item$stmt
-    rhs <- if (is.call(st) && identical(st[[1]], as.name("~"))) st[[3]] else NULL
-    dist <- if (is.call(rhs)) as.character(rhs[[1]]) else ""
-    form <- ir_mv_forms[[dist]]
-    if (is.null(form)) return(item)
-    args <- as.list(rhs)[-1]
-    nm <- names(args) %||% rep("", length(args))
-    # Already in standard form (written directly by the embedded syntax): no conversion
-    if (setequal(nm, c(form$keep, form$out)) && length(nm) == 2) return(item)
-    free_pos <- setdiff(form$pos, nm)
-    unnamed <- which(nm == "")
-    if (length(unnamed) > length(free_pos)) stop(sprintf("jaba: too many arguments in %s", deparse1(rhs)), call. = FALSE)
-    nm[unnamed] <- free_pos[seq_along(unnamed)]
-    names(args) <- nm
-    unknown <- setdiff(nm, c(form$pos, names(form$mat), "cholesky", form$param))
-    if (length(unknown) > 0) stop(sprintf("jaba: %s() has no parameter `%s`", dist, unknown[1]), call. = FALSE)
-    given <- intersect(names(form$mat), nm)
-    if ("cholesky" %in% nm) {
-      if (length(given) > 0 || !form$param %in% nm) {
-        stop(sprintf("jaba: give `cholesky` with `%s` and no other matrix: %s", form$param, deparse1(rhs)), call. = FALSE)
-      }
-      u <- args$cholesky
-      full <- call("%*%", call("t", u), u)
-      flag <- args[[form$param]]
-      if (!is.numeric(flag) || length(flag) != 1 || !flag %in% c(0, 1)) {
-        stop(sprintf("jaba: `%s` must be 0 or 1: %s", form$param, deparse1(rhs)), call. = FALSE)
-      }
-      # dmnorm: with prec_param = 1, U is the factor of the precision matrix; Wishart: with scale_param = 0, U is the factor of
-      # R (the inverse of the scale matrix)
-      to_inverse <- if (dist == "dmnorm") flag == 1 else flag == 0
-      mat <- if (to_inverse) call("inverse", full) else full
-    } else {
-      if (length(given) != 1) {
-        stop(sprintf("jaba: %s() needs exactly one of %s: %s", dist, paste(names(form$mat), collapse = ", "),
-          deparse1(rhs)), call. = FALSE)
-      }
-      mat <- args[[given]]
-      if (form$mat[[given]] == "inverse") mat <- call("inverse", mat)
-    }
-    keep <- args[[form$keep]]
-    if (is.null(keep)) stop(sprintf("jaba: %s is missing an argument", deparse1(rhs)), call. = FALSE)
-    new_args <- stats::setNames(list(keep, mat), c(form$keep, form$out))
-    st[[3]] <- as.call(c(list(as.name(dist)), new_args))
-    list(stmt = st, loops = item$loops)
-  })
-}
-
 # Loop grid: each row is one set of values of the loop variables; when an inner range depends on an outer variable, it is
 # evaluated row by row
 ir_loop_grid <- function(loops, env) {
@@ -481,11 +412,13 @@ ir_index_refs <- function(e) {
   unlist(lapply(as.list(e)[-1], ir_index_refs), recursive = FALSE)
 }
 
-# The name of the variable on the left of a statement (also inside a link function: the p of logit(p[i]))
+# The name of the variable on the left of a statement
 ir_lhs_var <- function(st) {
   if (!is.call(st)) return("")
   lhs <- st[[2]]
-  if (is.call(lhs) && as.character(lhs[[1]]) %in% names(ir_link_inverse)) lhs <- lhs[[2]]
+  if (is.call(lhs) && !identical(lhs[[1]], as.name("["))) {
+    stop(sprintf("jaba: the left side must be a variable, without a function: %s", deparse1(st)), call. = FALSE)
+  }
   if (is.call(lhs)) as.character(lhs[[2]]) else as.character(lhs)
 }
 
@@ -495,10 +428,6 @@ ir_read_decl <- function(item, k, env, targets) {
   if (!op %in% c("~", "<-")) stop(sprintf("jaba: not a BUGS declaration: %s", deparse1(st)), call. = FALSE)
   lhs <- st[[2]]
   rhs <- st[[3]]
-  if (op == "<-" && is.call(lhs) && as.character(lhs[[1]]) %in% names(ir_link_inverse)) {
-    rhs <- call(ir_link_inverse[[as.character(lhs[[1]])]], rhs)
-    lhs <- lhs[[2]]
-  }
   # Truncation T(distribution, lower, upper): standardized as in nimble to the distribution plus the two arguments lower_
   # and upper_; a missing bound is -Inf or Inf
   truncated <- op == "~" && is.call(rhs) && identical(rhs[[1]], as.name("T"))
@@ -509,9 +438,6 @@ ir_read_decl <- function(item, k, env, targets) {
     bounds <- list(lower_ = if (missing_bound(rhs[[3]])) -Inf else rhs[[3]],
       upper_ = if (missing_bound(rhs[[4]])) Inf else rhs[[4]])
     rhs <- rhs[[2]]
-  }
-  if (op == "~" && is.call(rhs) && identical(rhs[[1]], as.name("I"))) {
-    stop(sprintf("jaba: write the bounds as T(): %s", deparse1(st)), call. = FALSE)
   }
   type <- if (op == "~") "stoch" else "determ"
   dist <- NA_character_

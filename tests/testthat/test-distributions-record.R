@@ -318,3 +318,13 @@ test_that("a registered copy of logistic() gets the answers of the built-in one"
   expect_identical(predict(fit(g$copy)), predict(fit(g$built_in)))
   expect_error(predict(fit(g$bare)), "the mean of its distribution is not known. Give it with register_distribution(mean = )", fixed = TRUE)
 })
+
+test_that("the matrix distributions take their arguments by name, so a precision is never read as a covariance", {
+  d <- list(x = c(0, 0), m = c(0, 0), P = diag(2), W = diag(2))
+  expect_error(ir_compile(quote({x[1:2] ~ dmnorm(m[1:2], P[1:2, 1:2])}), d), "takes its arguments by name, mean =, cov =", fixed = TRUE)
+  expect_error(ir_compile(quote({x[1:2] ~ dmnorm(mean = m[1:2], P[1:2, 1:2])}), d), "takes its arguments by name", fixed = TRUE)
+  expect_error(ir_compile(quote({x[1:2] ~ dmnorm(mean = m[1:2], prec = P[1:2, 1:2])}), d), "no parameter `prec`", fixed = TRUE)
+  expect_error(ir_compile(quote({W[1:2, 1:2] ~ dwish(P[1:2, 1:2], 4)}), d), "takes its arguments by name, df =, scale =", fixed = TRUE)
+  expect_s3_class(ir_compile(quote({x[1:2] ~ dmnorm(mean = m[1:2], cov = P[1:2, 1:2])}), d), "jaba_ir")
+  expect_error(ir_compile(quote({logit(p) <- m[1]}), d), "the left side must be a variable, without a function", fixed = TRUE)
+})

@@ -81,8 +81,7 @@ dist_spec <- list(
     x <- stats::rgamma(length(a$alpha), a$alpha)
     x / sum(x)
   }),
-  # Multivariate: ir_standardize_mv() has already turned the BUGS form into these arguments. One row holds all elements of
-  # the left side (column-major)
+  # Multivariate. One row holds all elements of the left side (column-major)
   dmnorm = density_of(c("mean", "cov"), location = quote(mean), vec = c("mean", "cov"), out = "vector",
     rand = \(n, a) as.vector(a$mean + t(chol(as.matrix(a$cov))) %*% stats::rnorm(length(a$mean))), mean = \(n, a) as.vector(a$mean)),
   dwish = density_of(c("df", "scale"), vec = "scale", out = "matrix",
@@ -314,6 +313,11 @@ standardize_dist <- function(call) {
   covers <- unlist(lapply(names(alt), \(a) if (alt[[a]]$to %in% named) a))
   free_pos <- setdiff(spec$bugs$pos %||% canon, c(named, covers))
   unnamed <- which(arg_names == "")
+  # By position BUGS reads the matrix of dmnorm() as a precision and that of dwish() as an inverse scale, so a guess here could
+  # exchange a precision with a covariance
+  if (length(unnamed) > 0L && dist %in% c("dmnorm", "dwish", "dinvwish")) {
+    stop(sprintf("jaba: %s() takes its arguments by name, %s: %s", dist, paste(canon, "=", collapse = ", "), deparse1(call)), call. = FALSE)
+  }
   if (length(unnamed) > length(free_pos)) {
     stop(sprintf("jaba: too many arguments in %s", deparse1(call)), call. = FALSE)
   }

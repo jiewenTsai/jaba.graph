@@ -87,21 +87,30 @@ spec_parse_wrappers <- function(nd, dm, data) {
   list(ordered_axis = ordered_axis, fix_vals = fix_vals)
 }
 
-# jaba.torch 有的先驗（pyjaba 的 PRIOR_REGISTRY）；normal_above_0 是下限 0 的 normal()
-spec_torch_priors <- c("normal", "normal_above_0", "lognormal", "half_normal", "half_t", "student_t", "gamma", "inv_gamma", "pc_sd",
+# 語言的詞裡 jaba.torch 有密度的（pyjaba 的 PRIOR_REGISTRY）；normal_above_0 是下限 0 的 normal()。
+# 登記的分配（register_distribution()）不在這裡：它照自己的名稱送出去，Python 有沒有它的密度（@register_prior）由 Python 說
+spec_torch_priors <- c("normal", "normal_above_0", "lognormal", "half_normal", "student_t", "gamma", "inv_gamma", "pc_sd",
   "pc_prec", "exponential", "beta", "uniform", "dirichlet", "lkj_corr", "random_walk", "ar1", "weibull", "logistic", "multi_normal",
   "flat", "half_flat", "inv_wishart")
 
-# 先驗的引數照語言裡的順序（dsl_dists 的 args）寫出去。節點上的引數是齊的：dsl_match() 檢查過，預設值也補了
+# 先驗的引數照語言裡的順序（詞的 args，登記的也是）寫出去。節點上的引數是齊的：dsl_match() 檢查過，預設值也補了
 spec_canonical_prior_args <- function(dist, args, inline_fn) {
-  if (!dist %in% spec_torch_priors) {
+  word <- sub("_above_0$", "", dist)
+  if (!dist %in% c(spec_torch_priors, sub("^d_", "", ls(registered)))) {
     graph_stop(sprintf("jaba.torch does not have %s() as the prior of a parameter.", dist), more = "Fit the model with another method: ecm(), gibbs() or nuts().")
+  }
+  # 轉換照紀錄的範圍（gllvam_bijector_of()）。jaba.torch 有三種：全部的數、正數、0 到 1；整數和其他範圍沒有
+  w <- dist_of_word(word)
+  if (w$discrete || !any(vapply(list(c(-Inf, Inf), c(0, Inf), c(0, 1)), identical, NA, w$support))) {
+    graph_stop(sprintf("jaba.torch has no transform for the prior %s(), which %s.", dist,
+      if (w$discrete) "takes whole numbers" else sprintf("lies between %s and %s", w$support[1L], w$support[2L])),
+      more = c("It has one for all numbers, for positive numbers and for numbers between 0 and 1.", "Fit the model with another method: ecm() or gibbs()."))
   }
   if (dist == "multi_normal" && !is.null(args$prec)) {
     stop("jaba.torch does not take `prec =` in the prior of a parameter; use `cov =`, or `sd =` with `corr =`.", call. = FALSE)
   }
   # multi_normal()：mu，再來是 cov，或 sd 和 corr
-  order <- intersect(dsl_dist_table()[[sub("_above_0$", "", dist)]]$args, names(args))
+  order <- intersect(dsl_dist_table()[[word]]$args, names(args))
   lapply(unname(args[order]), \(e) spec_ast_to_json(inline_fn(e)))
 }
 
@@ -122,10 +131,9 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
   view <- graph_gllvam_view(g, allow_3pl = allow_3pl)
   graph_gllvam_validate(view)
 
-  decl <- g$cache$decl_ir %||% ir_compile_decls(g)
   nodes <- g$nodes
-  dims <- gllvam_resolve_shapes(nodes, decl$dims, g$data)
-  inline_fn <- graph_inliner(g, dims)
+  dims <- graph_dims(g)
+  inline_fn <- graph_inliner(g)
   empty_map <- structure(list(), names = character(0))
 
   gllvam_check_statements(g, allow_3pl, view$slot3_latent$layer1_disc$vars, inline_fn)
@@ -337,13 +345,7 @@ graph_gllvam_spec <- function(g, out_dir = NULL, allow_3pl = TRUE) {
     nat_dim <- as.integer(prod(dm))
     wrap <- spec_parse_wrappers(nd, dm, g$data)
 
-    unc_dim <- if (!is.null(wrap$fix_vals)) {
-      as.integer(sum(is.na(wrap$fix_vals)))
-    } else if (identical(bij, "simplex")) {
-      as.integer(nat_dim - nat_dim / dm[length(dm)])  # 每列少一個：一列的機率加起來是 1
-    } else {
-      gllvam_free_dim(bij, dm)
-    }
+    unc_dim <- if (is.null(wrap$fix_vals)) gllvam_free_dim(bij, dm) else as.integer(sum(is.na(wrap$fix_vals)))
 
     list(
       var = v,

@@ -119,17 +119,81 @@ graph_reads <- function(e, nodes) {
 
 graph_kids <- function(g, x) setdiff(unique(vapply(x$reads, `[[`, "", "var")), x$name)
 
-# 每個節點有幾個值、幾個是觀察到的。先走 O(#decls) 宣告層求形狀，不急切展開列級 IR
+# 每個節點的形狀和觀察到幾個。只讀敘述和資料，不展開成列；讀不出來的是 NA。
+# 隨機節點：資料裡有就是資料的形狀。沒有的話是寫的 dim 加上分配一次抽出的形狀（詞的 out），和 torch.distributions 的
+# batch shape、event shape 一樣：vector 多一軸 K，matrix 是 K × K；K 是第一個向量或矩陣引數的寬度。
+# lkj_corr(eta, dim = K) 的 dim 就是 K。只抽一個向量時（dim 是 1）沒有前面那一軸，和翻譯出來的一樣。
+# 算出來的節點：它讀到的變數裡最大的那個。這只是估的，所以 K 不從算出來的節點讀（NA）
+graph_shapes <- function(g, data = g$data) {
+  env <- list2env(data, parent = g$model$env %||% baseenv())
+  of_data <- \(v) as.integer(dim(data[[v]]) %||% length(data[[v]]))
+  dims <- list()
+  computed <- names(Filter(\(x) x$op == "<-", g$nodes))
+  written <- function(x) {
+    d <- tryCatch(eval(x$dim_expr, envir = env), error = \(e) NULL)
+    if (is.character(d) && all(d %in% names(g$coords))) d <- lengths(g$coords[d], use.names = FALSE)
+    if (is.numeric(d) && length(d) > 0L && !anyNA(d) && all(d >= 1L)) as.integer(d) else NA_integer_
+  }
+  shape <- function(x) {
+    if (!is.null(dims[[x$name]])) return()
+    dims[[x$name]] <<- NA_integer_  # 先佔位：繞回自己時不再算
+    if (x$vars[1L] %in% names(data)) return(dims[[x$name]] <<- of_data(x$vars[1L]))
+    for (v in graph_kids(g, x)) shape(g$nodes[[v]])
+    dims[[x$name]] <<- if (x$op == "~") {
+      w <- dsl_dist_table()[[x$dist]]
+      out <- w$out %||% "scalar"
+      dim <- if (is.null(x$dim_expr)) integer() else written(x)
+      if (out == "corr") c(dim, dim) else if (out %in% c("vector", "matrix")) {
+        k <- graph_width(x$args[[intersect(names(x$args), c(w$vec, w$mat))[1L]]], dims[!names(dims) %in% computed], data)
+        c(if (!identical(dim, 1L)) dim, k, if (out == "matrix") k)
+      } else if (length(dim) == 0L) 1L else dim
+    } else {
+      seen <- lapply(all.vars(x$rhs), \(v) if (!anyNA(dims[[v]] %||% NA)) dims[[v]] else if (v %in% names(data)) of_data(v) else 1L)
+      if (length(seen) > 0L) seen[[which.max(vapply(seen, prod, 1))]] else 1L
+    }
+  }
+  # 用來當索引的欄要在資料或節點裡
+  for (x in g$nodes) for (rd in x$reads) for (cl in rd$cols) {
+    miss <- setdiff(all.vars(str2lang(cl)), c(names(data), names(g$nodes)))
+    if (length(miss) > 0L) stop(sprintf("jaba_graph: `%s` (used to index `%s` in `%s`) is not in `data`", miss[1L], rd$var, x$name), call. = FALSE)
+  }
+  for (x in g$nodes) shape(x)
+  lapply(g$nodes, \(x) list(dim = dims[[x$name]], observed = if (x$vars[1L] %in% names(data)) sum(!is.na(data[[x$vars[1L]]])) else 0L))
+}
+
+# 式子給的向量有多寬：最後一軸的長度。逐項看式子，讀不出來時是 NA（不猜）。n 是有幾個單位：式子裡每單位一個的變數算 1
+graph_width <- function(e, dims, data, n = -1L) {
+  shape <- \(x) {
+    v <- as.character(x)
+    as.integer(if (v %in% names(dims)) dims[[v]] else dim(data[[v]]) %||% length(data[[v]]))
+  }
+  known <- \(x) is.name(x) && as.character(x) %in% c(names(dims), names(data))
+  if (is.numeric(e)) return(length(e))
+  if (is.name(e)) return(if (!known(e)) NA_integer_ else if (length(shape(e)) == 1L && shape(e) == n) 1L else utils::tail(shape(e), 1L))
+  if (!is.call(e)) return(NA_integer_)
+  f <- deparse1(e[[1L]])
+  if (f == "[") {
+    # 最後一個索引：空著是整列，1:K 是 K 個，其他是一個
+    whole <- identical(e[[length(e)]], quote(expr = ))
+    if (whole) return(if (known(e[[2L]])) utils::tail(shape(e[[2L]]), 1L) else NA_integer_)
+    k <- e[[length(e)]]
+    if (!is.call(k) || !identical(k[[1L]], as.name(":"))) return(1L)
+    return(tryCatch(length(eval(k, data, baseenv())), error = \(e) NA_integer_))
+  }
+  args <- as.list(e)[-1L]
+  if (f == "%*%") return(if (known(args[[1L]])) shape(args[[1L]])[1L] else NA_integer_)
+  size <- vapply(args, graph_width, 1L, dims = dims, data = data, n = n)
+  if (f == "c") return(sum(size))
+  if (f %in% c("(", "+", "-", "*", "/", "^", "exp", "log", "softmax")) return(max(size))
+  # 只有資料的式子，例如 rep(1 / C, C)、diag(K)
+  tryCatch(utils::tail(dim(v <- eval(e, data, baseenv())) %||% length(v), 1L), error = \(e) NA_integer_)
+}
+
+# 每個節點有幾個值、幾個是觀察到的。敘述讀不出形狀時才展開成列，看 IR
 graph_size <- function(g) {
   if (is.null(g$cache$size)) {
-    decl <- ir_compile_decls(g)
-    g$cache$decl_ir <- decl
-    size <- lapply(names(g$nodes), \(nm) {
-      list(dim = as.integer(decl$dims[[nm]]), observed = as.integer(decl$observed[[nm]]))
-    })
-    names(size) <- names(g$nodes)
-    # Only fall back to full row-expanded IR if any declaration shape could not be resolved statically
-    if (any(vapply(size, \(s) anyNA(s$dim) || length(s$dim) == 0L, logical(1)))) {
+    size <- graph_shapes(g)
+    if (any(vapply(size, \(s) anyNA(s$dim) || length(s$dim) == 0L, NA))) {
       ir <- graph_ir(g)
       size <- lapply(g$nodes, \(x) {
         v <- x$vars[1L]
@@ -144,6 +208,7 @@ graph_size <- function(g) {
   }
   g$cache$size
 }
+graph_dims <- function(g) lapply(graph_size(g), `[[`, "dim")
 
 # 現在三個引擎讀的 IR
 graph_ir <- function(g) {

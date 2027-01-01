@@ -1,5 +1,22 @@
 # jaba.graph (development version)
 
+- The shape of a variable is worked out in one place: its `dim` as written plus the shape of one draw of its distribution, as batch
+  shape and event shape in `torch.distributions`. One draw is a vector of length K for `multi_normal()` and `dirichlet()` and a K x K
+  matrix for `lkj_corr()`, `wishart()` and `inv_wishart()`. `print()` and `as.data.frame()` of a graph showed too few values for these
+  five: `th ~ multi_normal(mu, cov = S, dim = N)` was `[N values]` and is `[N x K values]`, `R ~ lkj_corr(2, dim = 2)` was `[2 values]`
+  and is `[2 x 2 values]`, `S ~ inv_wishart(4, I2)` was `[1 value]`, `q ~ dirichlet(alpha, dim = J)` was `[J values]`. What follows
+  from the right shape:
+  - `variational()` with a `multi_normal()` prior without `dim`, such as `beta ~ multi_normal(m0, S0)`: it was sent to jaba.torch as
+    K x K numbers and the fit stopped with "The size of tensor a (8) must match the size of tensor b (4)". It fits now.
+    `dirichlet(al[row, ], dim = J)`, with one `alpha` per row, was sent with J x K columns in place of K.
+  - When nothing is integrated out yet, the mean `mu` of `x ~ multi_normal(mu, S, dim = N)` that is read as `x[i, k]` belongs to the
+    index `k`, and the message of `fit()` that asks how to treat `x` names `mu` too. A `multi_normal()` with one row and unknown
+    parameters in its prior is asked about as well; it was taken for one number.
+  - `graph_gllvam_view()` counts a `dirichlet()` hyperparameter as K - 1 free numbers per row, as the export does. It counted K.
+- A prior from `register_distribution()` goes to jaba.torch: under its own name, with its arguments in the order of `args`, and with
+  the transform that follows from its `support` (all numbers, positive numbers, or between 0 and 1). pyjaba needs a density of the
+  same name (`@register_prior`) and says so when it has none. Before, `variational()` stopped at every registered prior, and at
+  `half_t_var()` too. A registered prior with another support, or with whole numbers, stops and says which methods take it.
 - What jaba knows about a distribution is in one record, the same for built-in and registered ones (`R/distributions.R`).
   `ir_dist("dnorm")` gives it to engine packages: arguments, support, whole numbers or not, the number of classes, location and
   scale, draws and the mean. The name lists in other files are gone; some had fallen behind:

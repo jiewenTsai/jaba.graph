@@ -31,83 +31,12 @@ ir_link_inverse <- c(logit = "ilogit", log = "exp", probit = "iprobit", cloglog 
 #' @export
 ir_compile_decls <- function(code, data = list(), inits = list()) {
   if (inherits(code, "jaba_graph")) {
+    # 圖：形狀照 graph_shapes()（R/graph.R）
     g <- code
-    data <- if (length(data) == 0L) g$data else data
-    nodes <- g$nodes
-    env <- list2env(data, parent = g$model$env %||% baseenv())
-    dims <- list()
-    obs_n <- integer(length(nodes))
-    names(obs_n) <- names(nodes)
-    for (nm in names(nodes)) {
-      nd <- nodes[[nm]]
-      # Declaration-level check: every index column referenced in reads must exist in data or nodes
-      for (rd in nd$reads) {
-        for (cl in rd$cols) {
-          col_vars <- all.vars(parse(text = cl)[[1L]])
-          miss <- setdiff(col_vars, c(names(data), names(nodes)))
-          if (length(miss) > 0L) {
-            stop(sprintf("jaba_graph: `%s` (used to index `%s` in `%s`) is not in `data`", miss[1L], rd$var, nm), call. = FALSE)
-          }
-        }
-      }
-      v <- nd$vars[1L]
-      if (v %in% names(data)) {
-        val <- data[[v]]
-        dims[[nm]] <- as.integer(dim(val) %||% length(val))
-        obs_n[[nm]] <- as.integer(sum(!is.na(val)))
-      } else if (!is.null(nd$dim_expr)) {
-        dval <- tryCatch(eval(nd$dim_expr, envir = env), error = function(e) NULL)
-        if (is.character(dval) && !is.null(g$coords) && all(dval %in% names(g$coords))) {
-          dval <- vapply(dval, \(cn) as.integer(length(g$coords[[cn]])), integer(1), USE.NAMES = FALSE)
-        } else if (is.numeric(dval)) {
-          dval <- as.integer(dval)
-        } else {
-          dval <- NULL
-        }
-        dims[[nm]] <- if (!is.null(dval) && !anyNA(dval) && all(dval >= 1L)) dval else NA_integer_
-        obs_n[[nm]] <- 0L
-      } else {
-        dims[[nm]] <- NA_integer_
-        obs_n[[nm]] <- 0L
-      }
-    }
-    # Resolve remaining declaration shapes (scalars, ordered, multi_normal, lkj, smooth_basis, deterministic)
-    for (pass in 1:3) {
-      for (nm in names(nodes)) {
-        if (!anyNA(dims[[nm]])) next
-        nd <- nodes[[nm]]
-        if (nd$op == "~") {
-          dist <- nd$dist %||% ""
-          if (dist %in% c("multi_normal", "dirichlet")) {
-            # 沒寫 dim：長度是 mu 或 alpha 的長度
-            k <- tryCatch(length(eval(nd$args[[if (dist == "dirichlet") "alpha" else "mu"]], envir = env)), error = function(e) NA_integer_)
-            if (!is.na(k) && k >= 1L) dims[[nm]] <- as.integer(k)
-          } else {
-            dims[[nm]] <- 1L
-          }
-        } else {
-          # Deterministic node: infer from RHS reads / matrix calls / smooth_basis
-          rhs_vars <- all.vars(nd$rhs)
-          dims_seen <- lapply(rhs_vars, function(v) {
-            if (v %in% names(dims) && !anyNA(dims[[v]])) dims[[v]]
-            else if (v %in% names(data)) as.integer(dim(data[[v]]) %||% length(data[[v]]))
-            else 1L
-          })
-          lens <- vapply(dims_seen, prod, numeric(1))
-          dims[[nm]] <- if (length(lens) > 0L) as.integer(dims_seen[[which.max(lens)]]) else 1L
-        }
-      }
-    }
-    return(structure(list(
-      kind = "graph",
-      nodes = nodes,
-      dims = dims,
-      observed = obs_n,
-      data = data,
-      inits = inits,
-      model = g$model,
-      coords = g$coords
-    ), class = "jaba_decl_ir"))
+    if (length(data) == 0L) data <- g$data
+    size <- graph_shapes(g, data)
+    return(structure(list(kind = "graph", nodes = g$nodes, dims = lapply(size, `[[`, "dim"), observed = vapply(size, `[[`, 1L, "observed"),
+      data = data, inits = inits, model = g$model, coords = g$coords), class = "jaba_decl_ir"))
   }
   if (is.call(code) && identical(code[[1]], as.name("model"))) code <- code[[2]]
   flat <- ir_standardize_mv(ir_flatten(code))

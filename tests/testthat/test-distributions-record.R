@@ -131,7 +131,7 @@ test_that("the transform of a parameter for jaba.torch: the list in gllvam_bijec
   }
   all <- c(words, "normal_above_0")
   changed <- pick(all, \(w) old(w) != gllvam_bijector_of(w))
-  # 這三個以前是 identity。jaba.torch 不收它們當參數的先驗，所以匯出的內容沒有變
+  # 這三個以前是 identity。那時 jaba.torch 不收它們當參數的先驗，所以匯出的內容沒有變。half_t_var() 現在收了，用 log
   expect_setequal(changed, c("beta_proportion", "half_t_var", "wishart"))
   expect_identical(vapply(changed[order(changed)], gllvam_bijector_of, ""), c(beta_proportion = "logit", half_t_var = "log", wishart = "cov"))
 })

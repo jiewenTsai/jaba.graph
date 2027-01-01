@@ -59,7 +59,9 @@ arguments that are one number per row. The registration lasts for the R session.
 variance, are always there: \code{v ~ half_t_var(3, 1)} says that \code{sqrt(v)} is half-t with 3 degrees of freedom and scale 1.
 
 \code{jaba.rcpp} updates a variable with a registered prior by Metropolis-Hastings in \code{gibbs()} and by a numerical Newton
-step in \code{ecm()}. \code{jaba.torch} needs the density in Python, and stops at a name that it does not know.
+step in \code{ecm()}. \code{jaba.torch} takes a registered prior of a parameter under its own name, with the arguments in the order
+of \code{args} and the transform that follows from \code{support} (all numbers, positive numbers, or between 0 and 1). It needs the
+density in Python under the same name, written with \verb{@register_prior} of pyjaba, and stops at a name that it does not know.
 
 \code{location}, \code{scale}, \code{symmetric} and \code{mean} say what the checks of a model cannot read from a function. With them a
 registered distribution gets the same answers as a built-in one: \code{graph_symmetries()} sees a change of sign, \code{fit()}

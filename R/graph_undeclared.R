@@ -56,7 +56,7 @@ graph_roots <- function(g, e) {
 # 每個節點用哪些索引欄讀。沒有索引、整個被別的節點讀時（rr <- sr * r，或 u 在 theta 的先驗裡），跟著那個節點的欄走。
 # 只對應到那個節點的一軸時（theta 每人一個，alpha 每人每個屬性一個），只拿那一軸的欄
 graph_columns <- function(g) {
-  dims <- lapply(graph_size(g), `[[`, "dim")
+  dims <- graph_dims(g)
   add <- function(old, new) {
     all <- c(old, new)
     all[!duplicated(paste(names(all), all))]

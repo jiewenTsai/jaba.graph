@@ -50,3 +50,35 @@ test_that("a prior that the export does not have stops with its name", {
   })
   expect_error(graph_gllvam_spec(jaba_graph(m, two())), "double_exponential")
 })
+
+test_that("a registered prior goes to the export under its name, with its arguments in order and the transform of its support", {
+  lp <- \(x, mu, beta) -(x - mu) / beta - exp(-(x - mu) / beta) - log(beta)
+  register_distribution("t_prior_gumbel", c("mu", "beta"), log_prob = lp)
+  register_distribution("t_prior_pos", c("mu", "beta"), log_prob = lp, support = c(0, Inf))
+  register_distribution("t_prior_from2", c("mu", "beta"), log_prob = lp, support = c(2, 5))
+  register_distribution("t_prior_count", "mu", log_prob = \(x, mu) dpois(x, mu, log = TRUE), support = c(0, Inf), discrete = TRUE)
+  block <- function(prior) {
+    m <- eval(bquote(jaba_model({
+      b ~ .(str2lang(prior))
+      theta ~ normal(0, 1, dim = N) |> latent()
+      y ~ bernoulli(logit = theta[person] - b[item]) |> manifest()
+    })))
+    s <- graph_gllvam_spec(jaba_graph(m, two()))$spec
+    c(s$layer2_u, s$layer3_h)[[1L]]
+  }
+  b <- block("t_prior_gumbel(beta = 2, mu = 1, dim = J)")
+  expect_identical(b[c("dist", "bijector", "unc_dim")], list(dist = "t_prior_gumbel", bijector = "identity", unc_dim = 5L))
+  expect_identical(lapply(b$arg_asts, `[[`, "val"), list(1, 2))
+  expect_identical(block("t_prior_pos(0, 1, dim = J)")$bijector, "log")
+  # half_t() 和 half_t_var() 也是登記的
+  for (w in c("half_t", "half_t_var")) {
+    b <- block(sprintf("%s(3, 1, dim = J)", w))
+    expect_identical(b[c("dist", "bijector")], list(dist = w, bijector = "log"))
+    expect_identical(lapply(b$arg_asts, `[[`, "val"), list(3, 1))
+  }
+  # jaba.torch 沒有轉換的範圍停下來，不當成沒有界限
+  expect_error(block("t_prior_from2(0, 1, dim = J)"), "no transform for the prior t_prior_from2(), which lies between 2 and 5", fixed = TRUE)
+  expect_error(block("t_prior_count(1, dim = J)"), "no transform for the prior t_prior_count(), which takes whole numbers", fixed = TRUE)
+  # 語言的詞裡 jaba.torch 沒有的，照舊在這裡停
+  expect_error(block("shash(0, 1, dim = J)"), "jaba.torch does not have shash() as the prior of a parameter", fixed = TRUE)
+})

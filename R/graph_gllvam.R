@@ -1,5 +1,5 @@
 # Declaration-level GLLVAM 5-slot canonical view & 4-flag structural-feature bitset.
-# Operates strictly on g$nodes and ir_compile_decls(g) in O(#decls) time — NEVER calls graph_ir(g).
+# Operates on g$nodes and graph_size(g) in O(#decls) time.
 
 # 式子裡不平滑的函數（讀到未知數的）和馬可夫鏈，各寫成一句話
 gllvam_scan_expr_features <- function(expr, unknown_vars) {
@@ -163,8 +163,8 @@ gllvam_open_functions <- function(e, lat_syms) {
   e
 }
 
-# 參數換到沒有界限的尺度用的轉換：看詞的範圍和它抽出的形狀。normal_above_0 是下限 0 的 normal()；
-# uniform() 的兩端是它的引數，不在紀錄的 support 裡
+# 參數換到沒有界限的尺度用的轉換：看詞的範圍和它抽出的形狀，登記的分配也一樣。normal_above_0 是下限 0 的 normal()；
+# uniform() 的兩端是它的引數，不在紀錄的 support 裡。jaba.torch 沒有轉換的範圍在匯出時停（spec_canonical_prior_args()）
 gllvam_bijector_of <- function(dist) {
   if (dist == "normal_above_0") return("log")
   range <- dist_range(dist)
@@ -174,37 +174,11 @@ gllvam_bijector_of <- function(dist) {
   else if (identical(range, c(0, Inf))) "log" else "identity"
 }
 
-# 相關矩陣和共變異數矩陣自由的個數；其他的是元素的個數
+# 自由的個數：相關矩陣 K(K - 1) / 2，共變異數矩陣 K(K + 1) / 2，機率向量每列少一個（一列加起來是 1）；其他的是元素的個數
 gllvam_free_dim <- function(bij, dm) {
   k <- dm[1L]
-  as.integer(if (length(dm) != 2L || !bij %in% c("corr", "cov")) prod(dm) else if (bij == "corr") k * (k - 1L) / 2L else k * (k + 1L) / 2L)
-}
-
-# 類別有幾個：機率那個向量的長度。逐項看式子，讀不出來時是 NA（不猜）。n 是有幾個單位：式子裡每單位一個的變數算 1
-gllvam_n_classes <- function(e, dims, data, n = -1L) {
-  shape <- \(x) {
-    v <- as.character(x)
-    as.integer(if (v %in% names(dims)) dims[[v]] else dim(data[[v]]) %||% length(data[[v]]))
-  }
-  known <- \(x) is.name(x) && as.character(x) %in% c(names(dims), names(data))
-  if (is.numeric(e)) return(length(e))
-  if (is.name(e)) return(if (!known(e)) NA_integer_ else if (length(shape(e)) == 1L && shape(e) == n) 1L else utils::tail(shape(e), 1L))
-  if (!is.call(e)) return(NA_integer_)
-  f <- deparse1(e[[1L]])
-  if (f == "[") {
-    # 最後一個索引：空著是整列，1:K 是 K 個，其他是一個
-    whole <- identical(e[[length(e)]], quote(expr = ))
-    if (whole) return(if (known(e[[2L]])) utils::tail(shape(e[[2L]]), 1L) else NA_integer_)
-    k <- e[[length(e)]]
-    if (!is.call(k) || !identical(k[[1L]], as.name(":"))) return(1L)
-    return(tryCatch(length(eval(k, data, baseenv())), error = \(e) NA_integer_))
-  }
-  args <- as.list(e)[-1L]
-  if (f == "%*%") return(if (known(args[[1L]])) shape(args[[1L]])[1L] else NA_integer_)
-  size <- vapply(args, gllvam_n_classes, 1L, dims = dims, data = data, n = n)
-  if (f == "c") return(sum(size))
-  if (f %in% c("(", "+", "-", "*", "/", "^", "exp", "log", "softmax")) return(max(size))
-  tryCatch(length(eval(e, data, baseenv())), error = \(e) NA_integer_)  # 只有資料的式子，例如 rep(1 / C, C)
+  as.integer(if (bij == "simplex") prod(dm) - prod(dm) / dm[length(dm)]
+    else if (length(dm) != 2L || !bij %in% c("corr", "cov")) prod(dm) else if (bij == "corr") k * (k - 1L) / 2L else k * (k + 1L) / 2L)
 }
 
 # 哪些變數在第一層：每人（單位最多的那一種）一個的。其他就算被積掉也是參數，先驗怎麼寫都可以，它們一律保留分布
@@ -226,57 +200,6 @@ gllvam_units <- function(g, latents, dims) {
 # 先驗裡只決定位置的引數。讀到其他引數的未知數（尺度、形狀、相關）放最外層：它和它管的變數一起取最高點時沒有最高點
 gllvam_shape_args <- function(x) x$args[setdiff(names(x$args), dist_place_args(x$dist))]
 
-gllvam_resolve_shapes <- function(nodes, dims, data) {
-  shapes <- list()
-  for (nm in names(nodes)) {
-    nd <- nodes[[nm]]
-    dm <- as.integer(dims[[nm]] %||% 1L)
-    dist <- nd$dist %||% ""
-    if (dist == "lkj_corr") {
-      d_k <- as.integer(prod(dm))
-      shapes[[nm]] <- c(d_k, d_k)
-    } else if (dist == "inv_wishart") {
-      s_arg <- nd$args[["Sigma"]]
-      d_k <- tryCatch({
-        sv <- eval(s_arg, envir = data)
-        if (is.matrix(sv)) nrow(sv) else as.integer(sqrt(length(sv)))
-      }, error = \(e) as.integer(dm[1L]))
-      shapes[[nm]] <- c(as.integer(d_k), as.integer(d_k))
-    } else if (dist == "multi_normal") {
-      n_rows <- as.integer(dm[1L])
-      d_k <- NA_integer_
-      mu_arg <- nd$args[["mu"]]
-      if (!is.null(mu_arg)) {
-        if (is.name(mu_arg) && as.character(mu_arg) %in% names(shapes)) {
-          d_k <- as.integer(prod(shapes[[as.character(mu_arg)]]))
-        } else {
-          d_k <- tryCatch(length(eval(mu_arg, envir = data)), error = \(e) NA_integer_)
-        }
-      }
-      if (is.na(d_k) || d_k <= 1L) {
-        for (a_nm in c("cov", "corr", "sd")) {
-          aa <- nd$args[[a_nm]]
-          if (!is.null(aa) && is.name(aa) && as.character(aa) %in% names(shapes)) {
-            d_k <- as.integer(shapes[[as.character(aa)]][1L]); break
-          }
-          if (!is.null(aa)) {
-            vv <- tryCatch(eval(aa, envir = data), error = \(e) NULL)
-            if (!is.null(vv)) { d_k <- if (is.matrix(vv)) nrow(vv) else length(vv); break }
-          }
-        }
-      }
-      shapes[[nm]] <- if (!is.na(d_k) && d_k >= 2L) c(n_rows, as.integer(d_k)) else dm
-    } else if (dist == "dirichlet" && !is.null(nd$dim_expr)) {
-      # dim = J 是 J 列，每列一個機率向量；長度是 alpha 的長度
-      k <- tryCatch(length(eval(nd$args[["alpha"]], envir = data)), error = \(e) NA_integer_)
-      shapes[[nm]] <- if (is.na(k)) dm else c(dm, as.integer(k))
-    } else {
-      shapes[[nm]] <- dm
-    }
-  }
-  shapes
-}
-
 #' Build the compiled 5-slot GLLVAM view of a `jaba_graph`
 #'
 #' Performs declaration-level algebraic canonicalization in O(#decls) time without invoking
@@ -295,10 +218,9 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
   if (!is.null(cached) && identical(cached$act_key, act_key)) return(cached$view)
   g <- gllvam_coded(g)
 
-  decl <- g$cache$decl_ir %||% ir_compile_decls(g)
   nodes <- g$nodes
   data <- g$data
-  dims <- gllvam_resolve_shapes(nodes, decl$dims, data)
+  dims <- graph_dims(g)
 
   unknowns <- names(nodes)[vapply(nodes, \(x) x$op == "~" && !isTRUE(x$observed), logical(1))]
   observed <- names(nodes)[vapply(nodes, \(x) x$op == "~" && isTRUE(x$observed), logical(1))]
@@ -339,7 +261,7 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
   }
 
   # Step A: put the `<-` lines into their readers
-  inline_all <- graph_inliner(g, dims)
+  inline_all <- graph_inliner(g)
 
   # Step B: Partition discrete vs continuous integrated latents; standardize continuous normal latents in topo order
   lat_order <- intersect(names(nodes), latents)
@@ -532,7 +454,7 @@ graph_gllvam_view <- function(g, allow_3pl = TRUE) {
         {
           p <- nd$args[["p"]] %||% nd$args[["logit"]]
           # 只寫一個名稱時它就是那個向量，和單位一樣長也是
-          gllvam_n_classes(inline_all(p), dims, data, if (is.name(p)) -1L else as.integer((dims[[dv]] %||% 1L)[1L]))
+          graph_width(inline_all(p), dims, data, if (is.name(p)) -1L else as.integer((dims[[dv]] %||% 1L)[1L]))
         }
       }
       if (is.na(k_c)) {

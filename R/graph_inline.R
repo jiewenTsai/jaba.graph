@@ -2,7 +2,8 @@
 #
 # This works on the lines as the user wrote them, where `eta <- X %*% b` has no index: the index of the reader moves to
 # the vectors inside. For the compiled rows, where every line has its loop, see ir_inline_expr().
-graph_inliner <- function(g, dims = lapply(graph_size(g), `[[`, "dim")) {
+graph_inliner <- function(g) {
+  dims <- graph_dims(g)
   nodes <- g$nodes
   data <- g$data
   det_nodes <- names(nodes)[vapply(nodes, \(x) x$op == "<-", logical(1))]

@@ -12,7 +12,9 @@ registered <- new.env(parent = emptyenv())
 #' variance, are always there: `v ~ half_t_var(3, 1)` says that `sqrt(v)` is half-t with 3 degrees of freedom and scale 1.
 #'
 #' `jaba.rcpp` updates a variable with a registered prior by Metropolis-Hastings in `gibbs()` and by a numerical Newton
-#' step in `ecm()`. `jaba.torch` needs the density in Python, and stops at a name that it does not know.
+#' step in `ecm()`. `jaba.torch` takes a registered prior of a parameter under its own name, with the arguments in the order
+#' of `args` and the transform that follows from `support` (all numbers, positive numbers, or between 0 and 1). It needs the
+#' density in Python under the same name, written with `@register_prior` of pyjaba, and stops at a name that it does not know.
 #'
 #' `location`, `scale`, `symmetric` and `mean` say what the checks of a model cannot read from a function. With them a
 #' registered distribution gets the same answers as a built-in one: `graph_symmetries()` sees a change of sign, `fit()`
